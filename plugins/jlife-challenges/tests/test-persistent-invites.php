@@ -207,6 +207,66 @@ class Test_Persistent_Invites extends Jlife_Challenges_TestCase {
 		$this->assertSame( 'ready', jlife_challenges_invite_key_report()['status'] );
 	}
 
+	/**
+	 * The readiness report counts shareable and legacy groups exactly (#341: on
+	 * production the counts read 0/0 because `stored` is a reserved word there).
+	 * Only active groups with a code count; the query uses no reserved aliases.
+	 */
+	public function test_readiness_report_counts_groups() {
+		$sql     = array();
+		$capture = static function ( $q ) use ( &$sql ) {
+			if ( false !== strpos( $q, 'invite_secret IS NULL' ) ) {
+				$sql[] = $q;
+			}
+			return $q;
+		};
+		$before  = jlife_challenges_invite_key_report();
+		$this->assertTrue( $before['counts_ok'] );
+
+		$shareable = jlife_challenges_start_group( $this->adult(), 'Shareable' );
+		$legacy    = jlife_challenges_start_group( $this->adult(), 'Older' );
+		$disabled  = jlife_challenges_start_group( $this->adult(), 'Paused' );
+		$revoked   = jlife_challenges_start_group( $this->adult(), 'No code' );
+		$this->set_group( $legacy['id'], array( 'invite_secret' => null ) );
+		$this->set_group( $disabled['id'], array( 'status' => 'disabled' ) );
+		$this->set_group( $revoked['id'], array( 'invite_hash' => '' ) );
+		$this->assertNotNull( $this->group( $shareable['id'] )['invite_secret'] );
+
+		add_filter( 'query', $capture );
+		$after = jlife_challenges_invite_key_report();
+		remove_filter( 'query', $capture );
+
+		$this->assertTrue( $after['counts_ok'] );
+		$this->assertSame( $before['stored'] + 1, $after['stored'], 'one more shareable group' );
+		$this->assertSame( $before['legacy'] + 1, $after['legacy'], 'one more legacy group; disabled and code-less groups do not count' );
+		$this->assertCount( 1, $sql );
+		$this->assertDoesNotMatchRegularExpression( '/\bAS\s+`?(stored|legacy|virtual|generated)`?\s*(,|FROM)/i', $sql[0], 'aliases avoid reserved words' );
+	}
+
+	/**
+	 * A failed count query is reported, never shown as zero counts.
+	 */
+	public function test_readiness_report_count_failure_is_reported() {
+		global $wpdb;
+		$this->assertTrue( jlife_challenges_invite_key_report()['counts_ok'] );
+
+		$this->fault = static function ( $q ) {
+			return false !== strpos( $q, 'legacy_count' ) ? 'SELECT broken FROM jlife_no_such_table' : $q;
+		};
+		add_filter( 'query', $this->fault );
+		$suppress = $wpdb->suppress_errors( true );
+		$report   = jlife_challenges_invite_key_report();
+		$wpdb->suppress_errors( $suppress );
+		$this->heal();
+
+		$this->assertFalse( $report['counts_ok'] );
+		$this->assertNull( $report['stored'] );
+		$this->assertNull( $report['legacy'] );
+		$this->assertSame( 'ready', $report['status'], 'the key state itself is still reported' );
+		$this->assertStringNotContainsString( $this->key, wp_json_encode( $report ) );
+		$this->assertTrue( jlife_challenges_invite_key_report()['counts_ok'], 'recovers once the query works' );
+	}
+
 	// -----------------------------------------------------------------
 	// Encryption.
 	// -----------------------------------------------------------------
