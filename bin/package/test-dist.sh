@@ -57,8 +57,8 @@ curl -fsSL -o "$W/cli/wp-cli.phar" "$(release .wp_cli.url)"
 echo "$(release .wp_cli.sha512)  $W/cli/wp-cli.phar" | sha512sum -c --quiet - || fail "WP-CLI checksum"
 CORE_VERSION="$(release .wordpress.version)"
 "$PHP" "$W/cli/wp-cli.phar" core download --version="$CORE_VERSION" --locale="$(release .wordpress.locale)" --path="$W/core" --quiet
-"$PHP" "$W/cli/wp-cli.phar" core verify-checksums --path="$W/core"
-pass "pinned WP-CLI and WordPress $CORE_VERSION fetched and verified"
+# Reproducibility: preflight below refuses this tree unless it matches the fingerprint pinned in the bundle.
+pass "pinned WP-CLI verified; WordPress $CORE_VERSION fetched"
 
 installer() { "$PHP" "$PKG/tools/installer.php" "$@"; }
 wp_cli() { "$PHP" "$W/cli/wp-cli.phar" --path="$W/root" --url="$URL" "$@"; }

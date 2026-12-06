@@ -27,8 +27,9 @@ build yet.
 ## What you fetch yourself
 
 - WordPress, the exact version and locale in `RELEASE.json`:
-  `wp core download --version=VERSION --locale=en_US --path=NEW_DIRECTORY`,
-  then `wp core verify-checksums --path=NEW_DIRECTORY`.
+  `wp core download --version=VERSION --locale=en_US --path=NEW_DIRECTORY`. The
+  installer refuses a copy that differs from the fingerprint pinned in the bundle
+  (`wp core verify-checksums` is not reliable for 7.1.5).
 - WP-CLI from the URL in `RELEASE.json`; check it with `sha512sum`.
 
 ## Licensing
