@@ -1,0 +1,109 @@
+name: Package LATOC distribution
+
+# Builds the portable LATOC ZIP and installs it from the ZIP alone (#331).
+# Produces a workflow artifact only: no release, no tag, no deployment, no
+# secrets. The owner shares an approved artifact privately. Note that on a
+# public repository any signed-in GitHub user can download workflow artifacts.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Application commit, branch or tag to package.
+        type: string
+        required: true
+      version:
+        description: Distribution version.
+        type: string
+        default: 0.1.0
+  pull_request:
+    paths:
+      - bin/package/**
+      - profiles/**
+      - .github/workflows/package-latoc.yml
+      # The builder runs this workflow's payload step and these tools.
+      - .github/workflows/deploy-latoc-qa.yml
+      - bin/latoc/**
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Build and install-test the ZIP (PHP 8.4)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Packaging definition must be main's
+        if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Run this workflow from main, where its reviewed definition and content profile live."
+          exit 1
+      # Packaging scripts and content profile.
+      - uses: actions/checkout@v7
+        with:
+          path: tooling
+          persist-credentials: false
+      # The application being packaged (on pull requests, the same checkout).
+      - uses: actions/checkout@v7
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          ref: ${{ inputs.ref }}
+          path: app
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: zip, mysqli, gd, exif, fileinfo, openssl
+          coverage: none
+      - name: Safety scan self-test
+        run: bash tooling/bin/package/test-scan.sh
+      - name: Build the ZIP
+        id: build
+        env:
+          VERSION: ${{ inputs.version || '0.1.0' }}
+          EVENT: ${{ github.event_name }}
+          RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          app=tooling
+          [ "$EVENT" = workflow_dispatch ] && app=app
+          approved="$(jq -r .approved_for_this_deployment tooling/profiles/latoc-evaluation.json)"
+          flags=()
+          [ "$approved" = true ] || flags=(--unapproved-test)
+          bash tooling/bin/package/latoc-dist.sh --app="$app" --output="$RUNNER_TEMP/dist" \
+            --version="$VERSION" --run-id="$RUN_ID" "${flags[@]}"
+          echo "approved=$approved" >> "$GITHUB_OUTPUT"
+      - name: Install from the ZIP alone (no checkout left)
+        run: |
+          set -euo pipefail
+          sudo systemctl start mysql.service
+          alone="$RUNNER_TEMP/alone"; mkdir -p "$alone"
+          cp tooling/bin/package/test-dist.sh "$RUNNER_TEMP"/dist/*.zip "$RUNNER_TEMP"/dist/*.zip.sha256 "$alone/"
+          cd "$alone"
+          rm -rf "$GITHUB_WORKSPACE/tooling" "$GITHUB_WORKSPACE/app"
+          bash test-dist.sh ./*.zip
+      # Only after the install test passed, only for an owner-started run, and
+      # only once the content profile's rights review is approved.
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'workflow_dispatch' && steps.build.outputs.approved == 'true'
+        with:
+          name: latoc-portable
+          path: |
+            ${{ runner.temp }}/dist/*.zip
+            ${{ runner.temp }}/dist/*.zip.sha256
+          if-no-files-found: error
+          retention-days: 14
+      - name: Summary
+        if: always() && steps.build.outputs.approved != ''
+        env:
+          APPROVED: ${{ steps.build.outputs.approved }}
+        run: |
+          {
+            echo "### LATOC distribution"
+            echo '```'
+            cat "$RUNNER_TEMP"/dist/*.zip.sha256
+            echo '```'
+            if [ "$APPROVED" != true ]; then
+              echo "Content rights review is **pending**: this was an unapproved test build and **no artifact was uploaded**."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
