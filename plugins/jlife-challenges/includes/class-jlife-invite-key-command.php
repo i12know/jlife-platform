@@ -19,8 +19,8 @@ class Jlife_Invite_Key_Command {
 	/**
 	 * Is the invitation key ready? Prints the state, a short key id (to compare
 	 * hosts after a restore; not the key) and how many active groups have a
-	 * shareable code. Exits with an error unless the key is ready, so a deploy
-	 * or install script can stop on it.
+	 * shareable code. Exits with an error unless the key is ready and the
+	 * counts could be read, so a deploy or install script can stop on it.
 	 *
 	 * ## EXAMPLES
 	 *
@@ -33,9 +33,15 @@ class Jlife_Invite_Key_Command {
 		$r = jlife_challenges_invite_key_report();
 		WP_CLI::log( 'status: ' . $r['status'] );
 		WP_CLI::log( 'key id: ' . ( '' !== $r['key_id'] ? $r['key_id'] : '-' ) );
-		WP_CLI::log( 'active groups with a shareable code: ' . $r['stored'] );
-		WP_CLI::log( 'active groups with a code made before the key (one-time only): ' . $r['legacy'] );
-		'ready' === $r['status'] ? WP_CLI::success( $r['message'] ) : WP_CLI::error( $r['message'] );
+		WP_CLI::log( 'active groups with a shareable code: ' . ( $r['counts_ok'] ? $r['stored'] : 'unavailable' ) );
+		WP_CLI::log( 'active groups with a code made before the key (one-time only): ' . ( $r['counts_ok'] ? $r['legacy'] : 'unavailable' ) );
+		if ( 'ready' !== $r['status'] ) {
+			WP_CLI::error( $r['message'] );
+		}
+		if ( ! $r['counts_ok'] ) {
+			WP_CLI::error( 'Could not count group invitations (database query failed); the counts above are not known.' );
+		}
+		WP_CLI::success( $r['message'] );
 	}
 
 	/**

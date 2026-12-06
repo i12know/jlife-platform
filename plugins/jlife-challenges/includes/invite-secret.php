@@ -271,26 +271,32 @@ function jlife_challenges_invite_is_retrievable( $group_id, $code ) {
  * The readiness report for operators (WP-CLI and the admin notice). Never
  * contains the key.
  *
- * @return array { status, key_id, stored, legacy, message }
+ * The counts come from one query. Its aliases avoid reserved words (`stored`
+ * is reserved on some MariaDB/MySQL servers: #341), and a failed query is
+ * reported (counts_ok false, counts null), never shown as zero.
+ *
+ * @return array { status, key_id, counts_ok, stored, legacy, message } stored and legacy are null when counts_ok is false.
  */
 function jlife_challenges_invite_key_report() {
 	global $wpdb;
 	$t      = jlife_challenges_table( 'groups' );
 	$status = jlife_challenges_invite_key_status();
 	// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from $wpdb->prefix.
-	$counts   = (array) $wpdb->get_row( "SELECT SUM(invite_secret IS NOT NULL AND invite_secret <> '') AS stored, SUM(invite_secret IS NULL OR invite_secret = '') AS legacy FROM {$t} WHERE status = 'active' AND invite_hash <> ''", ARRAY_A );
-	$messages = array(
+	$counts    = $wpdb->get_row( "SELECT COALESCE(SUM(invite_secret IS NOT NULL AND invite_secret <> ''), 0) AS shareable_count, COALESCE(SUM(invite_secret IS NULL OR invite_secret = ''), 0) AS legacy_count FROM {$t} WHERE status = 'active' AND invite_hash <> ''", ARRAY_A );
+	$counts_ok = is_array( $counts ) && '' === (string) $wpdb->last_error && isset( $counts['shareable_count'], $counts['legacy_count'] );
+	$messages  = array(
 		'ready'       => __( 'Group invitations can be shown again to the group\'s starter.', 'jlife-challenges' ),
 		'missing'     => __( 'JLIFE_INVITE_KEY is not set in wp-config.php.', 'jlife-challenges' ),
 		'invalid'     => __( 'JLIFE_INVITE_KEY is not a valid key (it must be 32 random bytes, base64).', 'jlife-challenges' ),
 		'unsupported' => __( 'This server cannot use the libsodium XChaCha20-Poly1305 cipher.', 'jlife-challenges' ),
 	);
 	return array(
-		'status'  => $status,
-		'key_id'  => jlife_challenges_invite_key_id(),
-		'stored'  => (int) ( $counts['stored'] ?? 0 ),
-		'legacy'  => (int) ( $counts['legacy'] ?? 0 ),
-		'message' => $messages[ $status ],
+		'status'    => $status,
+		'key_id'    => jlife_challenges_invite_key_id(),
+		'counts_ok' => $counts_ok,
+		'stored'    => $counts_ok ? (int) $counts['shareable_count'] : null,
+		'legacy'    => $counts_ok ? (int) $counts['legacy_count'] : null,
+		'message'   => $messages[ $status ],
 	);
 }
 
