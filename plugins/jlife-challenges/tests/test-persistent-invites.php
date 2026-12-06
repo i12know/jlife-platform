@@ -220,7 +220,7 @@ class Test_Persistent_Invites extends Jlife_Challenges_TestCase {
 			}
 			return $q;
 		};
-		$before = jlife_challenges_invite_key_report();
+		$before  = jlife_challenges_invite_key_report();
 		$this->assertTrue( $before['counts_ok'] );
 
 		$shareable = jlife_challenges_start_group( $this->adult(), 'Shareable' );
