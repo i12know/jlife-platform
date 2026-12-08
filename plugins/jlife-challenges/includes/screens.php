@@ -130,6 +130,13 @@ function jlife_challenges_page_html( $title, $body, $active = '', $script = '', 
 		$reader_css = (string) ob_get_clean();
 	}
 
+	// Likewise its listening script, enqueued only for audio testers (#289).
+	if ( wp_script_is( 'jlife-scripture-audio', 'enqueued' ) ) {
+		ob_start();
+		wp_print_scripts( 'jlife-scripture-audio' );
+		$scripts .= (string) ob_get_clean();
+	}
+
 	// A hook for per-screen layout (#314). The public page and screens with no nav item get none.
 	$body_class = ( ! $public && '' !== $active ) ? ' class="jl-screen-' . esc_attr( sanitize_html_class( $active ) ) . '"' : '';
 

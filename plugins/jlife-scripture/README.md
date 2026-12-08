@@ -40,6 +40,23 @@ Which Bible a participant reads comes from `jlife_scripture_versions_for_user( $
 
 Wired in: **Today and `/soap`** (`jlife_challenges_render_reader()` in `jlife-challenges` calls `jlife_scripture_maybe_render_day( $day, get_current_user_id() )` when the option below is on; the framed Bible Gateway reader is the flag-off path, and the standalone page prints this plugin's stylesheet), and the **public `/reading/` day pages** (`jlife_challenges_render_reader()` in `jlife-challenges`, for a public view, calls `jlife_scripture_maybe_render_day( $day, 0, array( 'language' => <page language> ) )`: user 0 and a forced language, so it never reads a stored choice and the output is the same for every visitor; the link blocks are the flag-off path). The option is per site: turn it on on each site that serves these pages.
 
+## Listening (#289, tester preview)
+
+A speaker button beside each passage of the signed-in reader plays the day from that passage to the end, then stops. Tap any button to pause. **Off by default.** It follows the reader's first Bible, never another edition, and shows no button when that Bible has no enabled recording or any passage of the day cannot be played. Not on the public `/reading/` pages. Listening writes nothing: no entries, points or analytics.
+
+Turn it on in the host's private config (never in the repository):
+
+```php
+define( 'JLIFE_SCRIPTURE_AUDIO_USERS', array( 12, 34 ) ); // WordPress user IDs of the testers.
+define( 'JLIFE_BIBLEBRAIN_KEY', '…' );                    // This site's own Bible Brain key.
+```
+
+- **Recordings** are `data/audio-editions.json`, apart from the text registry because audio rights are not text rights: Bible key, fileset, recording name, books, `enabled`, `approval_evidence`. NLT and NKJV are enabled for the preview; Kinh Thánh 1925 is listed and off. Whether our own player and verse-range playback are allowed is still unanswered by the provider (#289): this is not clearance for general release.
+- **Endpoint** `POST jlife/v1/scripture-audio`: signed in, REST nonce, on the list, and the payload the server signed for that person and day. It answers `{ segments: [{ passage, url, start, end }], copyright }` with `Cache-Control: no-store`.
+- **Provider** (`Jlife_Scripture_Audio_Source`, filter `jlife_scripture_audio_source`): the browser streams from Bible Brain's signed links. Nothing is proxied, downloaded, cached or stored. Half-verses play the whole verse.
+- **Local checks without a key:** `tests/class-jlife-scripture-tone-audio-source.php` generates tones with made-up verse timings; return it from the source filter in a local mu-plugin.
+- Whether each deployment registers its own key is part of the pending multi-deployment decisions (#168, ADR 0001).
+
 ## Settings
 
 - `jlife_scripture_copyright_page_id` (per-site option, default empty): the ID of the site's own copyright page for API.Bible text (terms §7.1/7.2), a page with `[jlife_bible_copyrights]`. Each API.Bible passage links to `<that page in the reader's language>#<version key>`: with Polylang the translation of the page in the reader's language (`pll_get_post`), else the page itself; only published pages. `wp option update jlife_scripture_copyright_page_id <ID>`. The older `jlife_scripture_copyright_page_url` (a URL) is still read as a fallback for one release. No link is shown while neither is set.
@@ -57,4 +74,4 @@ Wired in: **Today and `/soap`** (`jlife_challenges_render_reader()` in `jlife-ch
 
 ## Tests
 
-PHPUnit (`tests/`): registry allowlist and defaults, the parser against every reference in both plans, the 1925 text and its provenance, the cache with a fake source (one fetch per passage, max age, lock, verse limit, failures, display tracking), the reader, logs and errors without Bible text or keys, Vietnamese drafts.
+PHPUnit (`tests/`): registry allowlist and defaults, the parser against every reference in both plans, the 1925 text and its provenance, the cache with a fake source (one fetch per passage, max age, lock, verse limit, failures, display tracking), the reader, logs and errors without Bible text or keys, Vietnamese drafts, and listening (off by default, the tester list, signed payloads, verse slices, the key never shown, nothing written).

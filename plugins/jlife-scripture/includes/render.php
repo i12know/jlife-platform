@@ -104,17 +104,24 @@ function jlife_scripture_render_day( $day, $user_id = 0, $args = array() ) {
 	$labels  = (array) ( $day['i18n'][ $lang ]['passages'] ?? array() );
 	$out     = '';
 	$notices = array();
+	$audio   = jlife_scripture_audio_for_reader( $user_id, $forced, $choices[0], $passages ); // Testers only (#289); null changes nothing.
 	foreach ( array_values( $passages ) as $i => $passage ) {
 		$display  = (string) ( is_array( $passage ) ? ( $passage['display'] ?? '' ) : $passage );
 		$label    = is_string( $labels[ $i ] ?? null ) && '' !== $labels[ $i ] ? $labels[ $i ] : $display;
 		$segments = jlife_scripture_parse_reference( $display );
+		$heading  = '<h3 class="jls-ref">' . esc_html( $label ) . '</h3>';
 		$out     .= '<section class="jls-passage">'
-			. '<h3 class="jls-ref">' . esc_html( $label ) . '</h3>'
+			. ( $audio ? jlife_scripture_audio_heading( $heading, $label, $segments ) : $heading )
 			. '<div class="jls-body">' . jlife_scripture_render_editions( $choices, $segments, $day, $reader, $notices ) . '</div>'
 			. '</section>';
 	}
 	jlife_scripture_enqueue_style();
-	return '<section class="jls-reader" lang="' . esc_attr( $lang ) . '" aria-label="' . esc_attr__( 'Scripture reading', 'jlife-scripture' ) . '">'
+	if ( $audio ) {
+		jlife_scripture_audio_enqueue();
+		$out .= jlife_scripture_audio_info( $audio );
+	}
+	return '<section class="jls-reader" lang="' . esc_attr( $lang ) . '" aria-label="' . esc_attr__( 'Scripture reading', 'jlife-scripture' ) . '"'
+		. ( $audio ? jlife_scripture_audio_attribute( $audio ) : '' ) . '>'
 		. $out . jlife_scripture_render_attribution_footer( $notices ) . '</section>';
 }
 
