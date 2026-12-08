@@ -202,6 +202,7 @@
 			if (!release) { return; }
 			save().then(function (ok) {
 				if (!window.jlifeBusy.isPending(link.href)) { return; } // another link was chosen meanwhile
+				if (queuedSubmit) { release(); return; } // Submit was chosen meanwhile: it goes next
 				if (ok) {
 					window.location.href = link.href;
 				} else {

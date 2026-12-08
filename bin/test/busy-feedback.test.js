@@ -76,12 +76,40 @@ test('coming back from history restores the control and allows the next delibera
 	assert.equal(b.getAttribute('aria-busy'), null); assert.equal(b.getAttribute('aria-disabled'), null);
 	const next = event(f, b); document.fire('submit', next); assert.equal(next.defaultPrevented, false);
 });
-test('navigation failure resets; no timer unlocks a pending native POST', () => {
+test('a stopped load never unlocks a sent POST, and neither does a timer', () => {
 	const { document, window } = boot(); const { f, b } = form();
-	document.fire('submit', event(f, b)); assert.equal(b.classList.contains('jl-busy'), true);
+	document.fire('submit', event(f, b));
+	window.navigation.fire('navigate', {}); window.navigation.fire('navigateerror', {}); // the server may still be working
+	assert.equal(b.classList.contains('jl-busy'), true);
+	const repeat = event(f, b); document.fire('submit', repeat); assert.equal(repeat.defaultPrevented, true);
 	assert.doesNotMatch(authSource, /setTimeout|setInterval/);
-	window.navigation.fire('navigate', {}); window.navigation.fire('navigateerror', {}); assert.equal(b.classList.contains('jl-busy'), false);
-	const retry = event(f, b); document.fire('submit', retry); assert.equal(retry.defaultPrevented, false);
+});
+test('POST A, another action, then A again: A stays locked while its outcome is unknown (#387 review)', () => {
+	for (const kind of ['form', 'link', 'deferred link']) {
+		const { document, window } = boot(); const a = form();
+		document.fire('submit', event(a.f, a.b)); window.navigation.fire('navigate', {});
+		const other = kind === 'form' ? form() : link('/marathon/');
+		const next = event(other.f || other, other.b);
+		if (kind === 'deferred link') { assert.ok(window.jlifeBusy.leave(other)); } else { document.fire(kind === 'form' ? 'submit' : 'click', next); }
+		assert.equal(next.defaultPrevented, false, kind + ' stays usable');
+		const locked = when => {
+			const click = event(a.b); document.fire('click', click); assert.equal(click.stopped, true, kind + ', tap, ' + when);
+			const enter = event(a.f); document.fire('submit', enter); assert.equal(enter.defaultPrevented, true, kind + ', Enter, ' + when);
+			assert.equal(window.jlifeBusy.isPending(a.f), true); assert.equal(a.b.classList.contains('jl-busy'), true);
+		};
+		locked('at once');
+		window.navigation.fire('navigateerror', {}); window.navigation.fire('navigate', {}); locked('after its page load is dropped');
+		window.navigation.fire('navigateerror', {}); locked('after the other load is stopped');
+		window.fire('pageshow', { persisted: true });
+		const again = event(a.f, a.b); document.fire('submit', again); assert.equal(again.defaultPrevented, false, 'usable after Back');
+	}
+});
+test('a POST takes over from a link; the old link load failing changes nothing', () => {
+	const { document, window } = boot(); const a = link('/group/'), { f, b } = form();
+	document.fire('click', event(a)); window.navigation.fire('navigate', {});
+	document.fire('submit', event(f, b));
+	assert.equal(a.classList.contains('jl-busy'), false); assert.equal(b.classList.contains('jl-busy'), true);
+	window.navigation.fire('navigateerror', {}); assert.equal(b.classList.contains('jl-busy'), true);
 });
 
 function link(href, target = '') {
@@ -130,14 +158,15 @@ test('a deferred link yields to a newer destination and releases on failure', ()
  next(); assert.equal(busy.isPending(b.href),false); assert.equal(b.classList.contains('jl-busy'),false);
 });
 test('cancelling an older load never unlocks the newer one (#386 review)', () => {
- const { document, window } = boot(); const one = form(), two = form();
- document.fire('submit', event(one.f, one.b)); window.navigation.fire('navigate', {});
- document.fire('submit', event(two.f, two.b));
+ const { document, window } = boot(); const one = link('/group/'), two = link('/marathon/');
+ document.fire('click', event(one)); window.navigation.fire('navigate', {});
+ document.fire('click', event(two));
  window.navigation.fire('navigateerror', {}); // the browser drops the first load, then starts the second
  window.navigation.fire('navigate', {});
- assert.equal(one.b.classList.contains('jl-busy'), false); assert.equal(two.b.classList.contains('jl-busy'), true);
- const repeat = event(two.f, two.b); document.fire('submit', repeat); assert.equal(repeat.defaultPrevented, true);
- window.navigation.fire('navigateerror', {}); assert.equal(two.b.classList.contains('jl-busy'), false, 'its own failure does');
+ assert.equal(one.classList.contains('jl-busy'), false); assert.equal(two.classList.contains('jl-busy'), true);
+ const repeat = event(two); document.fire('click', repeat); assert.equal(repeat.defaultPrevented, true);
+ window.navigation.fire('navigateerror', {}); assert.equal(two.classList.contains('jl-busy'), false, 'its own failure does');
+ const retry = event(two); document.fire('click', retry); assert.equal(retry.defaultPrevented, false);
 });
 test('both page shells print the script inline in the head, never as a late download (#386 review)', () => {
  assert.equal(authSource.includes("</script"), false);

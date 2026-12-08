@@ -17,7 +17,7 @@ const KEY = 'jl-soap-1-20-7-d001';
 
 // `carried` is the form's data-carried: a practice draft brought over for this day (#305),
 // with one ticked group box, its note and its copied photo.
-function load({ serverText = TEMPLATE, backup, status = 'draft', storageThrows = false, carried, store = new Map(), owner = '1-20', campaign = '7', day = 'd001', network, unsaved = false } = {}) {
+function load({ serverText = TEMPLATE, backup, status = 'draft', storageThrows = false, carried, store = new Map(), owner = '1-20', campaign = '7', day = 'd001', network, unsaved = false, busy, links = [] } = {}) {
 	if (backup !== undefined) { store.set(KEY, backup); }
 	const timers = [];
 	const fetches = [];
@@ -71,11 +71,11 @@ function load({ serverText = TEMPLATE, backup, status = 'draft', storageThrows =
 	const context = {
 		document: {
 			querySelector(sel) { return sel === 'form.jl-soap' ? form : null; },
-			querySelectorAll() { return []; },
+			querySelectorAll(sel) { return sel === 'a.jl-daynav-link' ? links : []; },
 			createElement() { return {}; }
 		},
 		localStorage: storage,
-		window: { jlifeBusy: { isPending: () => sending.now, hold: () => () => {} }, addEventListener(name, fn) { windowEvents[name] = fn; } },
+		window: { location: {}, jlifeBusy: busy || { isPending: () => sending.now, hold: () => () => {} }, addEventListener(name, fn) { windowEvents[name] = fn; } },
 		fetch(url, opts) { fetches.push({ url, opts }); return network ? network() : Promise.resolve({ ok: true }); },
 		setTimeout(fn, ms) { timers.push({ fn, ms }); return timers.length; },
 		clearTimeout() {},
@@ -83,7 +83,7 @@ function load({ serverText = TEMPLATE, backup, status = 'draft', storageThrows =
 	};
 	vm.createContext(context);
 	vm.runInContext(SOURCE, context);
-	return { box, saved, store, timers, fetches, tick, note, photo, added, recover, sending, events, windowEvents };
+	return { form, window: context.window, box, saved, store, timers, fetches, tick, note, photo, added, recover, sending, events, windowEvents };
 }
 
 function type(page, text) {
@@ -208,6 +208,79 @@ test('browser-restored controls cannot change a fresh form, and a live form keep
 	page.box.value = 'Browser reset its control';
 	page.windowEvents.pageshow({ persisted: true });
 	assert.strictEqual(page.box.value, 'Text typed on this form');
+});
+
+// The same page with the real busy.js: send(button) is a tap or Enter on the form,
+// posts the submissions the browser would really send.
+function loadWithBusy(options = {}) {
+	const on = { click: [], submit: [], pageshow: [], navigate: [], navigateerror: [] };
+	const listen = { addEventListener(name, fn) { on[name].push(fn); } };
+	const window = { ...listen, navigation: listen, location: new URL('https://example.test/soap/?day=d001') };
+	vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../plugins/jlife-challenges/assets/busy.js'), 'utf8'), { document: listen, window, URL });
+	const control = (extra) => ({ classList: { add() {}, remove() {} }, setAttribute() {}, removeAttribute() {}, ...extra });
+	const arrow = control({ href: 'https://example.test/soap/?day=d002', addEventListener(name, fn) { this[name] = fn; } });
+	const page = load({ ...options, busy: window.jlifeBusy, links: [arrow] });
+	const fire = (name, event = {}) => on[name].forEach((fn) => fn(event));
+	const posts = [];
+	const submit = (form, submitter) => {
+		const event = { target: form, submitter, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+		if (form === page.form) { page.events.submit(event); }
+		fire('submit', event);
+		if (!event.defaultPrevented) { posts.push(submitter); fire('navigateerror'); fire('navigate'); }
+	};
+	page.form.method = 'post';
+	page.form.requestSubmit = (submitter) => submit(page.form, submitter);
+	const button = control({ value: 'submit' });
+	const other = control({ value: 'other' });
+	return { ...page, posts, fire, button, other, send: () => submit(page.form, button), sendOther: () => submit({ method: 'post' }, other), tapArrow: () => arrow.click({ button: 0, preventDefault() {} }) };
+}
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+test('a reflection being submitted stays locked through another action, with an autosave queued (#387 review)', async () => {
+	const replies = [];
+	const page = loadWithBusy({ network: () => new Promise((resolve) => replies.push(resolve)) });
+	type(page, 'First words');
+	page.timers.at(-1).fn(); // the autosave is under way
+	type(page, 'First words, finished');
+	const queued = page.timers.at(-1).fn(); // and a second one waits for it
+	page.send();
+	page.send();
+	assert.deepStrictEqual(page.posts, [], 'the submission waits for the older draft request');
+	replies[0]({ ok: true });
+	await queued;
+	await settle();
+	assert.deepStrictEqual(page.posts, [page.button], 'sent once');
+	assert.strictEqual(page.fetches.length, 1, 'the queued autosave is dropped');
+
+	page.sendOther();
+	page.send();
+	type(page, 'Typed while waiting');
+	const copy = page.store.get(KEY);
+	assert.strictEqual(await page.timers.at(-1).fn(), false);
+	page.tapArrow();
+	page.fire('navigateerror'); // stopped: the first answer is still unknown
+	page.send();
+	assert.strictEqual(await page.timers.at(-1).fn(), false);
+	assert.deepStrictEqual(page.posts, [page.button, page.other], 'no second submission');
+	assert.strictEqual(page.fetches.length, 1, 'no autosave can overtake the submission');
+	assert.strictEqual(page.store.get(KEY), copy, 'the newer writing stays on the device');
+	assert.strictEqual(JSON.parse(copy).text, 'Typed while waiting');
+
+	page.fire('pageshow', { persisted: true });
+	page.send();
+	assert.deepStrictEqual(page.posts, [page.button, page.other, page.button], 'usable after Back');
+});
+
+test('Submit chosen while a day arrow is saving: one submission, and the arrow does not leave', async () => {
+	let reply;
+	const page = loadWithBusy({ network: () => new Promise((resolve) => { reply = resolve; }) });
+	type(page, 'My words');
+	page.tapArrow();
+	page.send();
+	reply({ ok: true });
+	await settle();
+	assert.deepStrictEqual(page.posts, [page.button]);
+	assert.strictEqual(page.window.location.href, undefined);
 });
 
 test('a failed autosave never claims a device copy when storage is blocked', async () => {
