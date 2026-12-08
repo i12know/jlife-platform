@@ -143,7 +143,7 @@ function jlife_challenges_public_reading_url( $view ) {
  *
  * @param int $user_id  Viewer.
  * @param int $group_id Group asked for (0 = default).
- * @return array { state: not_enrolled|solo|denied|ok, groups?: [ { id, name, role, selected } ], group_id?, group_name?, role? (member|starter, the viewer's own), can_start?, start_note? (why Start a group is missing, plain text), posts? }
+ * @return array { state: not_enrolled|solo|denied|ok, groups?: [ { id, name, role, selected } ], group_id?, group_name?, role? (member|starter, the viewer's own), member_count? (active members of the shown group), can_start?, start_note? (why Start a group is missing, plain text), posts? }
  */
 function jlife_challenges_group_view( $user_id, $group_id = 0 ) {
 	$pc = jlife_challenges_participant_campaign( $user_id );
@@ -192,7 +192,8 @@ function jlife_challenges_group_view( $user_id, $group_id = 0 ) {
 	unset( $post );
 	$titles = array();
 	foreach ( $feed as &$post ) {
-		$post['index'] = jlife_challenges_day_index( $campaign, $post['day_key'] );
+		$post['timezone'] = (string) $campaign['timezone']; // For its times (#340).
+		$post['index']    = jlife_challenges_day_index( $campaign, $post['day_key'] );
 		if ( ! array_key_exists( $post['day_key'], $titles ) && function_exists( 'jlife_studies_get_reading_day' ) ) {
 			$r                          = jlife_studies_get_reading_day( (string) $campaign['plan_id'], $post['day_key'] );
 			$titles[ $post['day_key'] ] = $r ? implode( '; ', array_map( static fn( $p ) => (string) $p['display'], (array) ( $r['day']['passages'] ?? array() ) ) ) : '';
@@ -239,15 +240,18 @@ function jlife_challenges_group_view( $user_id, $group_id = 0 ) {
 		$role = $g['selected'] ? $g['role'] : $role;
 	}
 	return array(
-		'state'      => 'ok',
-		'campaign'   => $campaign,
-		'groups'     => $groups,
-		'group_id'   => $chosen,
-		'group_name' => $group ? (string) $group['name'] : '',
-		'role'       => $role,
-		'can_start'  => jlife_challenges_can_start_group( $user_id ),
-		'start_note' => jlife_challenges_start_note( $user_id ),
-		'posts'      => $feed,
+		'state'        => 'ok',
+		'campaign'     => $campaign,
+		'groups'       => $groups,
+		'group_id'     => $chosen,
+		'group_name'   => $group ? (string) $group['name'] : '',
+		// Size of this one group only, and only past the feed gate above (#360).
+		'member_count' => jlife_challenges_active_member_count( $chosen ),
+		'role'         => $role,
+		'user_id'      => (int) $user_id, // The starter's invite section reads with this viewer (#330 PR 2).
+		'can_start'    => jlife_challenges_can_start_group( $user_id ),
+		'start_note'   => jlife_challenges_start_note( $user_id ),
+		'posts'        => $feed,
 	);
 }
 

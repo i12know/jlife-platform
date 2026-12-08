@@ -19,7 +19,7 @@
 		var t = text();
 		var done = function () { note.textContent = data.copied; };
 		if (navigator.clipboard && navigator.clipboard.writeText) {
-			navigator.clipboard.writeText(t).then(done, function () { selectPreview(); });
+			navigator.clipboard.writeText(t).then(done, selectPreview).then(window.jlifeBusy.hold(copy));
 		} else { selectPreview(); }
 	}
 	function selectPreview() {
@@ -33,16 +33,10 @@
 	if (navigator.share) {
 		chat.hidden = false;
 		chat.addEventListener('click', function () {
-			navigator.share({ text: text() }).catch(function () { /* cancelled */ });
+			var release = window.jlifeBusy.hold(chat);
+			navigator.share({ text: text() }).then(release, release); // a rejection is a cancel
 		});
 	}
 	copy.hidden = false;
 	copy.addEventListener('click', copyText);
-
-	// No double posts from a double tap.
-	form.addEventListener('submit', function () {
-		form.querySelectorAll('button[type=submit]').forEach(function (b) {
-			setTimeout(function () { b.disabled = true; }, 0);
-		});
-	});
 }());

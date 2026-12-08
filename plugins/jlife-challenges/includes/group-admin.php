@@ -92,8 +92,8 @@ function jlife_challenges_disable_group( $actor, $group_id ) {
 }
 
 /**
- * Enable a disabled group. Refused if that would put any member over the
- * group limit. Organizers only.
+ * Enable a disabled group. Refused if the group's campaign is closed (#183), or
+ * if that would put any member over the group limit. Organizers only.
  *
  * @param int $actor    Organizer.
  * @param int $group_id Group.
@@ -104,7 +104,8 @@ function jlife_challenges_enable_group( $actor, $group_id ) {
 }
 
 /**
- * Set a group's status to active or disabled (audited).
+ * Set a group's status to active or disabled (audited). A group in a closed
+ * campaign can be disabled but not enabled again (#183).
  *
  * @param int    $actor    Organizer.
  * @param int    $group_id Group.
@@ -118,6 +119,9 @@ function jlife_challenges_set_group_status( $actor, $group_id, $status ) {
 	}
 	if ( $status === $group['status'] ) {
 		return true;
+	}
+	if ( 'active' === $status && ! jlife_challenges_campaign_accepts_writes( (int) $group['campaign_id'] ) ) {
+		return jlife_challenges_campaign_closed_error(); // #183: enabling would reopen the feed of a closed campaign.
 	}
 	if ( 'disabled' === $status ) {
 		jlife_challenges_release_due_shares( (int) $group_id ); // #209: shares whose day has opened go out first; the rest are withdrawn below.
@@ -142,8 +146,9 @@ function jlife_challenges_set_group_status( $actor, $group_id, $status ) {
 }
 
 /**
- * What state a group's invite code is in. The code itself is stored hashed and
- * cannot be shown again; this is all an organizer can learn about it.
+ * What state a group's invite code is in. This is all an organizer can learn
+ * about it: the code is looked up by its hash, and its encrypted copy
+ * (#330 PR 2) is readable only by the group's active starter.
  *
  * @param array $group Group row.
  * @return array { state: none|active|expired, expires: UTC 'Y-m-d H:i:s' or '' }
@@ -184,9 +189,10 @@ function jlife_challenges_revoke_invite( $actor, $group_id ) {
 		array(
 			'invite_hash'    => '',
 			'invite_expires' => null,
+			'invite_secret'  => null, // #330 PR 2: the encrypted copy goes with the code.
 		),
 		array( 'id' => (int) $group_id ),
-		array( '%s', '%s' ),
+		array( '%s', '%s', '%s' ),
 		array( '%d' )
 	);
 	jlife_challenges_audit( $actor, 'invite_revoked', 'group', (int) $group_id, (int) $group['campaign_id'] );

@@ -53,7 +53,7 @@ On the first run after this change (and only then) it creates two **drafts**, bo
 
 - **Copy:** only the "Page copy" and "CTA block" sections of `landing-page.md` and `landing-page.vi.md`. Reviewer notes, PENDING/decision blockquotes, translator notes, the logo section and the unapproved acknowledgement line are **not** included (add the acknowledgement in wp-admin once its wording is approved).
 - **The Vietnamese is an unreviewed, machine-assisted draft.** The translator must review it before it is published.
-- **CTA routes:** the buttons use the real [#112](https://github.com/i12know/jlife-platform/issues/112) routes, in both the hero and the final call: "Read on my own" is `/join/?mode=solo`, "Start a group" is `/join/?mode=start`, "I have an invite code" is `/join/`, and "Sign in" is `/signin/`. The Vietnamese page adds `lang=vi` to each (the app screens show Vietnamese only when the URL says so; without it a Vietnamese visitor lands on an English form). The seed holds no hidden notes. Seeding is unchanged: these links only apply to a first seed; see "Owner step" below for pages that already exist.
+- **CTA routes:** the buttons use the real [#112](https://github.com/i12know/jlife-platform/issues/112) routes, in both the hero and the final call: "Read on my own" is `/join/?mode=solo`, "Start a group" is `/join/?mode=start`, "I have an invitation code" is `/join/`, and "Sign in" is `/signin/`. The Vietnamese page adds `lang=vi` to each (the app screens show Vietnamese only when the URL says so; without it a Vietnamese visitor lands on an English form). The seed holds no hidden notes. Seeding is unchanged: these links only apply to a first seed; see "Owner step" below for pages that already exist.
 - **No logo:** none is checked in. Add the approved logo in the editor (an Image block at the top, with the alt text from `design/latoc/brand-guidelines.md`).
 - The page title is the theme's single h1; the content starts at h2.
 
@@ -70,7 +70,7 @@ The seed is applied once and never overwrites an edit, so the seeded pages that 
 |---|---|---|
 | Read on my own / Đọc một mình | `/join/?mode=solo` | `/join/?mode=solo&lang=vi` |
 | Start a group / Lập một nhóm | `/join/?mode=start` | `/join/?mode=start&lang=vi` |
-| I have an invite code / Tôi có mã mời | `/join/` | `/join/?lang=vi` |
+| I have an invitation code / Tôi có mã tự mời nhóm | `/join/` | `/join/?lang=vi` |
 | Sign in / Đăng nhập (text link) | `/signin/` | `/signin/?lang=vi` |
 
 Check afterwards: from `/vi/` every sign-up button opens a Vietnamese form, and from `/` an English one. The old hidden `TODO(#112)` notes, if the page has them, can be deleted (they are invisible Custom HTML blocks).
@@ -122,7 +122,7 @@ Three ordinary WordPress pages, in English and Vietnamese, linked as Polylang tr
 - **Seeded once:** recorded in the option `jlife_challenges_help_pages_seeded`; each page also carries the meta `_jlife_help_seed`. An edited page is never overwritten, and a page the owner deletes or trashes is not recreated. To recreate on purpose: `wp option delete jlife_challenges_help_pages_seeded` and re-deploy; only missing pages are created.
 - **Page IDs live in options** (the English page; Polylang resolves the reader's language): `jlife_challenges_help_page_id`, `jlife_challenges_rules_page_id`, `jlife_challenges_privacy_page_id`. `wp jlife help-pages status` prints each option, its ID and the page's status. To use a page you wrote yourself: `wp option update jlife_challenges_privacy_page_id <page ID>`.
 - **Where the links appear.** A small Help · Rules · Privacy footer on Today, `/soap`, My Marathon, My Group, `/share`, the sign-out confirmation, `/join`, `/signin` and `/consent`, in the participant's language (the Polylang translation when it is published, else the page the option names). A **Privacy** link ("Read the full privacy summary") on the consent step. A "How SOAP works" link beside the SOAP one-liner's "More". **A link appears only when its page is published**: drafts and missing pages give no link, never a broken one. So until the owner publishes the pages, the screens look exactly as before, and the consent step has no Privacy link.
-- **Keep the SOAP anchor.** The heading "What SOAP means" on the Help page has the HTML anchor `what-is-soap`, which the SOAP link jumps to. If you retitle that heading, keep the anchor (Advanced > HTML anchor in the editor).
+- **Keep the SOAP anchor.** The heading "SOAP: an optional way to reflect" on the Help page has the HTML anchor `what-is-soap`, which the SOAP link jumps to. If you retitle that heading, keep the anchor (Advanced > HTML anchor in the editor).
 - **Publish order:** edit the wording, replace the placeholder, delete the DRAFT notice, get the Vietnamese reviewed, then publish the English and Vietnamese page of each. Publish all three before the Nov 29 shadow pilot stores real participant data.
 
 ### D19: youth (13 to 17) group sharing needs no setting
@@ -281,6 +281,70 @@ code leaves the protected file intact but unused. Preserve it for recovery and
 revoke the dedicated key in Brevo if it is no longer needed. No credentials are
 stored in WordPress options, so a normal database export does not contain them.
 The host's full-account backups may include the protected file.
+
+## Email budget
+
+The Brevo Free plan's published limit is **300 emails a day**. Sign-in and join
+codes, the staff-account notice, the test-campaign invitation and daily reminders
+all draw on it, as does any other site sending through the same Brevo account.
+
+**Typical use** (estimates from the code, not measured):
+
+- **Reminders:** at most **one email per day** for each person who opted in, is
+  actively enrolled and has accepted consent, per campaign open that day. So 100
+  opted-in people use about 100 a day. A send that fails is tried up to 4 times.
+  Dry run sends nothing; Test sends only to the listed inboxes. They start at
+  06:00 Pacific, so they can draw on the quota before daytime sign-ups.
+- **Codes:** one email per request, including each **Send a new code**. The same
+  form sent again within 30 seconds (a double tap) sends nothing. A request
+  to sign in with an address that has no account sends nothing. Participants stay
+  signed in on a device (180 days), so most codes should come from new people and
+  new devices.
+- **Rule of thumb:** 300 minus the opted-in count is roughly what is left for
+  codes. At 200 opted in, that is about 100. Allow more than one code per sign-up.
+
+**"Continue signing in" button (#323):** the code email is HTML with a plain-text
+part, and its button holds a token that lasts 60 minutes and cannot sign anyone in
+without the code. The host's access log and Brevo (which may rewrite links) can
+see it. On QA, a link that opens in a different browser asks for the site password
+again; that is not part of the real journey. Solo, start and invitation sign-ups are
+made only when the person confirms after the code, so someone who stops at the
+consent page has an account but no enrollment. The confirm step uses the database's
+`GET_LOCK`; if the host does not allow it, joins still happen only once.
+
+**Per-IP code limit (#323 D2):** 30 per hour; 3 per email per 15 minutes. Raise
+it **only on an event day** (many people signing up on one Wi-Fi), after checking
+the day's remaining quota in Brevo. Run on the server (`wp` means the WP-CLI call
+from the restore section, with `--url=<site>`; the setting is per site):
+
+```bash
+wp jlife auth ip-limit 60 --hours=12   # raise; lapses by itself (default 24, at most 72)
+wp jlife auth ip-limit                 # show the current limit and when it lapses
+wp jlife auth ip-limit clear           # back to 30
+```
+
+It is stored in the site's database, so no file is edited: the portable
+installer's integrity check is unaffected, and `wp-config.php` must not be
+changed for this. A limit above 200 is stored as 200; other invalid values are
+refused. Each bucket keeps its count, so a network that was already refused is
+let through as soon as the limit is higher than its count. There is **no
+site-wide hourly circuit breaker** (owner decision, #323).
+
+**When a send is refused** (`wp_mail` returns false). This is existing behavior;
+the misleading screen for codes is tracked in
+[#355](https://github.com/i12know/jlife-platform/issues/355):
+
+- **Code:** the person still sees the usual "check your email" screen and gets
+  nothing. It is not retried, and the request still counts against both limits.
+  The server log gets a fixed line with no personal data, and with Brevo on,
+  staff see the failed-send admin notice (`send_failed`) until a later send is
+  accepted.
+- **Reminder:** logged `send_failed` and retried after 10, 30 and 60 minutes (4
+  attempts in all), never at or after 12:00 campaign time; then `failed`. It is
+  not sent later.
+- **Not verified:** how Brevo answers over SMTP once the quota is used up. If it
+  accepts the message and then holds or drops it, WordPress records `accepted`
+  and shows nothing. Check the Brevo dashboard.
 
 ## Daily reading reminders (#63 Phase B)
 
@@ -486,7 +550,9 @@ with `pilot-`, never `test-`, so the test-campaign removal cannot delete it.
   `wp jlife campaign set-engine <id> reflection-v1` before Day 1.
 - **Check it** with **pilot_campaign = status** (`wp jlife pilot status`):
   key, dates, phase, scoring engine, number of enrollments, and how many people chose
-  "I'll start Dec 20". Counts only, safe in the public log.
+  "I'll start Dec 20" and never joined the pilot. Counts only, safe in the public log.
+- **Leaving a group is not leaving the campaign.** The enrollment stays active;
+  see "Who counts as having left" under the rollover below.
 - **Do this after the test campaign is removed** and before the Nov 29
   announcement. Sign-ups from creation (Nov 28 evening) join the pilot by default (the join rule,
   design §3b); from Dec 14 00:00 Pacific new sign-ups go to the Marathon.
@@ -496,6 +562,140 @@ with `pilot-`, never `test-`, so the test-campaign removal cannot delete it.
 - **"I'll start Dec 20"** appears on `/join` while the pilot is what people
   join. It creates the account and a flag; the person is not enrolled and gets
   no email until the rollover (#180) and their reminder choice (#181).
+
+## Practice-to-Marathon changeover: one short window (#183)
+
+Owner decisions of 2026-12-07 ([#174](https://github.com/i12know/jlife-platform/issues/174#issuecomment-7501222931)).
+**The time is not set and nothing here runs without the owner's GO.** This is
+the order for the real changeover; the two rollover sections below explain each
+command and its counts. `wp` is the WP-CLI call from the restore section.
+
+What people notice: the site is closed for a short while after the practice
+ends. Then the same groups, invitation codes and reminder choices are there for
+the Marathon, at zero points and with an empty feed. Practice entries must be
+submitted by the end of Dec 13. From midnight until the site reopens, sign-ups
+and group codes do not work.
+
+**Before the window**
+
+- `wp jlife invite-key status` says `ready`. No deploy runs during the window.
+- `wp jlife pilot status` and `wp jlife official status`: note the IDs. The
+  Marathon normally does not exist yet.
+
+**1. Close the site.** In the web root (`~/latoc.vayhub.org`):
+
+```bash
+echo '<?php $upgrading = (string) time();' > ~/latoc.vayhub.org/.maintenance
+```
+
+WordPress reads this file before plugins, sign-in sessions, REST, AJAX and
+wp-admin, so every web request on the network stops, for organizers too. Do
+**not** use `wp maintenance-mode activate`: WordPress ignores its file after 10
+minutes. This one is worked out again on every request, so it never runs out.
+Check that each prints 503:
+
+```bash
+for p in / /wp-json/ /wp-admin/admin-ajax.php; do curl -s -o /dev/null -w "%{http_code} $p\n" "https://latoc.vayhub.org$p"; done
+```
+
+**2. Pause background jobs.** The server cron uses WP-CLI, which ignores the
+closed sign:
+
+```bash
+mv ~/.latoc/cron.sh ~/.latoc/cron.sh.paused
+```
+
+Wait until `~/.latoc/cron.lock` is gone and no `wp-cli` process is listed by
+`ps`, and at least two minutes for web requests that had already started. PHP's
+60-second limit does not count time spent waiting, so it proves nothing here.
+Prove instead that nothing else is connected to the database: a web request, a
+background job or another operator command would each show as a connection.
+phpMyAdmin may not, so nobody uses it during the window.
+
+```bash
+wp db query "SELECT COUNT(*) AS others FROM information_schema.processlist WHERE id <> CONNECTION_ID()"
+```
+
+Go on only when it prints 0 twice, a minute apart. If it does not reach 0, find
+out what is connected; do not go on.
+
+**3. Back up, and prove the backup, before changing anything:**
+
+```bash
+B=~/.latoc/backups/changeover-$(date +%Y%m%d-%H%M%S).sql; (umask 077; wp db export "$B" && gzip "$B" && gzip -t "$B.gz" && echo "backup ok: $B.gz")
+bash latoc-restore-test.sh "$B.gz"   # bin/deploy/latoc-restore-test.sh, copied to the server before the window
+```
+
+The second command loads this backup into a scratch database, compares it with
+the live one, and deletes the scratch copy. Go on only if it ends with
+`RESTORE TEST PASSED`. Any difference, missing table or failed query ends with
+`RESTORE TEST FAILED`. It works on production only; never run it for `latoc-qa`.
+
+**4. Close the practice:** `wp jlife campaign close <pilot id> --dry-run`, then
+without `--dry-run`.
+
+**5. Create the Marathon and check its settings:**
+
+```bash
+wp jlife official create --scoring-engine=reflection-v1 --photo-reflections
+wp jlife official status
+```
+
+`status` must say `scoring engine reflection-v1, photo reflections on` and 0 for
+every count. If the campaign already existed, `create` does not change its
+settings: run `wp jlife campaign set-engine <official id> reflection-v1` and
+`wp jlife campaign set-photos <official id> on`, then `status` again. If any
+entries, points or shares are not 0, stop: the rollover refuses a campaign that
+is not empty, on purpose.
+
+**6. Roll over people and reminders** (part 1 below): `--preview`, `--execute`,
+`--verify`. Verify must pass, with `reminders_not_carried` 0.
+
+**7. Roll over groups and invitations** (part 2 below): `--preview`,
+`--validate`, `--execute`, `--verify`. The plan is fine as written; edit it only
+for a real exception. Verify must pass, with `invites_changed` 0,
+`invites_unsettled` 0, `unplanned_groups` 0, `extra_members` 0 and
+`not_enrolled` 0. `--verify` can say "Verified" with `unplanned_groups` or
+`extra_members` above 0; in this window that still means **do not reopen**.
+
+**8. Check, then reopen.** Run the database connection check from step 2 again,
+then `wp jlife official status`: it must finish without an error, with entries,
+ledger rows and shares still 0. Only then:
+
+```bash
+rm ~/latoc.vayhub.org/.maintenance
+mv ~/.latoc/cron.sh.paused ~/.latoc/cron.sh
+```
+
+On a phone: the home page opens, and a member sees "Almost time" and their group.
+An invitation link sent during the practice opens the join form with its code
+filled in (the form does not name the group), and a member's My Group shows the
+same code under the right group.
+
+**If the group step was interrupted:** keep the site closed, and use the same
+plan file and one operator. Run `--execute` again, then `--verify`. If
+`unplanned_groups` is not 0, a group was made but not recorded. List the groups
+and the recorded IDs:
+
+```bash
+T=$(wp db prefix)jlife_; wp db query "SELECT g.id, g.status, g.started_by, (SELECT COUNT(*) FROM ${T}group_members m WHERE m.group_id = g.id) AS members, (SELECT COUNT(*) FROM ${T}group_shares s WHERE s.group_id = g.id) AS shares, (SELECT COUNT(*) FROM ${T}groups p WHERE p.campaign_id = <pilot id> AND p.invite_hash = g.invite_hash) AS practice_code FROM ${T}groups g WHERE g.campaign_id = <official id>"
+wp option get jlife_rollover_groups_<official id> --format=json
+```
+
+Disable a group (`wp jlife group disable <id>`) only if it is missing from the
+recorded IDs **and** its `started_by`, `members`, `shares` and `practice_code`
+are all 0. Its code was never shown to anyone. (A recorded group whose practice
+code was revoked can show `practice_code` 1 or more, because both codes are
+empty. That is harmless; leave it active.) Then run `--verify` and the list
+again: every count in step 7 must hold, every recorded group must be active, and
+the only other groups are the ones you just disabled. If any of this cannot be
+shown, restore the backup from step 3.
+
+**If another step fails:** keep the site closed. Rollover commands can be run again.
+Otherwise restore the backup from step 3, check `wp jlife pilot status`, then
+reopen. **After reopening, do not restore that backup**: it would erase what
+people did since, and starters of groups with two or more members can already
+write ahead before Dec 20. Fix forward instead.
 
 ## Official Marathon and rollover, part 1 (#180)
 
@@ -512,12 +712,13 @@ plan: sign-ups join the pilot until Dec 13 and the Marathon from Dec 14. With
 to Dec 20 and hides "I'll start Dec 20". `wp jlife official create` therefore
 refuses when no pilot campaign exists, unless `--force` is given.
 
-1. **By Dec 14: create the official campaign** (any time after the pilot
-   exists; it is not current for anyone, and takes no sign-ups, until the pilot
-   ends):
+The real run follows the changeover window above, which sets the order. The
+steps here explain each command.
+
+1. **Create the official campaign:**
 
    ```bash
-   wp jlife official create
+   wp jlife official create --scoring-engine=reflection-v1 --photo-reflections
    wp jlife official status
    ```
 
@@ -526,7 +727,7 @@ refuses when no pilot campaign exists, unless `--force` is given.
    changes the second time. `status` prints, for example:
 
    ```text
-   marathon-2026 (id 14): 2026-12-20 to 2027-04-02, status active, phase upcoming, 104 days.
+   marathon-2026 (id 14): 2026-12-20 to 2027-04-02, status active, phase upcoming, 104 days, scoring engine reflection-v1, photo reflections on.
      enrollments          0
      entries              0
      ledger_rows          0
@@ -534,9 +735,9 @@ refuses when no pilot campaign exists, unless `--force` is given.
    New sign-ups join now: pilot-2026-12 (id 13).
    ```
 
-2. **Dec 14: close the pilot** (design §3c): `wp jlife campaign close <pilot id> --dry-run`,
+2. **Close the pilot** (design §3c): `wp jlife campaign close <pilot id> --dry-run`,
    then without `--dry-run`.
-3. **Take a backup** (run the deploy, or `wp db export` into `~/.latoc/backups/`).
+3. **A verified backup** already exists: in the window it is taken before steps 1 and 2.
 4. **Preview, then execute, then verify** (IDs from `wp jlife pilot status`
    and `wp jlife official status`):
 
@@ -560,6 +761,11 @@ refuses when no pilot campaign exists, unless `--force` is given.
      skipped_wait_details_missing        0
    ```
 
+   Execute also prints `reminders_on_carried`, `reminders_off_carried` and
+   `reminders_ask_again` (opt-ins whose recorded consent is missing or has a
+   wording not reviewed for the Marathon: those people choose again).
+   Verify's `reminders_not_carried` should be 0.
+
    Execute adds `enrolled_now` and ends with "Enrolled N; M were already
    enrolled." Verify prints `expected`, `enrolled_once`, `missing`,
    `duplicate_enrollments`, `destination_enrollments`,
@@ -577,18 +783,59 @@ refuses when no pilot campaign exists, unless `--force` is given.
    campaign, and record the preview, execute and verify counts on #180 by
    Dec 18.
 
-What it does not do: groups (#182), reminder consent (#181: nobody gets an
-official reminder until they choose it), guardian consent (recorded again by an
+**Who counts as having left** (`skipped_left_source`):
+
+- **Leaving a group is not leaving the Marathon.** A participant's "Leave this
+  group", and **Remove** from a group on the Groups admin page, end that group
+  membership only. The pilot enrollment stays active, so the person is still
+  carried into the Marathon at rollover, even if they are in no group.
+- `skipped_left_source` counts pilot enrollments that are no longer active.
+  Only removing the participant from the **campaign** (an organizer action)
+  does that. There is currently no participant button, admin screen or WP-CLI
+  command for it: the function is `jlife_challenges_remove_member()`.
+- Such a removal overrides an earlier "I'll start Dec 20" (owner decision D3 on
+  #323): the person is not enrolled by the rollover.
+- If a removed person joins the pilot again while it is still open, the
+  enrollment is active again and they are carried.
+- **Disabling a group** (`wp jlife group disable`) is not leaving either. Its
+  memberships stop counting while it is disabled, and it is left out of the
+  group plan (part 2), but the members' campaign enrollments stay active and
+  they are carried.
+- **Removing a user from the site with WP-CLI**
+  (`wp user delete pilot@example.test --url=https://site.example.test`, no
+  `--network`) keeps the network account but **purges this site's J-Life data**:
+  the campaign enrollments and group membership rows are deleted, with their
+  entries, shares, points and reminder choices. The person is not carried over,
+  and is not counted in `skipped_left_source`. `--reassign=<user id>` moves
+  their WordPress posts and links to that user; without it their posts are
+  deleted. J-Life data is never reassigned.
+- **Deleting the account network-wide**
+  (`wp user delete pilot@example.test --network --url=https://site.example.test`,
+  or Network Admin → Users) removes the account and their posts on every site
+  (`--reassign` cannot be used). It purges the same J-Life enrollments and group
+  membership rows, so again they are neither carried nor counted. The purge runs
+  only on the site the command runs on (`--url`; Network Admin runs on the main
+  site), so name the J-Life site.
+- **Remove on the site's own Users screen** is different from both: it removes
+  the user from the site but purges **no** J-Life data. Enrollments and group
+  membership rows stay, so a pilot participant is **still carried**.
+
+Reminder choices carry with their original dates, language and wording version
+(#183). A choice already made for the Marathon is never replaced, also on a
+rerun. The unsubscribe link in an old practice email stops the Marathon
+reminders too. Nothing is sent before Dec 20.
+
+What it does not do: groups (#182), guardian consent (recorded again by an
 organizer where that option is on), and nothing in the pilot changes.
 
-**Rollback:** before Dec 20 nobody can write in the official campaign, so a
-wrong run is undone by restoring the backup from step 3. Do not delete
-enrollment rows by hand.
+**Rollback:** while the site is still closed, a wrong run is undone by restoring
+the window's backup. Not after it reopens: starters of groups with two or more
+members can write ahead before Dec 20. Do not delete enrollment rows by hand.
 
 ## Rollover, part 2: official groups (#182)
 
 Run after part 1 has executed and verified (people must be enrolled in the
-Marathon before they can be put in its groups), and by Dec 18. Design: §3d,
+Marathon before they can be put in its groups), in the same window. Design: §3d,
 "Part 2". The plan file holds display names and user IDs: keep it in a private
 folder on the server (for example `~/.latoc/`), never in the web root, never
 attached to an issue or pasted into chat, and delete it after Dec 20.
@@ -601,8 +848,8 @@ attached to an issue or pasted into chat, and delete it after Dec 20.
 
    It refuses to overwrite an existing plan file; pick a new name or delete the
    old one first.
-2. **Review and edit it** (File Manager → download, or a text editor on the
-   server). One row per person per group; the first line and the header stay
+2. **Edit it only for exceptions** (a text editor on the server). Unedited, it
+   keeps every active group with its people and starters. One row per person per group; the first line and the header stay
    as they are:
 
    ```text
@@ -616,8 +863,8 @@ attached to an issue or pasted into chat, and delete it after Dec 20.
    - **Rename a group:** change `group_name` on every row of that group.
    - **Merge two groups:** give one group's rows the other group's
      `group_key` and `group_name` (delete a row if that person is already in
-     the other group).
-   - **Drop a group:** delete its rows. Its people stay in the Marathon, solo
+     the other group). The merged-away group's code stops working.
+   - **Drop a group:** delete its rows. Its code stops working. Its people stay in the Marathon, solo
      unless they are in another group.
    - **Move a person:** change the `group_key` and `group_name` on their row.
    - **A new group:** use a new key such as `new-1` on its rows.
@@ -635,18 +882,33 @@ attached to an issue or pasted into chat, and delete it after Dec 20.
    `group_name_invalid`, `group_name_mismatch`, `duplicate_membership`,
    `minor_starter`, `group_limit`, `start_limit`. `not_enrolled` counts rows
    for people who are not in the Marathon (never added; not an error).
-4. **Back up, then execute:**
+   Validate and execute also stop if a group's encrypted invitation does not
+   decrypt or does not match its hash, and name the practice group ID. Keep the
+   site closed, then fix the key (docs/invite-key.md) and validate again. If it
+   cannot be repaired, the owner decides whether to revoke that practice code
+   (J-Life → Groups needs the open site, so use
+   `wp eval 'jlife_challenges_revoke_invite( <organizer user id>, <group id> );'`);
+   that Marathon group then starts without a code.
+4. **Execute** (refused while the pilot is open):
 
    ```bash
    wp jlife campaign rollover-groups --from=<pilot id> --to=<official id> --plan=$HOME/.latoc/groups-plan.csv --execute
    ```
 
    It prints `groups_created`, `groups_existing`, `memberships_added`,
-   `memberships_existing`, `not_enrolled` and `membership_errors`. Each new
-   group gets a new invite code, valid until Apr 2, written **only** to
+   `memberships_existing`, `not_enrolled` and `membership_errors`, then what
+   happened to each practice group's invitation (#183):
+
+   - `invites_shareable`: same code, and members can share it from My Group.
+   - `invites_hash_only`: an older code. It still works but cannot be shown.
+   - `invites_none`: the code was revoked, or ran out before the practice
+     ended. The group has no code until its starter or an organizer makes one.
+   - `invites_kept`: changed by someone since the group was made; left alone.
+
+   Carried codes work until Apr 2. Nobody needs a new one. Only a group added
+   by hand (`new-1`) gets a new code, written **only** to
    `groups-plan.csv.codes.csv` next to the plan (mode 0600), never to the
-   screen. Send each leader their group's code or link from that file, then
-   delete the file. A lost code: J-Life → Groups → reset the group's code.
+   screen; send it to that leader, then delete the file.
    Running execute again adds nothing; if it stopped part-way, running it
    again finishes it.
 5. **Verify:**
@@ -657,14 +919,15 @@ attached to an issue or pasted into chat, and delete it after Dec 20.
 
    It prints `groups_planned`, `groups_found`, `groups_missing`,
    `memberships_planned`, `memberships_found`, `memberships_missing`,
-   `role_mismatch`, `extra_members`, `unplanned_groups`, `not_enrolled` and
-   `plan_errors`, and ends with "Verified" or an error. `extra_members` (people
-   who joined with a new code) and `unplanned_groups` (groups made by hand)
-   are reported, not failures; an empty unplanned group left by a crash during
-   execute can be disabled in J-Life → Groups.
+   `role_mismatch`, `extra_members`, `unplanned_groups`, `not_enrolled`,
+   `plan_errors`, `invites_expected`, `invites_same`, `invites_changed` and
+   `invites_unsettled` (must be 0; run execute again), and ends with "Verified" or an error. `extra_members` (people
+   who joined with a code) and `unplanned_groups` (groups made by hand)
+   are reported, not failures, once people are active again. In the changeover
+   window both must be 0: see "If the group step was interrupted" above.
 
-Old pilot codes never open an official group: the pilot is closed, so its
-codes open nothing at all.
+A practice code opens its Marathon group and never the closed practice group.
+Resetting or revoking it in the Marathon, or disabling that group, ends it.
 
 ## Daily devotionals (#211)
 
@@ -847,7 +1110,7 @@ Photo reflections need the setting on for the campaign you test with. The settin
   gunzip -c backups/<timestamp>.sql.gz | /opt/cpanel/ea-php82/root/usr/bin/php ~/.latoc/wp-cli-2.11.0.phar --path=<document root> db import -
   ```
 
-- **Restore test** ([#56](https://github.com/i12know/jlife-platform/issues/56)): [`bin/deploy/latoc-restore-test.sh`](../bin/deploy/latoc-restore-test.sh) loads the newest backup into a scratch database (`<cpanel user>_rtest`, created and deleted with cPanel's `uapi`), compares table and row counts with the live site, and always deletes the scratch database. It only reads the live database and prints no passwords (the database password goes to a `mktemp` file, mode 600, removed on exit). Paste the script into cPanel → Terminal as `~/.latoc/restore-test.sh`, run it, then delete it. Re-run it before the Nov 29 shadow pilot and after any change to the backup step.
+- **Restore test** ([#56](https://github.com/i12know/jlife-platform/issues/56)): [`bin/deploy/latoc-restore-test.sh`](../bin/deploy/latoc-restore-test.sh) loads the newest backup into a scratch database (`<cpanel user>_rtest`, created and deleted with cPanel's `uapi`), compares table and row counts with the live site (including every table the Marathon rollover touches, and the rollover options), and always deletes the scratch database it made. It ends with `RESTORE TEST PASSED`, or `RESTORE TEST FAILED` and a non-zero exit on any difference or failed query; `bin/deploy/test-restore-test.sh` covers this in CI. Give a backup file to test that one. On an open site, activity since the backup also counts as a difference, so test a fresh backup at a quiet time. Production only: it refuses any other site address. It only reads the live database and prints no passwords (the database password goes to a `mktemp` file, mode 600, removed on exit). Paste the script into cPanel → Terminal as `~/.latoc/restore-test.sh`, run it, then delete it. Re-run it before the Nov 29 shadow pilot and after any change to the backup step.
 - **Last restore test: 2026-11-19, passed.** Backup `20261119T030929Z.sql.gz` (256 KB) passed `gzip -t`; scratch database created and granted (`status: 1`); import succeeded in under a second; **31 of 31 tables** restored; row counts matched live exactly for `options` (177), `users` (11), `posts` (120), `blogs` (1) and every J-Life table checked (campaigns, enrollments, group members, SOAP entries, score ledger, audit log); restored `siteurl` was `https://latoc.vayhub.org`; scratch database deleted.
 
 ## Rollback

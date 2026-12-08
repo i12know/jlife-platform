@@ -140,7 +140,7 @@ function jlife_challenges_groups_admin_error_code( WP_Error $error ) {
  *
  * @param string $method 'GET' or 'POST' (only POST changes anything).
  * @param array  $fields Request fields.
- * @return array { code, group_id, reveal } where code is forbidden|bad_method|bad_op|bad_nonce|duplicate|bad_days|not_allowed|name_invalid|limit|already|same_group|confirm_needed|enable_limit|failed or the success code created|renamed|invite_reset|invite_revoked|member_added|member_removed|member_moved|group_disabled|group_enabled|limits_saved (or limits_invalid)|encourage_on|encourage_off|replies_on|replies_off.
+ * @return array { code, group_id, reveal } where code is forbidden|bad_method|bad_op|bad_nonce|duplicate|bad_days|not_allowed|name_invalid|limit|already|same_group|confirm_needed|enable_limit|enable_closed|failed or the success code created|renamed|invite_reset|invite_revoked|member_added|member_removed|member_moved|group_disabled|group_enabled|limits_saved (or limits_invalid)|encourage_on|encourage_off|replies_on|replies_off.
  */
 function jlife_challenges_groups_admin_apply( $method, array $fields ) {
 	if ( ! current_user_can( 'manage_options' ) ) {
@@ -233,6 +233,9 @@ function jlife_challenges_groups_admin_apply( $method, array $fields ) {
 		$r = jlife_challenges_enable_group( $actor, $group_id );
 		if ( is_wp_error( $r ) && 'jlife_group_limit' === $r->get_error_code() ) {
 			return jlife_challenges_groups_admin_result( 'enable_limit', $group_id );
+		}
+		if ( is_wp_error( $r ) && 'jlife_campaign_closed' === $r->get_error_code() ) {
+			return jlife_challenges_groups_admin_result( 'enable_closed', $group_id );
 		}
 	} elseif ( 'rename' === $op ) {
 		$r = jlife_challenges_rename_group( $actor, $group_id, $name );
@@ -387,15 +390,15 @@ function jlife_challenges_groups_admin_view( $actor, $campaign_id = 0, $group_id
  */
 function jlife_challenges_groups_admin_notice_text( $code ) {
 	$ok     = array(
-		'created'        => __( 'Group created. Copy its invite code below now: it is shown only once.', 'jlife-challenges' ),
+		'created'        => __( 'Group created. Copy its invitation code below now: this page shows it only once.', 'jlife-challenges' ),
 		'renamed'        => __( 'Group renamed.', 'jlife-challenges' ),
-		'invite_reset'   => __( 'New invite code made. The old one no longer works. Copy it now: it is shown only once.', 'jlife-challenges' ),
-		'invite_revoked' => __( 'Invite code revoked. Nobody can join this group with a code until you make a new one.', 'jlife-challenges' ),
+		'invite_reset'   => __( 'New invitation code made. The old one no longer works. Copy it now: this page shows it only once.', 'jlife-challenges' ),
+		'invite_revoked' => __( 'Invitation code revoked. Nobody can join this group with a code until you make a new one.', 'jlife-challenges' ),
 		'member_added'   => __( 'Member added.', 'jlife-challenges' ),
 		'member_removed' => __( 'Member removed from this group. Their entries, points and other groups are unchanged.', 'jlife-challenges' ),
 		'member_moved'   => __( 'Member moved. What they shared before stays with their old group.', 'jlife-challenges' ),
-		'group_disabled' => __( 'Group disabled. Its invite code no longer works and its members cannot read its feed. Nothing was deleted.', 'jlife-challenges' ),
-		'group_enabled'  => __( 'Group enabled. Its members can read its feed again, and its invite code works again if it has not expired or been revoked.', 'jlife-challenges' ),
+		'group_disabled' => __( 'Group disabled. Its invitation code no longer works and its members cannot read its feed. Nothing was deleted.', 'jlife-challenges' ),
+		'group_enabled'  => __( 'Group enabled. Its members can read its feed again, and its invitation code works again if it has not expired or been revoked.', 'jlife-challenges' ),
 		'limits_saved'   => __( 'Group limits saved. Nobody was removed from a group.', 'jlife-challenges' ),
 		'encourage_on'   => __( 'Encourage is on. Members can now encourage each other\'s posts in My Group.', 'jlife-challenges' ),
 		'encourage_off'  => __( 'Encourage is off. The button and counts are hidden; nothing was deleted.', 'jlife-challenges' ),
@@ -414,6 +417,7 @@ function jlife_challenges_groups_admin_notice_text( $code ) {
 		'confirm_needed' => __( 'Tick the box to confirm, then disable the group. Nothing was changed.', 'jlife-challenges' ),
 		/* translators: %d: the most groups one person can be in. */
 		'enable_limit'   => sprintf( __( 'Not enabled: someone in this group is already in the most groups they can join (%d). Move or remove them first.', 'jlife-challenges' ), jlife_challenges_max_groups() ),
+		'enable_closed'  => __( 'Not enabled: this reading period has closed.', 'jlife-challenges' ),
 		'limits_invalid' => __( 'Choose limits from the lists. A person cannot start more groups than they can be in. Nothing was changed.', 'jlife-challenges' ),
 		'failed'         => __( 'Something went wrong. Nothing was changed.', 'jlife-challenges' ),
 	);
@@ -486,7 +490,7 @@ function jlife_challenges_groups_admin_days_select( $id ) {
  */
 function jlife_challenges_groups_admin_invite_text( array $invite ) {
 	if ( 'none' === $invite['state'] ) {
-		return __( 'No invite code', 'jlife-challenges' );
+		return __( 'No invitation code', 'jlife-challenges' );
 	}
 	$date = jlife_challenges_groups_admin_date( $invite['expires'] );
 	if ( 'expired' === $invite['state'] ) {
@@ -517,10 +521,10 @@ function jlife_challenges_groups_admin_html( array $view, $result = '', $reveal 
 	if ( is_array( $reveal ) && '' !== (string) ( $reveal['code'] ?? '' ) ) {
 		$html .= '<div class="notice notice-info"><p>'
 			/* translators: %s: group name. */
-			. sprintf( esc_html__( 'Invite code for %s:', 'jlife-challenges' ), '<strong>' . esc_html( (string) $reveal['name'] ) . '</strong>' )
+			. sprintf( esc_html__( 'Invitation code for %s:', 'jlife-challenges' ), '<strong>' . esc_html( (string) $reveal['name'] ) . '</strong>' )
 			. ' <code>' . esc_html( (string) $reveal['code'] ) . '</code></p>'
 			. '<p>' . esc_html__( 'Invite link:', 'jlife-challenges' ) . ' <code>' . esc_html( jlife_challenges_groups_admin_invite_link( (string) $reveal['code'] ) ) . '</code></p>'
-			. '<p>' . esc_html( sprintf( /* translators: %s: a date. */ __( 'It works until %s. This is the only time the code is shown: we do not keep it. Send it only to the people you want in this group.', 'jlife-challenges' ), jlife_challenges_groups_admin_date( (string) ( $reveal['expires'] ?? '' ) ) ) ) . '</p></div>';
+			. '<p>' . esc_html( sprintf( /* translators: %s: a date. */ __( 'It works until %s. This page shows the code only once. Send it only to the people you want in this group.', 'jlife-challenges' ), jlife_challenges_groups_admin_date( (string) ( $reveal['expires'] ?? '' ) ) ) ) . '</p></div>';
 	}
 
 	$campaign = $view['campaign'];
@@ -547,7 +551,7 @@ function jlife_challenges_groups_admin_html( array $view, $result = '', $reveal 
 			. '<th scope="col">' . esc_html__( 'Group', 'jlife-challenges' ) . '</th>'
 			. '<th scope="col">' . esc_html__( 'Status', 'jlife-challenges' ) . '</th>'
 			. '<th scope="col">' . esc_html__( 'Members', 'jlife-challenges' ) . '</th>'
-			. '<th scope="col">' . esc_html__( 'Invite code', 'jlife-challenges' ) . '</th>'
+			. '<th scope="col">' . esc_html__( 'Group invitation code', 'jlife-challenges' ) . '</th>'
 			. '<th scope="col">' . esc_html__( 'Started by', 'jlife-challenges' ) . '</th></tr></thead><tbody>';
 		foreach ( $view['groups'] as $g ) {
 			$open  = jlife_challenges_groups_admin_url( $cid, (int) $g['id'] );
@@ -569,7 +573,7 @@ function jlife_challenges_groups_admin_html( array $view, $result = '', $reveal 
 			. '<p><label for="jl-new-name">' . esc_html__( 'Group name', 'jlife-challenges' ) . '</label> '
 			. '<input id="jl-new-name" type="text" name="jl_name" maxlength="' . (int) JLIFE_CHALLENGES_GROUP_NAME_MAX . '" class="regular-text" required> '
 			. jlife_challenges_groups_admin_days_select( 'jl-new-days' )
-			. ' <button type="submit" class="button button-primary">' . esc_html__( 'Make group and invite code', 'jlife-challenges' ) . '</button></p>'
+			. ' <button type="submit" class="button button-primary">' . esc_html__( 'Make group and invitation code', 'jlife-challenges' ) . '</button></p>'
 		);
 
 	if ( $view['group'] ) {
@@ -665,7 +669,7 @@ function jlife_challenges_groups_admin_group_html( array $detail, $base ) {
 	$gid   = (int) $group['id'];
 	$html  = '<hr><h2>' . esc_html( (string) $group['name'] ) . '</h2>';
 	if ( 'active' !== $group['status'] ) {
-		$html .= '<p><em>' . esc_html__( 'This group is disabled: its invite code does not work and its members cannot read its feed.', 'jlife-challenges' ) . '</em></p>';
+		$html .= '<p><em>' . esc_html__( 'This group is disabled: its invitation code does not work and its members cannot read its feed.', 'jlife-challenges' ) . '</em></p>';
 	}
 
 	$html .= '<h3>' . esc_html__( 'Name', 'jlife-challenges' ) . '</h3>'
@@ -678,17 +682,17 @@ function jlife_challenges_groups_admin_group_html( array $detail, $base ) {
 			. '<button type="submit" class="button">' . esc_html__( 'Rename', 'jlife-challenges' ) . '</button></p>'
 		);
 
-	$html .= '<h3>' . esc_html__( 'Invite code', 'jlife-challenges' ) . '</h3>'
+	$html .= '<h3>' . esc_html__( 'Group invitation code', 'jlife-challenges' ) . '</h3>'
 		. '<p>' . esc_html( jlife_challenges_groups_admin_invite_text( $detail['invite'] ) ) . '. '
-		. esc_html__( 'For safety, a code is shown only when it is made. Making a new one stops the old one at once. Members already in the group are not affected.', 'jlife-challenges' ) . '</p>'
+		. esc_html__( 'For safety, this page shows an invitation code only when it is made. Making a new one stops the old one at once. Members already in the group are not affected.', 'jlife-challenges' ) . '</p>'
 		. jlife_challenges_groups_admin_form(
 			$base,
 			'regenerate',
 			$gid,
-			'<p>' . jlife_challenges_groups_admin_days_select( 'jl-regen-days' ) . ' <button type="submit" class="button">' . esc_html__( 'Make a new invite code', 'jlife-challenges' ) . '</button></p>'
+			'<p>' . jlife_challenges_groups_admin_days_select( 'jl-regen-days' ) . ' <button type="submit" class="button">' . esc_html__( 'Make a new invitation code', 'jlife-challenges' ) . '</button></p>'
 		);
 	if ( 'none' !== $detail['invite']['state'] ) {
-		$html .= jlife_challenges_groups_admin_form( $base, 'revoke', $gid, '<p><button type="submit" class="button">' . esc_html__( 'Revoke the invite code', 'jlife-challenges' ) . '</button></p>' );
+		$html .= jlife_challenges_groups_admin_form( $base, 'revoke', $gid, '<p><button type="submit" class="button">' . esc_html__( 'Revoke the invitation code', 'jlife-challenges' ) . '</button></p>' );
 	}
 
 	$html   .= '<h3>' . esc_html__( 'Members', 'jlife-challenges' ) . '</h3>';
@@ -721,7 +725,7 @@ function jlife_challenges_groups_admin_group_html( array $detail, $base ) {
 		}
 		$html .= '</tbody></table>';
 	}
-	$html .= '<p class="description">' . esc_html__( 'Moving or removing someone keeps what they shared with this group here, and they can still see and remove their own posts. It never changes their entries, points or eligibility. A person you remove can join again with a valid invite code, so make a new code or revoke it if you do not want that.', 'jlife-challenges' ) . '</p>';
+	$html .= '<p class="description">' . esc_html__( 'Moving or removing someone keeps what they shared with this group here, and they can still see and remove their own posts. It never changes their entries, points or eligibility. A person you remove can join again with a valid invitation code, so make a new code or revoke it if you do not want that.', 'jlife-challenges' ) . '</p>';
 
 	$html .= '<h3>' . esc_html__( 'Add a member', 'jlife-challenges' ) . '</h3>';
 	if ( 'active' !== $group['status'] ) {
@@ -733,7 +737,7 @@ function jlife_challenges_groups_admin_group_html( array $detail, $base ) {
 		foreach ( $detail['candidates'] as $c ) {
 			$options .= '<option value="' . (int) $c['user_id'] . '">' . esc_html( (string) $c['name'] ) . '</option>';
 		}
-		$html .= '<p>' . esc_html__( 'Only people who have already signed up and joined this Marathon are listed. Someone who has not signed up yet joins with an invite code.', 'jlife-challenges' ) . '</p>'
+		$html .= '<p>' . esc_html__( 'Only people who have already signed up and joined this Marathon are listed. Someone who has not signed up yet joins with an invitation code.', 'jlife-challenges' ) . '</p>'
 			. jlife_challenges_groups_admin_form(
 				$base,
 				'add',
@@ -759,17 +763,17 @@ function jlife_challenges_groups_admin_status_html( array $group, $base ) {
 	$gid = (int) $group['id'];
 	if ( 'active' === $group['status'] ) {
 		return '<h3>' . esc_html__( 'Disable this group', 'jlife-challenges' ) . '</h3>'
-			. '<p>' . esc_html__( 'Disabling stops the invite code and closes the group feed to its members. Nothing is deleted, and you can enable it again.', 'jlife-challenges' ) . '</p>'
+			. '<p>' . esc_html__( 'Disabling stops the invitation code and closes the group feed to its members. Nothing is deleted, and you can enable it again only while its reading period is open.', 'jlife-challenges' ) . '</p>'
 			. jlife_challenges_groups_admin_form(
 				$base,
 				'disable',
 				$gid,
-				'<p><label><input type="checkbox" name="jl_confirm" value="1" required> ' . esc_html__( 'I understand: the invite code stops working and members lose this group\'s feed.', 'jlife-challenges' ) . '</label></p>'
+				'<p><label><input type="checkbox" name="jl_confirm" value="1" required> ' . esc_html__( 'I understand: the invitation code stops working and members lose this group\'s feed.', 'jlife-challenges' ) . '</label></p>'
 				. '<p><button type="submit" class="button button-secondary">' . esc_html__( 'Disable group', 'jlife-challenges' ) . '</button></p>'
 			);
 	}
 	return '<h3>' . esc_html__( 'Enable this group', 'jlife-challenges' ) . '</h3>'
-		. '<p>' . esc_html__( 'Enabling restores the group as it was: its members, its feed and its invite code (if it has not expired or been revoked).', 'jlife-challenges' ) . '</p>'
+		. '<p>' . esc_html__( 'Enabling restores the group as it was: its members, its feed and its invitation code (if it has not expired or been revoked).', 'jlife-challenges' ) . '</p>'
 		. jlife_challenges_groups_admin_form( $base, 'enable', $gid, '<p><button type="submit" class="button button-primary">' . esc_html__( 'Enable group', 'jlife-challenges' ) . '</button></p>' );
 }
 

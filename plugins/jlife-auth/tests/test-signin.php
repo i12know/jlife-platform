@@ -116,7 +116,7 @@ class Test_Signin extends WP_UnitTestCase {
 	}
 
 	/**
-	 * The email carries a 6-digit code and no sign-in link; storage holds only a hash.
+	 * The email carries a 6-digit code; storage holds only a hash.
 	 */
 	public function test_code_email_and_storage() {
 		self::factory()->user->create( array( 'user_email' => 'member@example.test' ) );
@@ -125,9 +125,23 @@ class Test_Signin extends WP_UnitTestCase {
 		$this->assertMatchesRegularExpression( '/^\d{6}$/', $code );
 		$sent = $this->sent();
 		$body = end( $sent )['body'];
-		$this->assertStringNotContainsString( 'http', $body, 'no sign-in link in the email' );
+		$this->assertStringContainsString( 'Your 6-digit verification code: ' . $code, $body, 'the email names the verification code' );
+		$this->assertStringEndsWith( ' verification code', end( $sent )['subject'] );
 		$stored = get_transient( jlife_auth_code_key( 'member@example.test' ) );
 		$this->assertStringNotContainsString( $code, wp_json_encode( $stored ), 'only a hash is stored' );
+	}
+
+	/**
+	 * #350: the two kinds of code are named apart, in both languages.
+	 */
+	public function test_code_terminology_catalog() {
+		$vi = require dirname( __DIR__ ) . '/languages/jlife-auth-vi.l10n.php';
+		$m  = $vi['messages'];
+		$this->assertSame( 'Mã số xác nhận %s của bạn', $m['Your %s verification code'] );
+		$this->assertSame( 'Gửi mã số xác nhận', $m['Send verification code'] );
+		$this->assertSame( 'Mã tự mời nhóm (gồm chữ cái và chữ số)', $m['Group invitation code (letters and numbers)'] );
+		$this->assertStringContainsString( '6-digit verification code', jlife_auth_join_form( 'invite', array( 'invited' => true ), '' ) );
+		$this->assertStringContainsString( 'Group invitation code (letters and numbers)', jlife_auth_join_form( 'invite', array(), '' ) );
 	}
 
 	/**
@@ -178,10 +192,178 @@ class Test_Signin extends WP_UnitTestCase {
 			$this->assertTrue( jlife_auth_request_code( 'nobody@example.test', 'signin' ) );
 		}
 		$this->assertSame( 'jlife_auth_slow_down', jlife_auth_request_code( 'nobody@example.test', 'signin' )->get_error_code() );
-		for ( $i = 0; $i < 10; $i++ ) {
-			jlife_auth_request_code( "p{$i}@example.test", 'signin', array(), '203.0.113.9' );
+	}
+
+	/**
+	 * Assert one IP gets exactly this many codes, each for a different address.
+	 *
+	 * @param string $ip    Requester IP.
+	 * @param int    $count How many requests should be accepted.
+	 */
+	private function assert_ip_allows( $ip, $count ) {
+		for ( $i = 1; $i <= $count; $i++ ) {
+			$this->assertTrue( jlife_auth_request_code( "p{$i}.{$count}@example.test", 'signin', array(), $ip ), "request {$i} accepted" );
 		}
-		$this->assertSame( 'jlife_auth_slow_down', jlife_auth_request_code( 'p99@example.test', 'signin', array(), '203.0.113.9' )->get_error_code(), 'per-IP limit' );
+		$refused = jlife_auth_request_code( "over.{$count}@example.test", 'signin', array(), $ip );
+		$this->assertWPError( $refused, 'the next one is refused' );
+		$this->assertSame( 'jlife_auth_slow_down', $refused->get_error_code() );
+	}
+
+	/**
+	 * One IP gets 30 codes an hour; the 31st is refused with the message (#323 D2).
+	 */
+	public function test_ip_limit_is_30_per_hour() {
+		$this->assertSame( 30, jlife_auth_ip_limit() );
+		$this->assert_ip_allows( '203.0.113.9', 30 );
+		$this->assertSame(
+			'Too many verification code requests from this network or for this email. Please wait up to an hour, or try again on mobile data.',
+			jlife_auth_request_code( 'again@example.test', 'signin', array(), '203.0.113.9' )->get_error_message()
+		);
+		$this->assertTrue( jlife_auth_request_code( 'elsewhere@example.test', 'signin', array(), '203.0.113.10' ), 'another network is unaffected' );
+	}
+
+	/**
+	 * Mail is intercepted: 30 code emails leave for one IP, and the 31st sends none.
+	 */
+	public function test_ip_limit_bounds_the_emails_sent() {
+		$to = array();
+		add_filter(
+			'pre_wp_mail',
+			static function ( $pre, $atts ) use ( &$to ) {
+				$to[] = $atts['to'];
+				return true;
+			},
+			20,
+			2
+		);
+		for ( $i = 1; $i <= 30; $i++ ) {
+			$this->assertTrue( jlife_auth_request_code( "join{$i}@example.test", 'join', array(), '203.0.113.30' ) );
+		}
+		$this->assertCount( 30, $to );
+		$this->assertCount( 30, array_unique( $to ) );
+		$this->assertWPError( jlife_auth_request_code( 'join31@example.test', 'join', array(), '203.0.113.30' ) );
+		$this->assertCount( 30, $to, 'the refused request sends nothing' );
+	}
+
+	/**
+	 * The event-day override raises or lowers the per-IP limit, not the per-email one,
+	 * and clearing it restores the default.
+	 */
+	public function test_ip_limit_override() {
+		$this->assertSame( 'saved', jlife_auth_set_ip_limit_override( 40 ) );
+		$this->assert_ip_allows( '203.0.113.20', 40 );
+		for ( $i = 0; $i < 3; $i++ ) {
+			$this->assertTrue( jlife_auth_request_code( 'same@example.test', 'signin', array(), '203.0.113.21' ) );
+		}
+		$this->assertWPError( jlife_auth_request_code( 'same@example.test', 'signin', array(), '203.0.113.21' ), 'per-email limit unchanged' );
+		$this->assertSame( 'saved', jlife_auth_set_ip_limit_override( '2', '1' ) );
+		$this->assert_ip_allows( '203.0.113.22', 2 );
+		jlife_auth_clear_ip_limit_override();
+		$this->assertSame( 30, jlife_auth_ip_limit() );
+		$this->assertNull( jlife_auth_ip_limit_override() );
+	}
+
+	/**
+	 * Invalid values are refused, large ones capped, and the override lapses.
+	 */
+	public function test_ip_limit_override_is_checked() {
+		foreach ( array( null, 0, -5, '', 'lots', '60.5', 60.5, true, array( 60 ) ) as $n => $bad ) {
+			$this->assertWPError( jlife_auth_set_ip_limit_override( $bad ), "limit case {$n}" );
+		}
+		foreach ( array( 0, 73, 'day', 1.5 ) as $n => $bad ) {
+			$this->assertWPError( jlife_auth_set_ip_limit_override( 60, $bad ), "hours case {$n}" );
+		}
+		$this->assertSame( 30, jlife_auth_ip_limit() );
+
+		$this->assertSame( 'saved', jlife_auth_set_ip_limit_override( 5000, 72 ) );
+		$this->assertSame( 200, jlife_auth_ip_limit() );
+		$this->assertEqualsWithDelta( time() + 72 * HOUR_IN_SECONDS, jlife_auth_ip_limit_override()['expires'], 5 );
+
+		// Hand-written or damaged stored values.
+		$later = time() + HOUR_IN_SECONDS;
+		$cases = array(
+			array( 60, 30 ),
+			array( array( 'limit' => 60 ), 30 ),
+			array(
+				array(
+					'limit'   => 'lots',
+					'expires' => $later,
+				),
+				30,
+			),
+			array(
+				array(
+					'limit'   => 60,
+					'expires' => time() - 1,
+				),
+				30,
+			),
+			array(
+				array(
+					'limit'   => 5000,
+					'expires' => $later,
+				),
+				200,
+			),
+		);
+		foreach ( $cases as $n => list( $stored, $expected ) ) {
+			update_option( JLIFE_AUTH_IP_LIMIT_OPTION, $stored );
+			$this->assertSame( $expected, jlife_auth_ip_limit(), "stored case {$n}" );
+		}
+	}
+
+	/**
+	 * Repeating a set or a clear changes nothing and still succeeds.
+	 */
+	public function test_ip_limit_override_repeats_are_successful_no_ops() {
+		$now = time();
+		$this->assertSame( 'saved', jlife_auth_set_ip_limit_override( 60, 12, $now ) );
+		$this->assertSame( 'unchanged', jlife_auth_set_ip_limit_override( 60, 12, $now ) );
+		$this->assertSame( 60, jlife_auth_ip_limit() );
+		$this->assertSame( 'removed', jlife_auth_clear_ip_limit_override() );
+		$this->assertSame( 'absent', jlife_auth_clear_ip_limit_override() );
+		$this->assertSame( 30, jlife_auth_ip_limit() );
+	}
+
+	/**
+	 * A write that does not reach storage is an error, for a new and an existing override.
+	 */
+	public function test_ip_limit_override_failed_save_is_an_error() {
+		$block = static fn( $value, $old ) => $old;
+		add_filter( 'pre_update_option_' . JLIFE_AUTH_IP_LIMIT_OPTION, $block, 10, 2 );
+		$this->assertWPError( jlife_auth_set_ip_limit_override( 60 ) );
+		$this->assertSame( 30, jlife_auth_ip_limit() );
+		remove_filter( 'pre_update_option_' . JLIFE_AUTH_IP_LIMIT_OPTION, $block, 10 );
+
+		$this->assertSame( 'saved', jlife_auth_set_ip_limit_override( 60 ) );
+		add_filter( 'pre_update_option_' . JLIFE_AUTH_IP_LIMIT_OPTION, $block, 10, 2 );
+		$this->assertWPError( jlife_auth_set_ip_limit_override( 90 ) );
+		$this->assertSame( 60, jlife_auth_ip_limit() );
+	}
+
+	/**
+	 * A delete that removes no row is an error, and the override stays.
+	 */
+	public function test_ip_limit_override_failed_clear_is_an_error() {
+		$this->assertSame( 'saved', jlife_auth_set_ip_limit_override( 60 ) );
+		$block = static function ( $query ) {
+			$is_delete = 0 === strpos( $query, 'DELETE' ) && false !== strpos( $query, JLIFE_AUTH_IP_LIMIT_OPTION );
+			return $is_delete ? $query . ' AND 1 = 0' : $query;
+		};
+		add_filter( 'query', $block );
+		$result = jlife_auth_clear_ip_limit_override();
+		remove_filter( 'query', $block );
+		$this->assertWPError( $result );
+		$this->assertSame( 60, jlife_auth_ip_limit() );
+	}
+
+	/**
+	 * The Vietnamese file has the rate-limit message, in the #350 wording.
+	 */
+	public function test_rate_limit_message_has_vietnamese() {
+		$vi = require dirname( __DIR__ ) . '/languages/jlife-auth-vi.l10n.php';
+		$this->assertArrayHasKey( 'Too many verification code requests from this network or for this email. Please wait up to an hour, or try again on mobile data.', $vi['messages'] );
+		$this->assertStringContainsString( 'mã số xác nhận', $vi['messages']['Too many verification code requests from this network or for this email. Please wait up to an hour, or try again on mobile data.'] );
 	}
 
 	/**
@@ -196,12 +378,13 @@ class Test_Signin extends WP_UnitTestCase {
 		$this->assertSame( 'Linh', $user->first_name );
 		$this->assertSame( array( 'subscriber' ), $user->roles );
 		$this->assertSame( 'vi', get_user_meta( $r['user_id'], 'locale', true ) );
-		$e = jlife_challenges_get_enrollment( $this->campaign, $r['user_id'] );
-		$this->assertSame( 'minor', $e['age_band'] );
 		$this->assertTrue( jlife_auth_needs_consent( $r['user_id'] ) );
+		$this->assertNull( jlife_challenges_get_enrollment( $this->campaign, $r['user_id'] ), 'not enrolled before consent' );
 
 		jlife_auth_record_consent( $r['user_id'] );
 		$this->assertFalse( jlife_auth_needs_consent( $r['user_id'] ) );
+		$this->assertSame( '', jlife_auth_test_confirm_join( $r['user_id'] ) );
+		$this->assertSame( 'minor', jlife_challenges_get_enrollment( $this->campaign, $r['user_id'] )['age_band'] );
 		$this->assertSame( JLIFE_AUTH_CONSENT_VERSION, jlife_challenges_get_enrollment( $this->campaign, $r['user_id'] )['consent_version'] );
 	}
 
@@ -223,6 +406,7 @@ class Test_Signin extends WP_UnitTestCase {
 		jlife_auth_start_join( $this->join_input() );
 		$r = jlife_auth_complete( 'newcomer@example.test', $this->last_code() );
 		$this->assertSame( $uid, $r['user_id'] );
+		$this->assertSame( '', jlife_auth_test_confirm_join( $uid ) );
 		jlife_auth_start_join( $this->join_input() );
 		$again = jlife_auth_complete( 'newcomer@example.test', $this->last_code() );
 		$this->assertSame( $uid, $again['user_id'] );

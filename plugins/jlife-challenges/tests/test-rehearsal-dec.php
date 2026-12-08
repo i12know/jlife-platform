@@ -7,7 +7,7 @@
  *
  * - Dec 14: close the pilot (#179).
  * - Dec 15: rollover part 1, preview, execute, verify (#180).
- * - Dec 16: reminder consent for the official campaign (#181).
+ * - Dec 16: someone new to reminders chooses them (#181); practice choices were carried (#183).
  * - Dec 17: rollover part 2, groups: plan, review, execute, verify (#182).
  * - Dec 20: Day 1 of the official Marathon.
  *
@@ -361,12 +361,10 @@ class Test_Rehearsal_Dec extends Jlife_Challenges_TestCase {
 	}
 
 	/**
-	 * Dec 16: the official reminder choices people make once they are in. ann
-	 * and fay opt in, bao opts out, nobody else chooses.
+	 * Dec 16: fay, who never joined the pilot, opts in. ann's opt-in and bao's
+	 * opt-out came with the rollover; nobody else chooses.
 	 */
 	private function consent_step() {
-		$this->assertTrue( jlife_challenges_set_reminder( $this->p['ann'], $this->p['ann'], $this->official, true ) );
-		$this->assertTrue( jlife_challenges_set_reminder( $this->p['bao'], $this->p['bao'], $this->official, false ) );
 		$this->assertTrue( jlife_challenges_set_reminder( $this->p['fay'], $this->p['fay'], $this->official, true ) );
 	}
 
@@ -435,23 +433,6 @@ class Test_Rehearsal_Dec extends Jlife_Challenges_TestCase {
 	}
 
 	/**
-	 * The lines of the new-codes file (the first is the header).
-	 *
-	 * @return array[]
-	 */
-	private function code_lines() {
-		$lines = array();
-		$h     = fopen( $this->plan . '.codes.csv', 'r' );
-		$this->assertNotFalse( $h );
-		while ( false !== ( $line = fgetcsv( $h, 0, ',', '"', '\\' ) ) ) { // phpcs:ignore Generic.CodeAnalysis.AssignmentInCondition.FoundInWhileCondition
-			$line[0] = (string) preg_replace( '/^\xEF\xBB\xBF/', '', (string) $line[0] );
-			$lines[] = $line;
-		}
-		fclose( $h );
-		return $lines;
-	}
-
-	/**
 	 * Point 1: the pilot is seeded as described (Nov 29–Dec 13, two groups, six people).
 	 */
 	public function test_pilot_is_seeded() {
@@ -507,9 +488,11 @@ class Test_Rehearsal_Dec extends Jlife_Challenges_TestCase {
 		$after = $this->snapshot();
 		$this->assertSame( $before['pilot'], $after['pilot'], 'the pilot is untouched' );
 		$this->assertSame( 6, $after['official']['enrollments'] );
-		foreach ( array( 'groups', 'group_members', 'soap_entries', 'score_ledger', 'group_shares', 'reminder_prefs', 'reminder_sends' ) as $t ) {
+		foreach ( array( 'groups', 'group_members', 'soap_entries', 'score_ledger', 'group_shares', 'reminder_sends' ) as $t ) {
 			$this->assertSame( 0, $after['official'][ $t ], "no official {$t} yet" );
 		}
+		$this->assertSame( 2, $after['official']['reminder_prefs'], 'the opt-in and the opt-out' );
+		$this->assertSame( 0, $r['verified']['reminders_not_carried'] );
 	}
 
 	/**
@@ -522,10 +505,10 @@ class Test_Rehearsal_Dec extends Jlife_Challenges_TestCase {
 		$this->set_now( '2026-12-15 18:00:00' );
 		$this->rollover_part_one();
 
-		// Nothing is carried: no official choice for anybody, and no recipient.
+		// The practice choices are carried, nobody else is opted in.
 		$this->set_now( '2026-12-16 18:00:00' );
-		$this->assertSame( 0, $this->rows( 'reminder_prefs', $this->official ) );
-		$this->assertSame( array(), jlife_challenges_reminder_recipients( $this->official ) );
+		$this->assertSame( 2, $this->rows( 'reminder_prefs', $this->official ) );
+		$this->assertSame( array( $this->p['ann'] ), jlife_challenges_reminder_recipients( $this->official ) );
 		$pilot_prefs = $this->rows( 'reminder_prefs', $this->pilot );
 		$this->consent_step();
 		$this->assertSame( 3, $this->rows( 'reminder_prefs', $this->official ), 'only the three who chose' );
@@ -551,7 +534,9 @@ class Test_Rehearsal_Dec extends Jlife_Challenges_TestCase {
 		$this->assertSame( 0, $r['verified']['extra_members'] );
 		$this->assertSame( 0, $r['verified']['unplanned_groups'] );
 		$this->assertSame( $this->expected_end_state(), $this->end_state() );
-		$this->assertCount( 3, $this->code_lines(), 'a header and one new code per group' );
+		$this->assertSame( 2, $r['executed']['invites_hash_only'], 'both codes kept (no key in this test, so hash only)' );
+		$this->assertSame( 2, $r['verified']['invites_same'] );
+		$this->assertFileDoesNotExist( $this->plan . '.codes.csv', 'no new codes' );
 	}
 
 	/**
@@ -595,18 +580,15 @@ class Test_Rehearsal_Dec extends Jlife_Challenges_TestCase {
 		$this->assertSame( array(), jlife_challenges_my_shares( $this->p['ann'], $this->official ) );
 		$this->assertNotEmpty( jlife_challenges_my_shares( $this->p['ann'], $this->pilot ), 'the pilot shares stay in the pilot' );
 
-		// Old pilot codes never open an official group; the new codes do.
+		// The codes people already have open the official groups (#183).
 		$late = self::factory()->user->create( array( 'role' => 'subscriber' ) );
 		foreach ( $this->pg as $key => $g ) {
-			$this->assertNull( jlife_challenges_joinable_group_for_invite( $g['invite_code'] ), "pilot {$key} code" );
-			$this->assertWPError( jlife_challenges_join_with_code( $late, $g['invite_code'], 'adult' ), "pilot {$key} code does not join" );
+			$name = 'morning' === $key ? 'Morning Readers' : 'Evening Readers';
+			$this->assertSame( $groups[ $name ], (int) jlife_challenges_joinable_group_for_invite( $g['invite_code'] )['id'], "pilot {$key} code" );
+			$this->assertIsInt( jlife_challenges_join_with_code( $late, $g['invite_code'], 'adult' ), "pilot {$key} code joins" );
 		}
-		$this->assertNull( jlife_challenges_get_enrollment( $this->official, $late ), 'the pilot codes enrolled nobody' );
-		$codes = $this->code_lines();
-		foreach ( array_slice( $codes, 1 ) as $line ) {
-			$row = array_combine( $codes[0], $line );
-			$this->assertSame( $groups[ $row['group_name'] ], (int) jlife_challenges_joinable_group_for_invite( $row['invite_code'] )['id'], 'a new code opens its official group' );
-		}
+		$this->assertNotNull( jlife_challenges_active_enrollment( $this->official, $late ) );
+		$this->assertNull( jlife_challenges_get_enrollment( $this->pilot, $late ), 'never into the closed pilot' );
 
 		// Language and Bible choices are kept.
 		$this->assertSame( 'vi', jlife_challenges_account_language( $this->p['bao'] ) );
@@ -653,7 +635,6 @@ class Test_Rehearsal_Dec extends Jlife_Challenges_TestCase {
 		$this->run_all();
 		$this->set_now( '2026-12-19 18:00:00' );
 		$before = $this->snapshot();
-		$codes  = $this->code_lines();
 		$org    = $this->u['organizer'];
 
 		$closed = $this->close_pilot();
@@ -679,7 +660,7 @@ class Test_Rehearsal_Dec extends Jlife_Challenges_TestCase {
 		$this->assertTrue( (bool) $two['verified']['ok'] );
 
 		$this->assertSame( $before, $this->snapshot(), 'no count changed' );
-		$this->assertSame( $codes, $this->code_lines(), 'no new invite code was issued' );
+		$this->assertSame( 2, $two['verified']['invites_same'], 'the codes did not change' );
 		$this->assertSame( $this->expected_end_state(), $this->end_state() );
 		$this->assertSame( array( $this->p['ann'], $this->p['fay'] ), jlife_challenges_reminder_recipients( $this->official ) );
 		$this->assertTrue( jlife_challenges_rollover_verify( $org, $this->pilot, $this->official )['ok'] );
@@ -749,7 +730,7 @@ class Test_Rehearsal_Dec extends Jlife_Challenges_TestCase {
 		$this->assertTrue( (bool) $r['verified']['ok'] );
 		$this->assertCount( 2, $this->official_groups(), 'no duplicate group' );
 		$this->assertSame( 4, $this->rows( 'group_members', $this->official ) );
-		$this->assertCount( 3, $this->code_lines(), 'one code per group, none twice' );
+		$this->assertSame( 2, $r['verified']['invites_same'], 'each group has its own code' );
 
 		$this->assertSame( $this->expected_end_state(), $this->end_state(), 'the same end state as an uninterrupted run' );
 		$this->assertSame( $pilot_before, $this->snapshot()['pilot'], 'the pilot did not change' );

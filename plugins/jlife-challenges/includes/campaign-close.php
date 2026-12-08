@@ -14,22 +14,29 @@
 defined( 'ABSPATH' ) || exit;
 
 /**
- * Count a campaign's rows in one engine table.
+ * Count a campaign's rows in one engine table. A failed query throws: it must
+ * never read as "empty" (#183).
  *
  * @param string $table       Table suffix.
  * @param int    $campaign_id Campaign.
  * @param string $status      Row status to count ('' = any).
  * @return int
+ * @throws RuntimeException When the database cannot answer.
  */
 function jlife_challenges_close_count( $table, $campaign_id, $status = '' ) {
 	global $wpdb;
 	$t = jlife_challenges_table( $table );
 	if ( '' === $status ) {
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- custom table; name from $wpdb->prefix.
-		return (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$t} WHERE campaign_id = %d", (int) $campaign_id ) );
+		$n = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$t} WHERE campaign_id = %d", (int) $campaign_id ) );
+	} else {
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- custom table; name from $wpdb->prefix.
+		$n = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$t} WHERE campaign_id = %d AND status = %s", (int) $campaign_id, $status ) );
 	}
-	// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- custom table; name from $wpdb->prefix.
-	return (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$t} WHERE campaign_id = %d AND status = %s", (int) $campaign_id, $status ) );
+	if ( null === $n ) {
+		throw new RuntimeException( 'A database count failed, so nothing can be assumed empty. Stop and check the database.' );
+	}
+	return (int) $n;
 }
 
 /**

@@ -39,6 +39,8 @@ jobs:
       - uses: actions/checkout@v7
       - name: QA deploy workflow safety tests (pipefail, result check, tooling equals main)
         run: bash bin/latoc/test-qa-workflow.sh
+      - name: Restore-test script fails on any difference or failed query (#183)
+        run: bash bin/deploy/test-restore-test.sh
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'

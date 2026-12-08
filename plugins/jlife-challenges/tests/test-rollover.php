@@ -284,14 +284,16 @@ class Test_Rollover extends JLife_Challenges_TestCase {
 	}
 
 	/**
-	 * Groups, entries, points, shares and reminder choices never carry over; the official campaign stays at zero.
+	 * Groups, entries, points and shares never carry over; the official campaign stays at zero. An opt-out does (#183).
 	 */
 	public function test_nothing_but_enrollments_carries_over() {
 		jlife_challenges_set_reminder( $this->p['adult'], $this->p['adult'], $this->pilot, false );
 		jlife_challenges_rollover_execute( $this->u['organizer'], $this->pilot, $this->official );
-		foreach ( array( 'group_members', 'groups', 'soap_entries', 'score_ledger', 'group_shares', 'reminder_prefs', 'reminder_sends' ) as $t ) {
+		foreach ( array( 'group_members', 'groups', 'soap_entries', 'score_ledger', 'group_shares', 'reminder_sends' ) as $t ) {
 			$this->assertSame( 0, $this->rows( $t, $this->official ), "no official {$t}" );
 		}
+		$this->assertSame( 1, $this->rows( 'reminder_prefs', $this->official ), 'only the opt-out' );
+		$this->assertFalse( jlife_challenges_reminder_is_on( jlife_challenges_reminder_pref( $this->p['adult'], $this->official ) ) );
 		$this->assertSame( 0, (int) jlife_challenges_progress( $this->p['adult'], $this->p['adult'], $this->official )['points'] );
 		$this->assertSame( array(), jlife_challenges_active_memberships( $this->official, $this->p['adult'] ), 'solo until part 2 (#182)' );
 	}
@@ -387,6 +389,30 @@ class Test_Rollover extends JLife_Challenges_TestCase {
 	}
 
 	/**
+	 * A count the database cannot answer stops the rollover; it never reads as an empty destination (#183).
+	 */
+	public function test_failed_destination_count_stops_the_rollover() {
+		global $wpdb;
+		foreach ( array( 'soap_entries', 'score_ledger', 'group_shares' ) as $table ) {
+			$break    = static function ( $sql ) use ( $table ) {
+				return str_contains( $sql, 'SELECT COUNT(*) FROM ' . jlife_challenges_table( $table ) . ' WHERE campaign_id' ) ? 'SELECT broken FROM' : $sql;
+			};
+			$suppress = $wpdb->suppress_errors( true );
+			add_filter( 'query', $break );
+			$stopped = false;
+			try {
+				jlife_challenges_rollover_execute( $this->u['organizer'], $this->pilot, $this->official );
+			} catch ( RuntimeException $e ) {
+				$stopped = true;
+			}
+			remove_filter( 'query', $break );
+			$wpdb->suppress_errors( $suppress );
+			$this->assertTrue( $stopped, $table );
+		}
+		$this->assertSame( 0, $this->rows( 'enrollments', $this->official ), 'nothing written' );
+	}
+
+	/**
 	 * Verify passes after a run, and fails when someone is missing or the official campaign has points.
 	 */
 	public function test_verify() {
@@ -440,6 +466,28 @@ class Test_Rollover extends JLife_Challenges_TestCase {
 		$this->assertSame( 'before', jlife_challenges_day_view( $this->p['wait'] )['state'], 'Dec 15: "Almost time" for the Marathon' );
 		$this->set_now( '2026-12-20 18:00:00' );
 		$this->assertSame( 1, jlife_challenges_day_view( $this->p['wait'] )['index'], 'Dec 20: Day 1' );
+	}
+
+	/**
+	 * #323 D3: leaving the pilot overrides an earlier "I'll start Dec 20". The
+	 * person is counted as left, is not enrolled, and drops out of the status
+	 * line's count.
+	 */
+	public function test_leaving_the_pilot_overrides_the_wait_choice() {
+		$who = $this->p['adult'];
+		jlife_challenges_set_waiting_for_official( $who, 'adult' );
+		$this->assertNotContains( $who, jlife_challenges_waiting_outside_pilot_ids(), 'in the pilot' );
+		$this->assertTrue( jlife_challenges_remove_member( $this->u['organizer'], $this->pilot, $who ) );
+
+		$plan = jlife_challenges_rollover_preview( $this->u['organizer'], $this->pilot, $this->official );
+		$this->assertSame( 4, $plan['waiting_flags'] );
+		$this->assertSame( 2, $plan['skipped_left_source'], 'the fixture removal and this one' );
+		$this->assertSame( 3, $plan['to_enroll'], 'minor, wait, wait_minor' );
+
+		jlife_challenges_rollover_execute( $this->u['organizer'], $this->pilot, $this->official );
+		$this->assertNull( jlife_challenges_get_enrollment( $this->official, $who ) );
+		$this->assertNotContains( $who, jlife_challenges_waiting_outside_pilot_ids(), 'also after leaving' );
+		$this->assertEqualsCanonicalizing( array( $this->p['wait'], $this->p['wait_minor'], $this->p['wait_legacy'] ), jlife_challenges_waiting_outside_pilot_ids() );
 	}
 
 	/**
