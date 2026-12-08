@@ -14,6 +14,7 @@
 		try { msg = JSON.parse(form.dataset.i18n); } catch (e) { /* keep fallbacks */ }
 		var saved = { v1: first.value, v2: second.value };
 		var latest = 0;
+		var release = null; // the dimmed picker (#385); a newer choice takes over, so no choice is lost
 
 		function show(text, failed) {
 			status.textContent = text;
@@ -23,8 +24,10 @@
 			first.value = saved.v1;
 			second.value = saved.v2;
 		}
-		function send(body) {
+		function send(body, control) {
 			var mine = ++latest;
+			if (release) { release(); }
+			release = window.jlifeBusy.hold(control);
 			show('', false);
 			fetch(form.dataset.rest, {
 				method: 'POST',
@@ -46,15 +49,17 @@
 				if (mine !== latest) { return; }
 				restore();
 				show(msg.failed, true);
+			}).then(function () {
+				if (mine === latest && release) { release(); }
 			});
 		}
 		function orNull(value) { return value === '' ? null : value; }
 
-		first.addEventListener('change', function () { send({ bible_version: orNull(first.value) }); });
-		second.addEventListener('change', function () { send({ bible_version_2: orNull(second.value) }); });
+		first.addEventListener('change', function () { send({ bible_version: orNull(first.value) }, first); });
+		second.addEventListener('change', function () { send({ bible_version_2: orNull(second.value) }, second); });
 		form.addEventListener('submit', function (e) {
 			e.preventDefault();
-			send({ bible_version: orNull(first.value), bible_version_2: orNull(second.value) });
+			send({ bible_version: orNull(first.value), bible_version_2: orNull(second.value) }, first);
 		});
 	});
 }());

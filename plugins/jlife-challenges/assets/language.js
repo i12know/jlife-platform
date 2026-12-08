@@ -22,6 +22,7 @@
 			if (busy || wanted === saved) { return; }
 			busy = true;
 			select.disabled = true;
+			var release = window.jlifeBusy.hold(select);
 			show(msg.saving, false);
 			fetch(form.dataset.rest, {
 				method: 'POST',
@@ -37,6 +38,7 @@
 			}).catch(function () {
 				busy = false;
 				select.disabled = false;
+				release();
 				select.value = saved;
 				show(msg.failed, true);
 			});

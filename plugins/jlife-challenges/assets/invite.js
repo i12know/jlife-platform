@@ -30,7 +30,7 @@
 			var text = btn.getAttribute('data-copy');
 			var done = function () { if (note) { note.textContent = btn.getAttribute('data-done') || ''; } };
 			if (navigator.clipboard && navigator.clipboard.writeText) {
-				navigator.clipboard.writeText(text).then(done, function () { /* select it by hand */ });
+				navigator.clipboard.writeText(text).then(done, function () { /* select it by hand */ }).then(window.jlifeBusy.hold(btn));
 			}
 		});
 	});
@@ -42,34 +42,20 @@
 		};
 		if (!navigator.canShare || navigator.canShare(data)) {
 			/* Cancelling is silent; any other failure runs failed(). */
-			var share = function (failed) {
-				var p;
-				try {
-					p = navigator.share(data);
-				} catch (e) {
-					failed(e);
-					return;
-				}
-				if (p && p.catch) {
-					p.catch(function (err) {
-						if (!err || err.name !== 'AbortError') { failed(err); }
-					});
-				}
+			var share = function (control, failed) {
+				var release = window.jlifeBusy.hold(control);
+				new Promise(function (resolve) { resolve(navigator.share(data)); }).then(release, function (err) {
+					release();
+					if (!err || err.name !== 'AbortError') { failed(); }
+				});
 			};
 			shareBtn.hidden = false;
-			shareBtn.addEventListener('click', function () { share(showCopy); });
+			shareBtn.addEventListener('click', function () { share(shareBtn, showCopy); });
 			if (icon) {
-				var tapped = 0;
 				icon.addEventListener('click', function (event) {
+					if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) { return; }
 					event.preventDefault();
-					/* A double tap: the sheet is already opening, so leave the page where it is. */
-					var again = Date.now() - tapped < 1500;
-					tapped = Date.now();
-					share(function (err) {
-						if (again && err && err.name === 'InvalidStateError') { return; }
-						showCopy();
-						goToSection();
-					});
+					share(icon, function () { showCopy(); goToSection(); });
 				});
 			}
 			return;

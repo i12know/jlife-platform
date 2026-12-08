@@ -445,10 +445,9 @@ class Test_Resume extends WP_UnitTestCase {
 			$this->returning();
 		}
 		$this->enter( $this->ask( 'Grace Alpha' ) );
-		$me   = get_current_user_id();
-		$key  = jlife_auth_pending_join_key( $me );
-		$page = $this->request( $path );
-		$this->assertStringContainsString( 'b.disabled=v', $page, 'the form is sent once' );
+		$me    = get_current_user_id();
+		$key   = jlife_auth_pending_join_key( $me );
+		$page  = $this->request( $path );
 		$first = static function () use ( &$first, $key, $me ) {
 			remove_action( "delete_transient_{$key}", $first );
 			jlife_auth_test_confirm_join( $me );
@@ -1041,15 +1040,20 @@ class Test_Resume extends WP_UnitTestCase {
 	}
 
 	/**
-	 * The sign-in and join forms say "Sending…" in the page's language; the code page keeps its quiet script.
+	 * Every sign-in page has the busy script in its head, before any button, so a double
+	 * tap on "Send a new code" is stopped however slow the connection (#373, #385). No
+	 * form changes its label while sending.
 	 */
-	public function test_first_forms_show_sending() {
-		$this->assertStringContainsString( '(' . wp_json_encode( 'Sending…' ) . ');</script>', $this->request( 'signin' ) );
+	public function test_every_page_has_the_busy_script_before_its_buttons() {
+		$page = jlife_auth_page_html( 'X', $this->first_form( 'signin' ) );
+		$this->assertStringContainsString( 'Send a new code', $page );
+		$this->assertSame( 1, substr_count( $page, 'window.jlifeBusy = ' ) );
+		$this->assertLessThan( strpos( $page, '<body>' ), strpos( $page, 'window.jlifeBusy = ' ) );
+		$this->assertStringNotContainsString( 'Sending…', $this->request( 'signin' ) );
 		$lang = 'vi';
 		foreach ( array( 'invite', 'solo', 'start', 'wait' ) as $mode ) {
-			$this->assertStringContainsString( '(' . wp_json_encode( 'Đang gửi…' ) . ');</script>', $this->request( 'join', compact( 'mode', 'lang' ) ), $mode );
+			$this->assertStringNotContainsString( 'Đang gửi…', $this->request( 'join', compact( 'mode', 'lang' ) ), $mode );
 		}
-		$this->assertStringContainsString( '("");</script>', $this->first_form( 'signin' ) );
 	}
 
 	/**
