@@ -445,9 +445,9 @@ class Test_Resume extends WP_UnitTestCase {
 			$this->returning();
 		}
 		$this->enter( $this->ask( 'Grace Alpha' ) );
-		$me   = get_current_user_id();
-		$key  = jlife_auth_pending_join_key( $me );
-		$page = $this->request( $path );
+		$me    = get_current_user_id();
+		$key   = jlife_auth_pending_join_key( $me );
+		$page  = $this->request( $path );
 		$first = static function () use ( &$first, $key, $me ) {
 			remove_action( "delete_transient_{$key}", $first );
 			jlife_auth_test_confirm_join( $me );
