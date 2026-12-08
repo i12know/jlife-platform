@@ -227,9 +227,12 @@ jobs:
 
       - name: Check restricted access from outside
         run: |
+          # The host says what a stranger should get: 401 (password), or 200/503 (OPEN/CLOSE switch).
+          want="$(sed -n 's/^Access: anonymous HTTP \(200\|503\)$/\1/p' "$RUNNER_TEMP/remote.txt" | tail -n 1)"
+          want="${want:-401}"
           code="$(curl -sS -o /dev/null -w '%{http_code}' "$QA_URL/")"
-          echo "Anonymous HTTPS request: HTTP $code (expect 401)"
-          [ "$code" = 401 ] || { echo "::error::QA site is not behind its private HTTP access login."; exit 1; }
+          echo "Anonymous HTTPS request: HTTP $code (expect $want)"
+          [ "$code" = "$want" ] || { echo "::error::QA site access is not what the host reported."; exit 1; }
 
       - name: Deployment summary
         if: always()

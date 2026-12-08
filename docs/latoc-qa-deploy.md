@@ -68,13 +68,37 @@ On the QA host, with the QA-only credentials:
 4. **Verifies** code, web PHP and private storage, WordPress, and read-only
    smoke checks: English and Vietnamese routes, sign-in and join screens,
    admin and private REST need sign-in, reflection routes present,
-   `noindex`/`no-store`, and the site still behind its private login.
+   `noindex`/`no-store`, and that strangers get what the access setting says
+   (password, open or closed).
    Accounts, campaign, groups, reflections, shares, photos and page content
    are compared before and after.
 5. Only then updates the **receipt** and reopens the site.
 
 It never re-seeds pages, resets accounts or sends mail. Reminders and cron
 stay off. The QA mail policy (testers may invite testers, #332) is left as is.
+
+## Open or close QA (no password)
+
+Owner decision, 2026-12-08. In Bluehost File Manager, open the folder
+`latoc-qa-switch` in the home folder (outside every website) and rename the one
+file in it:
+
+- **`OPEN`**: anyone can use QA, without a password.
+- **`CLOSE`**: everyone gets "closed" (HTTP 503) before WordPress starts: pages,
+  sign-in, REST, AJAX and emailed codes.
+
+Capitals matter, and no extension. No file, or both files, also means closed. A
+rename takes effect on the next request. Deployments work in either state, check
+it and never change it: the deployment tool passes with the operator login.
+
+Close QA after each session. While it is open, strangers can request sign-in
+codes, and QA shares its daily email allowance with production.
+
+Operator notes: the rules are in the approved Apache preamble
+(`apache_preamble_file`), which names the folder in a `# LATOC QA switch:` line.
+The folder is mode 711. The preamble holds the operator login, so keep it
+private. After any change to it, update `.htaccess` to match and run
+`installer.php verify` with the deployed release's tools.
 
 ## Identify the deployed version
 
