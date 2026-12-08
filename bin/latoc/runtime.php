@@ -45,7 +45,7 @@ function latoc_operator_mail_guard( $pre, $atts ) {
 		return false !== $ok;
 	}
 	// Recipients: an exact-address roster (default), or "any" for a staging vhost whose
-	// whole site is behind private HTTP access, so testers can invite testers without an
+	// whole site is behind private HTTP access or the operator's OPEN/CLOSE switch, so testers can invite testers without an
 	// operator. Anything else fails closed. Cc/Bcc stay refused either way.
 	$recipients = $p['recipient_policy'] ?? 'allowlist';
 	if ( 'allowlist' === $recipients ) {

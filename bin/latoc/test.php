@@ -40,6 +40,15 @@ try {
     mkdir($dir.'/root');mkdir($dir.'/state');
     file_put_contents($dir.'/root/index.php','<?php throw new Exception("MUST NEVER EXECUTE");');
     refuses(static fn()=>preflight(['root'=>$dir.'/root','state'=>$dir.'/state','_apache_preamble'=>'']),'unknown nonempty root refused without WordPress/database load');
+    mkdir($dir.'/switch');$switched=['_apache_preamble'=>"# rules
+# LATOC QA switch: ".$dir."/switch
+RewriteEngine On
+"];
+    check(anonymous_status(['_apache_preamble'=>'AuthType Basic'])===401,'without the switch strangers must get the password prompt');
+    check(anonymous_status($switched)===503,'switch with no file is closed');
+    touch($dir.'/switch/OPEN');check(anonymous_status($switched)===200,'switch OPEN is public');
+    touch($dir.'/switch/CLOSE');check(anonymous_status($switched)===503,'switch with both files is closed');
+    unlink($dir.'/switch/OPEN');check(anonymous_status($switched)===503,'switch CLOSE is closed');
     put_known($dir.'/managed','first');put_known($dir.'/managed','first');
     refuses(static fn()=>put_known($dir.'/managed','second'),'managed bytes never overwritten on drift');
     check(file_get_contents($dir.'/managed')==='first','drift refusal preserves bytes');

@@ -61,6 +61,21 @@ expect_fail "exit 0 without a Result line fails" "did not report a completed upg
 expect_fail "exit 0 with an unexpected result fails" "did not report a completed upgrade" host 0 'Result: {"result":"refused"}'
 expect_fail "a quoted success inside another line is not accepted" "did not report a completed upgrade" host 0 'Result: Refused: {"result":"upgraded",}'
 
+# --- Outside access check follows the host's OPEN/CLOSE switch ----------------
+printf '#!/usr/bin/env bash
+printf %%s "$FAKE_CODE"
+' > "$W/bin/curl"; chmod +x "$W/bin/curl"
+access() { # access HTTP-CODE [HOST-LINE]
+  printf '%s
+' "${2:-no access line}" > "$W/remote.txt"
+  PATH="$W/bin:$PATH" FAKE_CODE="$1" RUNNER_TEMP="$W" QA_URL=https://qa.example.test run_step 'Check restricted access from outside'
+}
+expect_ok "password site: 401 accepted" access 401
+expect_ok "switch OPEN: 200 accepted" access 200 'Access: anonymous HTTP 200'
+expect_ok "switch CLOSE: 503 accepted" access 503 'Access: anonymous HTTP 503'
+expect_fail "password site answering 200 fails" "not what the host reported" access 200
+expect_fail "closed site answering 200 fails" "not what the host reported" access 200 'Access: anonymous HTTP 503'
+
 # --- B2: deploy tooling must equal main -----------------------------------------
 R="$W/repo"; git init -q "$R"; cd "$R"
 git config user.email ci@example.test; git config user.name CI; git config commit.gpgsign false

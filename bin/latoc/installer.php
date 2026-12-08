@@ -102,7 +102,7 @@ function load_configuration(string $file): array {
     require_ok(!in_array($d['name'], $c['protected_databases'] ?? [], true), 'Protected database refused.');
     $policy=read_json($c['mail_file']); require_ok(($policy['site_url'] ?? '') === $c['url'] && in_array($policy['mode'] ?? '', ['blocked','capture','smtp'],true), 'Mail policy must bind this exact URL and mode.');
     require_ok(($policy['mode'] ?? '') !== 'capture' || ($c['local_http'] ?? false), 'Captured mail is local-only.');
-    require_ok(in_array($policy['recipient_policy'] ?? 'allowlist',['allowlist','any'],true) && (($policy['recipient_policy'] ?? 'allowlist')==='allowlist' || (($policy['mode'] ?? '')==='smtp' && isset($c['http_basic']) && !($c['local_http'] ?? false))), 'Open recipients need SMTP mode on a hosted site behind private HTTP access.');
+    require_ok(in_array($policy['recipient_policy'] ?? 'allowlist',['allowlist','any'],true) && (($policy['recipient_policy'] ?? 'allowlist')==='allowlist' || (($policy['mode'] ?? '')==='smtp' && isset($c['http_basic']) && !($c['local_http'] ?? false))), 'Open recipients need SMTP mode on a hosted site behind private HTTP access or the operator switch.');
     $manifest=read_json($c['bundle'].'/manifest.json');
     require_ok(hash_equals($c['manifest_sha256'] ?? '', hash_file('sha256',$c['bundle'].'/manifest.json')), 'Pinned manifest hash mismatch.');
     require_ok(($manifest['format'] ?? null) === 1 && ($manifest['installer_version'] ?? '') === LATOC_INSTALLER_VERSION, 'Unsupported package format/installer version.');
@@ -376,6 +376,15 @@ function http_fetch(array $c, string $path, bool $authorize=true): array {
     $map=[]; foreach(array_slice($lines,1) as $line) { if(str_contains($line,':')) { [$k,$v]=explode(':',$line,2); $map[strtolower(trim($k))][]=trim($v); } }
     return [(int)$m[1],$map,$body];
 }
+/**
+ * What a stranger must get from a hosted site with private access: 401, or with
+ * the operator's OPEN/CLOSE switch (named in the approved Apache preamble) 200
+ * when only OPEN exists and 503 otherwise. Reads the switch; never changes it.
+ */
+function anonymous_status(array $c): int {
+    if(preg_match('~^# LATOC QA switch: (/[A-Za-z0-9._/-]+)$~m',$c['_apache_preamble'],$m)!==1) { return 401; }
+    clearstatcache(); return is_file($m[1].'/OPEN') && !file_exists($m[1].'/CLOSE') ? 200 : 503;
+}
 /** Read-only EN/VI, access, REST and reflection-route checks. Sends no mail and submits nothing. */
 function smoke(array $c): array {
     $passed=[]; $check=static function(string $name, bool $ok) use(&$passed): void { require_ok($ok,'Smoke check failed: '.$name); $passed[]=$name; };
@@ -394,7 +403,8 @@ function smoke(array $c): array {
     [$s,,$b]=http_fetch($c,'/wp-json/jlife/v1');
     $routes=array_keys((array)(json_decode($b,true)['routes'] ?? []));
     $check('reflection REST routes registered',$s===200 && array_filter($routes,static fn($r)=>str_contains((string)$r,'/soap'))!==[]);
-    if(isset($c['http_basic']) && !($c['local_http'] ?? false)) { [$s]=http_fetch($c,'/',false); $check('site stays behind private HTTP access',$s===401); }
+    if(isset($c['http_basic']) && !($c['local_http'] ?? false)) { $want=anonymous_status($c); [$s]=http_fetch($c,'/',false); $check('anonymous access is HTTP '.$want,$s===$want); echo 'Access: anonymous HTTP '.$want."
+"; }
     return $passed;
 }
 function prune_empty_directories(string $directory): void {
