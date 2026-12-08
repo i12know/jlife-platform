@@ -19,6 +19,35 @@ class Jlife_Scripture_BibleBrain_Audio_Source implements Jlife_Scripture_Audio_S
 	const BASE = 'https://4.dbt.io/api';
 
 	/**
+	 * Seconds all of this source's calls may take together, and any one call.
+	 */
+	const TOTAL_SECONDS = 12.0;
+	const CALL_SECONDS  = 5.0;
+
+	/**
+	 * Seconds for all calls together.
+	 *
+	 * @var float
+	 */
+	private $total;
+
+	/**
+	 * When the first call started (microtime), or null.
+	 *
+	 * @var float|null
+	 */
+	private $started = null;
+
+	/**
+	 * One source serves one playlist lookup.
+	 *
+	 * @param float $total Seconds for all calls together.
+	 */
+	public function __construct( $total = self::TOTAL_SECONDS ) {
+		$this->total = (float) $total;
+	}
+
+	/**
 	 * One chapter's signed link and verse starts.
 	 *
 	 * @param array  $edition Edition entry.
@@ -86,12 +115,17 @@ class Jlife_Scripture_BibleBrain_Audio_Source implements Jlife_Scripture_Audio_S
 		if ( '' === $key ) {
 			return $this->failed();
 		}
+		$this->started = $this->started ?? microtime( true );
+		$left          = $this->total - ( microtime( true ) - $this->started );
+		if ( $left < 1 ) { // WordPress's HTTP client waits at least a second.
+			return $this->failed();
+		}
 		$query['v']   = '4';
 		$query['key'] = rawurlencode( $key );
 		$response     = wp_remote_get(
 			add_query_arg( $query, self::BASE . $path ),
 			array(
-				'timeout'     => 10,
+				'timeout'     => min( self::CALL_SECONDS, $left ),
 				'redirection' => 0,
 				'headers'     => array( 'Accept' => 'application/json' ),
 			)

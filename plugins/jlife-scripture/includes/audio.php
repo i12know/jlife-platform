@@ -135,6 +135,48 @@ function jlife_scripture_audio_source() {
 }
 
 /**
+ * Does provider text carry our key, or the address of an authenticated API
+ * call? Looks through URL and HTML encoding. Such text never goes to a browser.
+ *
+ * @param string $text Provider text: a media link or a copyright notice.
+ * @return bool
+ */
+function jlife_scripture_audio_is_unsafe( $text ) {
+	$key = jlife_scripture_audio_key();
+	for ( $i = 0; $i < 4; $i++ ) {
+		if ( ( '' !== $key && false !== stripos( $text, $key ) ) || false !== stripos( $text, '4.dbt.io' ) ) {
+			return true;
+		}
+		$text = rawurldecode( html_entity_decode( $text, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+	}
+	return false;
+}
+
+/**
+ * Lookups that may run at once on the whole site, so a slow provider can hold
+ * only this many PHP workers.
+ */
+const JLIFE_SCRIPTURE_AUDIO_LOOKUPS = 2;
+
+/**
+ * Take a lookup slot without waiting. A database lock: nothing is stored, and
+ * it frees itself if the request dies.
+ *
+ * @return string|null The lock's name, or null when every slot is busy.
+ */
+function jlife_scripture_audio_take_slot() {
+	global $wpdb;
+	for ( $i = 1; $i <= JLIFE_SCRIPTURE_AUDIO_LOOKUPS; $i++ ) {
+		// Lock names are shared by the whole database server.
+		$name = 'jls_audio_' . md5( constant( 'DB_NAME' ) . '|' . $wpdb->base_prefix ) . '_' . $i;
+		if ( '1' === (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 0)', $name ) ) ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- a lock, not data.
+			return $name;
+		}
+	}
+	return null;
+}
+
+/**
  * What to play for a day: every range as { passage, url, start, end } plus the
  * copyright notice. All or nothing: a missing link, timing or notice fails.
  *
@@ -149,11 +191,12 @@ function jlife_scripture_audio_playlist( $references, $edition ) {
 	if ( null === $ranges || null === $source ) {
 		return $failed;
 	}
+	// A notice has no use for a link with a query or a login, so one is refused as if it were signed.
 	$copyright = $source->copyright( $edition );
-	if ( is_wp_error( $copyright ) || '' === trim( $copyright ) ) {
+	if ( is_wp_error( $copyright ) || '' === trim( $copyright ) || jlife_scripture_audio_is_unsafe( $copyright )
+		|| preg_match( '#://[^\s<>"]*[?@]#', html_entity_decode( rawurldecode( $copyright ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) ) {
 		return $failed;
 	}
-	$key      = jlife_scripture_audio_key();
 	$chapters = array();
 	$segments = array();
 	foreach ( $ranges as $r ) {
@@ -165,8 +208,7 @@ function jlife_scripture_audio_playlist( $references, $edition ) {
 		if ( is_wp_error( $audio ) || empty( $audio['url'] ) ) {
 			return $failed;
 		}
-		// A link carrying our key must never reach the browser.
-		if ( '' !== $key && ( false !== strpos( $audio['url'], $key ) || false !== strpos( rawurldecode( $audio['url'] ), $key ) ) ) {
+		if ( jlife_scripture_audio_is_unsafe( $audio['url'] ) ) {
 			return $failed;
 		}
 		$verses = (array) $audio['verses'];
@@ -289,11 +331,20 @@ function jlife_scripture_audio_rest( $request ) {
 	if ( null === $edition ) {
 		return new WP_Error( 'jlife_scripture_audio_refused', __( 'Audio is not available right now.', 'jlife-scripture' ), array( 'status' => 403 ) );
 	}
-	$playlist = jlife_scripture_audio_playlist( $data['p'], $edition );
-	if ( is_wp_error( $playlist ) ) {
-		return $playlist;
+	$slot = jlife_scripture_audio_take_slot();
+	if ( null === $slot ) {
+		return new WP_Error( 'jlife_scripture_audio_busy', __( 'Audio is not available right now.', 'jlife-scripture' ), array( 'status' => 503 ) );
 	}
-	return new WP_REST_Response( $playlist, 200 );
+	try {
+		$playlist = jlife_scripture_audio_playlist( $data['p'], $edition );
+	} catch ( Throwable $e ) {
+		// Dropped unread: its message or stack trace could hold the request URL, so it must not reach PHP's log.
+		$playlist = new WP_Error( 'jlife_scripture_audio_unavailable', __( 'Audio is not available right now.', 'jlife-scripture' ), array( 'status' => 502 ) );
+	} finally {
+		global $wpdb;
+		$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $slot ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- a lock, not data.
+	}
+	return is_wp_error( $playlist ) ? $playlist : new WP_REST_Response( $playlist, 200 );
 }
 
 /**
@@ -413,7 +464,7 @@ function jlife_scripture_audio_info( $audio ) {
  * pages that print that handle print it too). Only called when audio is on.
  */
 function jlife_scripture_audio_enqueue() {
-	wp_enqueue_script( 'jlife-scripture-audio', plugins_url( 'assets/audio.js', JLIFE_SCRIPTURE_FILE ), array(), '0.1.0', true );
+	wp_enqueue_script( 'jlife-scripture-audio', plugins_url( 'assets/audio.js', JLIFE_SCRIPTURE_FILE ), array(), '0.1.1', true );
 	if ( ! wp_styles()->get_data( 'jlife-scripture', 'after' ) ) {
 		wp_add_inline_style( 'jlife-scripture', (string) file_get_contents( dirname( JLIFE_SCRIPTURE_FILE ) . '/assets/audio.css' ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- the plugin's own stylesheet.
 	}

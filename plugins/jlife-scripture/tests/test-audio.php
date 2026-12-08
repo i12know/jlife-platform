@@ -37,6 +37,13 @@ class Test_Audio extends Jlife_Scripture_TestCase {
 	private $tones;
 
 	/**
+	 * A second database connection, standing in for another request.
+	 *
+	 * @var wpdb|null
+	 */
+	private $other = null;
+
+	/**
 	 * Count provider requests, and start with a fresh REST server and no assets.
 	 */
 	public function set_up() {
@@ -503,6 +510,127 @@ class Test_Audio extends Jlife_Scripture_TestCase {
 		}
 		$html = jlife_scripture_render_day( $this->day16(), $id );
 		$this->assertStringNotContainsString( self::KEY, $html );
+	}
+
+	/**
+	 * The guard covers the copyright notice as well as links, in any encoding,
+	 * and refuses authenticated addresses; an ordinary notice passes.
+	 */
+	public function test_notice_and_links_are_guarded() {
+		$this->use_tones();
+		add_filter( 'jlife_scripture_audio_key', static fn() => 'fake/key+0123&456' );
+		$this->signed_in();
+		$key = 'fake/key+0123&456';
+		$bad = array(
+			'(c) ' . $key,
+			'(c) ' . strtoupper( $key ),
+			'(c) ' . rawurlencode( $key ),
+			'(c) ' . rawurlencode( rawurlencode( $key ) ),
+			'(c) ' . esc_html( $key ),
+			'(c) https://4.dbt.io/api/bibles?v=4',
+			'(c) https%3A%2F%2F4.dbt.io%2Fapi',
+			'(c) https://cdn.example.test/a.mp3?Signature=abc',
+			'(c) https://user:pass@example.test/',
+		);
+		foreach ( $bad as $notice ) {
+			$this->tones->notice = $notice;
+			$this->assertSame( 502, $this->slices( 'Mark 1:15' ), $notice );
+		}
+		$this->tones->notice = '© 2015 Tyndale & Co. 100% free? See https://www.example.test/rights, info@example.test.';
+		$this->assertIsArray( $this->slices( 'Mark 1:15' ) );
+
+		$this->assertTrue( jlife_scripture_audio_is_unsafe( 'https://cdn.example.test/a.mp3?k=' . rawurlencode( rawurlencode( $key ) ) ) );
+		$this->assertTrue( jlife_scripture_audio_is_unsafe( 'https://4.dbt.io/api/a.mp3' ) );
+		$this->assertFalse( jlife_scripture_audio_is_unsafe( 'https://cdn.example.test/a.mp3?Signature=abc' ) );
+	}
+
+	/**
+	 * Something on the host that throws during the request (its message holding
+	 * the URL) gives the ordinary failure, logs nothing and frees the slot.
+	 */
+	public function test_an_exception_stays_inside() {
+		$this->provider(
+			static function ( $url ) {
+				throw new RuntimeException( 'Tracing failed for ' . $url ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- test.
+			}
+		);
+		$id = $this->signed_in();
+		for ( $i = 0; $i < 3; $i++ ) {
+			$response = $this->ask( jlife_scripture_audio_payload( $id, 'nlt', array( 'Mark 1:15' ) ) );
+			$this->assertSame( 502, $response->get_status() );
+			$this->assertStringNotContainsString( self::KEY, wp_json_encode( $response->get_data() ) . $this->logged() );
+		}
+		$this->assertSame( array( true, true ), $this->free_slots() );
+	}
+
+	/**
+	 * Every call gets at most 5 seconds and never more than what is left of the
+	 * total; once that is used up no further call starts.
+	 */
+	public function test_total_time_is_bounded() {
+		$timeouts = array();
+		add_filter( 'jlife_scripture_audio_key', static fn() => self::KEY );
+		add_filter(
+			'pre_http_request',
+			static function ( $pre, $args ) use ( &$timeouts ) {
+				$timeouts[] = $args['timeout'];
+				usleep( 300000 );
+				return self::http( 200, array( 'copyright' => array( 'copyright' => 'Notice.' ) ) );
+			},
+			10,
+			2
+		);
+		$edition = jlife_scripture_audio_edition( 'nlt' );
+		$source  = new Jlife_Scripture_BibleBrain_Audio_Source( 1.5 );
+		$this->assertSame( 'Notice.', $source->copyright( $edition ) );
+		$this->assertSame( 'Notice.', $source->copyright( $edition ) );
+		$this->assertWPError( $source->copyright( $edition ), 'under a second left' );
+		$this->assertCount( 2, $timeouts );
+		$this->assertLessThanOrEqual( 1.5, $timeouts[0] );
+		$this->assertLessThanOrEqual( 1.2, $timeouts[1] );
+
+		( new Jlife_Scripture_BibleBrain_Audio_Source() )->copyright( $edition );
+		$this->assertSame( 5.0, $timeouts[2] );
+	}
+
+	/**
+	 * Which lookup slots another database connection could take now.
+	 *
+	 * @param bool $keep Keep them.
+	 * @return bool[]
+	 */
+	private function free_slots( $keep = false ) {
+		global $wpdb;
+		$this->other = $this->other ?? new wpdb( DB_USER, DB_PASSWORD, DB_NAME, DB_HOST );
+		$free        = array();
+		foreach ( array( 1, 2 ) as $i ) {
+			$name   = 'jls_audio_' . md5( DB_NAME . '|' . $wpdb->base_prefix ) . '_' . $i;
+			$free[] = '1' === (string) $this->other->get_var( $this->other->prepare( 'SELECT GET_LOCK(%s, 0)', $name ) );
+			if ( ! $keep ) {
+				$this->other->get_var( $this->other->prepare( 'SELECT RELEASE_LOCK(%s)', $name ) );
+			}
+		}
+		return $free;
+	}
+
+	/**
+	 * With both slots busy elsewhere a lookup is refused at once and the
+	 * provider is not asked; the page itself still renders.
+	 */
+	public function test_overlapping_lookups_are_bounded() {
+		$this->use_tones();
+		$id = $this->signed_in();
+		$this->assertSame( array( true, true ), $this->free_slots( true ) );
+		$start = microtime( true );
+		$this->assertSame( 503, $this->slices( 'Mark 1:15' ) );
+		$this->assertLessThan( 1, microtime( true ) - $start );
+		$this->assertSame( array(), $this->tones->calls );
+		$this->assertStringContainsString( 'jls-listen', jlife_scripture_render_day( $this->day16(), $id ) );
+		$this->other->close();
+		$this->other = null;
+		usleep( 200000 );
+		$this->assertIsArray( $this->slices( 'Mark 1:15' ) );
+		$this->assertSame( array( true, true ), $this->free_slots(), 'given back' );
 	}
 
 	/**

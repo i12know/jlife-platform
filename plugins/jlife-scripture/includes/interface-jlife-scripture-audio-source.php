@@ -4,8 +4,9 @@
  * is Bible Brain; tests and local checks replace it through the
  * `jlife_scripture_audio_source` filter.
  *
- * Rules for every implementation: never cache or store audio or timings, and
- * never put a request URL, a credential or a provider response in a WP_Error.
+ * Rules for every implementation: never cache or store audio or timings,
+ * bound the total time of all calls for one lookup, and never put a request
+ * URL, a credential or a provider response in a WP_Error.
  *
  * @package jlife-scripture
  */

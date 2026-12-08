@@ -4,6 +4,7 @@
 ( () => {
 	'use strict';
 	const LINK_LIFE_MS = 23 * 3600 * 1000; // The provider's signed links last about 24 hours.
+	const LOOKUP_MS = 20 * 1000; // The server gives up after about 12 seconds.
 
 	// A moment of silence, so the first tap itself starts the audio element (iPhone Safari).
 	function silence() {
@@ -43,6 +44,7 @@
 		let endTimer = null;
 		let retried = false;
 		let request = 0; // Ignores answers that a later tap replaced.
+		let lookup = null; // The lookup in flight; it covers the whole day, so later taps share it.
 
 		function say( message ) {
 			buttons.forEach( ( button, i ) => {
@@ -96,8 +98,9 @@
 			} );
 		}
 
-		// Play one slice, from its start or from a saved position.
-		function go( i, at ) {
+		// Play one slice, from its start or from a saved position. carryOn: it
+		// begins exactly where the one playing ends, so no seek.
+		function go( i, at, carryOn = false ) {
 			clearEndTimer();
 			index = i;
 			const slice = queue.segments[ i ];
@@ -105,10 +108,9 @@
 			showPassage( slice.passage );
 			say( '' );
 			if ( loadedUrl === slice.url && ! audio.error ) {
-				// Same file: no seek when the next slice simply carries on.
 				if ( audio.readyState === 0 ) {
 					pendingSeek = time;
-				} else if ( Math.abs( audio.currentTime - time ) > 0.75 ) {
+				} else if ( ! carryOn ) {
 					audio.currentTime = time;
 				}
 			} else {
@@ -134,49 +136,59 @@
 		function next() {
 			clearEndTimer();
 			retried = false;
-			if ( index + 1 < queue.segments.length ) {
-				go( index + 1 );
+			const [ done, following ] = queue.segments.slice( index, index + 2 );
+			if ( following ) {
+				go( index + 1, undefined, following.url === done.url && following.start === done.end );
 			} else {
 				stop( config.text.finished );
 			}
 		}
 
-		async function load() {
-			const mine = ++request;
-			const response = await fetch( config.endpoint, {
-				method: 'POST',
-				credentials: 'same-origin',
-				headers: { 'Content-Type': 'application/json', 'X-WP-Nonce': config.nonce },
-				body: JSON.stringify( { payload: config.payload } ),
-			} );
-			const body = response.ok ? await response.json() : null;
-			if ( mine !== request ) {
-				return false;
+		// The day's playlist, or null when it cannot be had.
+		async function ask() {
+			const abort = new AbortController();
+			const timer = setTimeout( () => abort.abort(), LOOKUP_MS );
+			try {
+				const response = await fetch( config.endpoint, {
+					method: 'POST',
+					credentials: 'same-origin',
+					headers: { 'Content-Type': 'application/json', 'X-WP-Nonce': config.nonce },
+					body: JSON.stringify( { payload: config.payload } ),
+					signal: abort.signal,
+				} );
+				const body = response.ok ? await response.json() : null;
+				return body?.segments?.length ? body : null;
+			} catch {
+				return null;
+			} finally {
+				clearTimeout( timer );
 			}
-			if ( ! body?.segments?.length ) {
-				throw new Error( 'unavailable' );
-			}
-			queue = body;
-			fetchedAt = Date.now();
-			loadedUrl = null;
-			info.querySelector( '.jls-audio-copyright' ).textContent = body.copyright;
-			return true;
 		}
 
 		// Get links, then play: the tapped passage, or the same slice and place again.
 		async function fetchAndPlay( target, slice, at ) {
+			const mine = ++request;
 			state = 'loading';
 			showPassage( target );
 			render();
-			try {
-				if ( await load() ) {
-					go( slice ?? queue.segments.findIndex( ( s ) => s.passage === target ), at );
-				}
-			} catch {
-				queue = null;
+			const shared = lookup = lookup ?? ask();
+			const body = await shared;
+			if ( lookup === shared ) {
+				lookup = null;
+			}
+			if ( mine !== request ) {
+				return; // A later tap took over: this answer, good or bad, changes nothing.
+			}
+			queue = body;
+			if ( ! body ) {
 				info.hidden = true;
 				stop( config.text.failed );
+				return;
 			}
+			fetchedAt = Date.now();
+			loadedUrl = null;
+			info.querySelector( '.jls-audio-copyright' ).textContent = body.copyright;
+			go( slice ?? queue.segments.findIndex( ( s ) => s.passage === target ), at );
 		}
 
 		function tap( i ) {
@@ -202,7 +214,7 @@
 				audio.play().catch( () => {} );
 				fetchAndPlay( i, slice, at );
 			} else if ( resume && audio.error ) {
-				fetchAndPlay( i, index );
+				fetchAndPlay( i, index, pendingSeek ?? ( audio.currentTime || undefined ) );
 			} else if ( resume ) {
 				start();
 			} else {
@@ -216,21 +228,25 @@
 				return;
 			}
 			const left = slice.end - audio.currentTime;
-			if ( left <= 0.05 ) {
+			if ( left <= 0 ) {
 				next();
 			} else if ( left < 0.6 && ! endTimer ) {
-				// timeupdate fires only a few times a second.
+				// timeupdate fires only a few times a second. Look again rather than
+				// move on: while it buffers, the clock runs but the reading does not.
 				endTimer = setTimeout( () => {
 					endTimer = null;
-					if ( state === 'playing' ) {
-						next();
-					}
-				}, left * 1000 );
+					checkEnd();
+				}, Math.max( left * 1000, 20 ) );
 			}
 		}
 
+		// Events queued by an earlier source can arrive after a new one is set;
+		// each handler checks the element's present state first.
 		audio.addEventListener( 'loadedmetadata', () => {
-			if ( pendingSeek !== null && Math.abs( audio.currentTime - pendingSeek ) > 0.25 ) {
+			if ( audio.readyState === 0 ) {
+				return;
+			}
+			if ( pendingSeek !== null && Math.abs( audio.currentTime - pendingSeek ) > 0.02 ) {
 				audio.currentTime = pendingSeek;
 			}
 			pendingSeek = null;
@@ -239,10 +255,12 @@
 			}
 		} );
 		audio.addEventListener( 'seeked', () => {
-			audio.muted = false;
+			if ( pendingSeek === null ) {
+				audio.muted = false;
+			}
 		} );
 		audio.addEventListener( 'timeupdate', checkEnd );
-		audio.addEventListener( 'ended', () => state === 'playing' && next() );
+		audio.addEventListener( 'ended', () => state === 'playing' && audio.ended && next() );
 		// Our own pause and outside interruptions (calls, headphones, other apps).
 		audio.addEventListener( 'pause', () => {
 			clearEndTimer();
@@ -262,9 +280,10 @@
 				audio.pause(); // A media key after the end must not read on past the passage.
 			}
 		} );
-		// An expired link or a lost connection: fresh links once, then stop.
+		// An expired link or a lost connection: fresh links once, then stop. While
+		// paused, wait for the tap that resumes.
 		audio.addEventListener( 'error', () => {
-			if ( ! queue || ( state !== 'playing' && state !== 'paused' ) ) {
+			if ( ! queue || state !== 'playing' || ! audio.error ) {
 				return;
 			}
 			if ( retried ) {
