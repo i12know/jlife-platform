@@ -403,8 +403,7 @@ function smoke(array $c): array {
     [$s,,$b]=http_fetch($c,'/wp-json/jlife/v1');
     $routes=array_keys((array)(json_decode($b,true)['routes'] ?? []));
     $check('reflection REST routes registered',$s===200 && array_filter($routes,static fn($r)=>str_contains((string)$r,'/soap'))!==[]);
-    if(isset($c['http_basic']) && !($c['local_http'] ?? false)) { $want=anonymous_status($c); [$s]=http_fetch($c,'/',false); $check('anonymous access is HTTP '.$want,$s===$want); echo 'Access: anonymous HTTP '.$want."
-"; }
+    if(isset($c['http_basic']) && !($c['local_http'] ?? false)) { $want=anonymous_status($c); [$s]=http_fetch($c,'/',false); $check('anonymous access is HTTP '.$want,$s===$want); echo 'Access: anonymous HTTP '.$want."\n"; }
     return $passed;
 }
 function prune_empty_directories(string $directory): void {

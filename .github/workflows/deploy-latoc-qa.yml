@@ -228,7 +228,7 @@ jobs:
       - name: Check restricted access from outside
         run: |
           # The host says what a stranger should get: 401 (password), or 200/503 (OPEN/CLOSE switch).
-          want="$(sed -n 's/^Access: anonymous HTTP \(200\|503\)$//p' "$RUNNER_TEMP/remote.txt" | tail -n 1)"
+          want="$(sed -n 's/^Access: anonymous HTTP \(200\|503\)$/\1/p' "$RUNNER_TEMP/remote.txt" | tail -n 1)"
           want="${want:-401}"
           code="$(curl -sS -o /dev/null -w '%{http_code}' "$QA_URL/")"
           echo "Anonymous HTTPS request: HTTP $code (expect $want)"
