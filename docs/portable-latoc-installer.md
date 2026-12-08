@@ -237,6 +237,10 @@ needs its own configuration/receipts and owner-approved fresh-target recovery.
 
 ## Open tester access on a hosted staging site
 
+Since 2026-12-08 latoc-qa uses an OPEN/CLOSE file instead of the shared login:
+see "Open or close QA" in [latoc-qa-deploy.md](latoc-qa-deploy.md). The notes
+below on real people's data still apply.
+
 Owner decision, 2026-12-04 (#324, #323): the restricted staging site may let
 testers bring in other testers without an operator. The operator then runs it
 this way:
