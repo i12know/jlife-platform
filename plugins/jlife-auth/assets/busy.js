@@ -1,126 +1,90 @@
-/* LATOC #385: shared busy lifecycle for accepted native forms, server-backed
- * navigation and explicitly managed asynchronous controls. Both standalone
- * plugins ship identical copies (bin/test/busy-feedback.test.js). */
+/* Busy feedback (#385): a control whose action is under way is dimmed and a
+ * repeat does nothing. Labels, layout and focus never change, and no timer
+ * unlocks a request that may still be running on the server.
+ * Both page shells print this inline in the head, so it works before the first
+ * button shows and other scripts can rely on it. jlife-auth and jlife-challenges
+ * ship identical copies (bin/test/busy-feedback.test.js). */
 (function () {
 	'use strict';
-	var script = document.currentScript;
-	var allForms = script && (script.hasAttribute('data-jl-busy-auth') || script.hasAttribute('data-jl-busy-all'));
-	var forms = new Map();
-	var links = new Map();
-	var controls = new Map();
-	var latestLink = null;
+	var held = new Map(); // control -> its release()
+	var pending = null; // the page load under way: { key: form or address, release, loading }
 
-	// Retain native submitter values, focus and accessible names. No label changes.
 	function hold(control) {
-		if (!control || controls.has(control)) { return null; }
-		var names = ['aria-busy', 'aria-disabled'];
-		var old = names.map(function (name) { return control.getAttribute(name); });
-		var entry = {};
-		controls.set(control, entry);
-		control.classList.add('jl-busy');
-		names.forEach(function (name) { control.setAttribute(name, 'true'); });
-		entry.release = function () {
-			if (controls.get(control) !== entry) { return; }
-			controls.delete(control);
+		if (!control || held.has(control)) { return null; }
+		function release() {
+			if (held.get(control) !== release) { return; }
+			held.delete(control);
 			control.classList.remove('jl-busy');
-			names.forEach(function (name, i) {
-				if (old[i] === null) { control.removeAttribute(name); }
-				else { control.setAttribute(name, old[i]); }
-			});
-		};
-		return entry.release;
+			control.removeAttribute('aria-busy');
+			control.removeAttribute('aria-disabled');
+		}
+		held.set(control, release);
+		control.classList.add('jl-busy');
+		control.setAttribute('aria-busy', 'true');
+		control.setAttribute('aria-disabled', 'true');
+		return release;
 	}
-	function eligible(form) {
-		return form && form.tagName === 'FORM' && form.method.toLowerCase() === 'post' &&
-			(allForms || form.hasAttribute('data-jl-busy-form'));
-	}
-	function submitter(element) {
-		return element && element.form && (element.type === 'submit' || element.type === 'image') ? element : null;
-	}
-	function getSubmitter(event) {
-		var form = event.target;
-		var control = submitter(event.submitter);
-		if (control) { return control; }
-		var focused = submitter(document.activeElement);
-		return focused && focused.form === form ? focused : Array.from(form.elements).find(function (element) {
-			return submitter(element) && !element.disabled;
-		});
+	function isPending(key) { return !!pending && pending.key === key; }
+	// A browser loads one page at a time, so a new load replaces the one before it.
+	function start(key, control) {
+		if (isPending(key)) { return null; }
+		if (pending) { pending.release(); }
+		var unhold = hold(control);
+		var load = { key: key, loading: false, release: function () {
+			if (pending === load) { pending = null; }
+			if (unhold) { unhold(); }
+		} };
+		pending = load;
+		return load.release;
 	}
 	function ordinaryClick(event) {
 		return !event.defaultPrevented && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 	}
+	// The address a link loads in this tab on this site, or '' (other sites, new tabs, downloads, jumps within the page).
 	function destination(link) {
-		if (!link || link.tagName !== 'A' || link.hasAttribute('download') || (link.target && link.target.toLowerCase() !== '_self')) { return null; }
+		if (!link || (link.target && link.target !== '_self') || link.hasAttribute('download')) { return ''; }
 		var url = new URL(link.href, window.location.href);
-		if (!/^https?:$/.test(url.protocol) || url.origin !== window.location.origin) { return null; }
-		// Local anchors, including invite fallback and SOAP help, do not load a page.
-		if (url.pathname === window.location.pathname && url.search === window.location.search && (url.hash || link.getAttribute('href').charAt(0) === '#')) { return null; }
-		return url.href;
+		var jump = link.getAttribute('href').indexOf('#') !== -1 && url.pathname === window.location.pathname && url.search === window.location.search;
+		return url.origin === window.location.origin && !jump ? url.href : '';
 	}
-	function beginNavigation(link) {
-		var key = destination(link);
-		if (!key || links.has(key)) { return null; }
-		var release = hold(link);
-		if (!release) { return null; }
-		var entry = {
-			isCurrent: function () { return latestLink === entry; },
-			release: function () {
-				if (links.get(key) !== entry) { return; }
-				links.delete(key);
-				if (latestLink === entry) { latestLink = null; }
-				release();
-			}
-		};
-		links.set(key, entry);
-		latestLink = entry;
-		return entry;
-	}
-	function resetNavigation() {
-		forms.forEach(function (release) { if (release) { release(); } });
-		forms.clear();
-		links.forEach(function (entry) { entry.release(); });
-		latestLink = null;
-	}
-	window.jlifeBusy = { hold: hold, getSubmitter: getSubmitter, ordinaryClick: ordinaryClick, beginNavigation: beginNavigation, isFormPending: function (form) { return forms.has(form); } };
 
-	// Block repeats only for actions actually marked busy. Modified link clicks
-	// retain the browser's open-in-new-tab behavior even while a link is busy.
+	// hold(control): dim and lock it; returns release(), or null if it is already busy.
+	// leave(link): the same for a link whose page is loaded later by a script.
+	// isPending(form or address): is it the page load under way?
+	window.jlifeBusy = { hold: hold, isPending: isPending, leave: function (link) { return start(link.href, link); } };
+
+	// A repeat on a busy control, or on any submit button of a form being sent, stops here.
 	document.addEventListener('click', function (event) {
-		var control = event.target.closest && event.target.closest('button,input,a[href],select');
-		if (!control) { return; }
-		if (control.tagName === 'A' && !ordinaryClick(event)) { return; }
-		var submit = submitter(control);
-		if (controls.has(control) || (submit && forms.has(submit.form))) {
+		var control = event.target.closest && event.target.closest('button,input,a[href]');
+		if (!control || (control.tagName === 'A' && !ordinaryClick(event))) { return; }
+		if (held.has(control) || (control.type === 'submit' && control.form && isPending(control.form))) {
 			event.preventDefault();
 			event.stopImmediatePropagation();
 		}
 	}, true);
-	// Native validation has already succeeded; local handlers can cancel first.
+	// These two run after the page's own handlers, which may cancel first.
 	document.addEventListener('submit', function (event) {
 		var form = event.target;
-		if (!eligible(form)) { return; }
-		if (forms.has(form)) { event.preventDefault(); return; }
-		if (event.defaultPrevented) { return; }
-		forms.set(form, hold(getSubmitter(event)));
+		if (event.defaultPrevented || form.method !== 'post') { return; }
+		if (!start(form, event.submitter || form.querySelector('[type=submit]'))) { event.preventDefault(); }
 	});
-	// Standalone participant pages: only same-origin, same-tab document links.
-	// Existing handlers (dialog, invite sheet, SOAP autosave) run first.
 	document.addEventListener('click', function (event) {
 		if (!ordinaryClick(event)) { return; }
 		var link = event.target.closest && event.target.closest('a[href]');
-		var key = destination(link);
-		if (!key) { return; }
-		if (links.has(key)) { event.preventDefault(); return; }
-		beginNavigation(link);
+		var address = destination(link);
+		if (address && !start(address, link)) { event.preventDefault(); }
 	});
+
+	// Shown again from history: everything is usable.
 	window.addEventListener('pageshow', function (event) {
 		if (!event.persisted) { return; }
-		resetNavigation();
-		controls.forEach(function (entry) { entry.release(); });
+		pending = null;
+		held.forEach(function (release) { release(); });
 	});
-	// No cosmetic timeout: a native POST may still be executing on the server.
-	// Navigation failure must not unlock an unrelated asynchronous share/copy.
-	if (window.navigation && window.navigation.addEventListener) {
-		window.navigation.addEventListener('navigateerror', resetNavigation);
+	// A stopped load unlocks its control. Starting a second load cancels the first, and that
+	// error comes before the second one's own "navigate": it must not unlock the second.
+	if (window.navigation) {
+		window.navigation.addEventListener('navigate', function () { if (pending) { pending.loading = true; } });
+		window.navigation.addEventListener('navigateerror', function () { if (pending && pending.loading) { pending.release(); } });
 	}
 }());

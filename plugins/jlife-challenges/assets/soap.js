@@ -121,7 +121,7 @@
 
 	var saving = null;
 	function save() {
-		if (fallbackSubmitting || (window.jlifeBusy && window.jlifeBusy.isFormPending(form)) || queuedSubmit) { return Promise.resolve(false); }
+		if (window.jlifeBusy.isPending(form) || queuedSubmit) { return Promise.resolve(false); }
 		if (form.dataset.status === 'submitted') { return Promise.resolve(false); } // Edits to a submitted entry are saved with the button.
 		if (saving) { return saving.then(save); } // Keep autosaves on this page in request order.
 		var sent = trustedText;
@@ -188,27 +188,27 @@
 			if (trustedText === lastSaved) { return; } // nothing unsaved: follow the link
 			e.preventDefault();
 			clearTimeout(timer);
+			if (window.jlifeBusy.isPending(form)) { // being submitted: stay until that page comes
+				status.textContent = msg.leave_failed;
+				return;
+			}
 			if (form.dataset.status === 'submitted') {
 				backup();
 				status.textContent = msg.leave_unsaved;
 				box.focus();
 				return;
 			}
-			var busy = window.jlifeBusy && window.jlifeBusy.beginNavigation(link);
-			if (window.jlifeBusy && !busy) { return; }
+			var release = window.jlifeBusy.leave(link);
+			if (!release) { return; }
 			save().then(function (ok) {
-				if (busy && !busy.isCurrent()) { busy.release(); return; }
+				if (!window.jlifeBusy.isPending(link.href)) { return; } // another link was chosen meanwhile
 				if (ok) {
 					window.location.href = link.href;
 				} else {
-					if (busy) { busy.release(); }
+					release();
 					status.textContent = msg.leave_failed;
 					box.focus();
 				}
-			}, function () {
-				if (busy) { busy.release(); }
-				status.textContent = msg.leave_failed;
-				box.focus();
 			});
 		});
 	});
@@ -303,32 +303,21 @@
 				e.preventDefault();
 				if (photoBusy) { return; }
 				photoBusy = true;
-				var release = window.jlifeBusy ? window.jlifeBusy.hold(photoRemove) : function () {};
+				var release = window.jlifeBusy.hold(photoRemove);
 				send(form.dataset.photoRemove).then(function () {
 					show(false, '', '');
 					say(msg.photo_removed, false);
 				}).catch(function (err) {
 					say(err && err.fromServer && err.message ? err.message : msg.photo_failed, true); // only the server's own (translated) text; a network error's English text never shows
-				}).then(function () { photoBusy = false; if (release) { release(); } });
+				}).then(function () { photoBusy = false; release(); });
 			});
 		}
 	}
 
-	var fallbackSubmitting = false;
-	var fallbackTimer = null;
-	var fallbackButtons = [];
 	var queuedSubmit = false;
-	window.addEventListener('pageshow', function (event) {
-		reconcile();
-		if (!event.persisted) { return; }
-		fallbackSubmitting = false;
-		clearTimeout(fallbackTimer);
-		fallbackButtons.forEach(function (button) { button.disabled = false; });
-		fallbackButtons = [];
-		queuedSubmit = false;
-	});
+	window.addEventListener('pageshow', function () { reconcile(); });
 	form.addEventListener('submit', function (e) {
-		if (photoBusy || fallbackSubmitting || queuedSubmit || (window.jlifeBusy && window.jlifeBusy.isFormPending(form))) {
+		if (photoBusy || queuedSubmit || window.jlifeBusy.isPending(form)) {
 			e.preventDefault();
 			return;
 		}
@@ -342,33 +331,15 @@
 		if (saving && typeof form.requestSubmit === 'function') {
 			// Finish an older draft request before the server handles this submission.
 			e.preventDefault();
-			var queued = {};
-			queuedSubmit = queued;
-			var release = window.jlifeBusy ? window.jlifeBusy.hold(window.jlifeBusy.getSubmitter(e)) : null;
+			queuedSubmit = true;
+			var release = window.jlifeBusy.hold(e.submitter);
 			saving.then(function () {
-				if (release) { release(); }
-				if (queuedSubmit !== queued) { return; }
 				queuedSubmit = false;
-				if (e.submitter) { form.requestSubmit(e.submitter); } else { form.requestSubmit(); }
-			}, function () {
 				if (release) { release(); }
-				if (queuedSubmit === queued) { queuedSubmit = false; }
+				if (e.submitter) { form.requestSubmit(e.submitter); } else { form.requestSubmit(); }
 			});
-			return;
 		}
-		// The shared native-form lifecycle locks the accepted POST after this handler.
-		if (!window.jlifeBusy) {
-			// Keep the original submit protection if the shared asset did not load.
-			fallbackSubmitting = true;
-			fallbackTimer = setTimeout(function () {
-				form.querySelectorAll('button[type=submit]').forEach(function (button) {
-					if (!button.disabled) {
-						fallbackButtons.push(button);
-						button.disabled = true;
-					}
-				});
-			}, 0); // after the submitter's value is captured
-		}
+		// Otherwise busy.js dims the button and locks the form.
 	});
 }());
 

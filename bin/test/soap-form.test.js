@@ -33,7 +33,7 @@ function load({ serverText = TEMPLATE, backup, status = 'draft', storageThrows =
 	const saved = { textContent: '' };
 	const tick = { checked: true, defaultChecked: true, value: '12', addEventListener() {} };
 	const recover = { hidden: true, addEventListener(name, fn) { this[name] = fn; } };
-	const button = { disabled: false };
+	const sending = { now: false }; // busy.js: the form is being sent
 	const events = {};
 	const windowEvents = {};
 	const note = { hidden: false };
@@ -55,7 +55,6 @@ function load({ serverText = TEMPLATE, backup, status = 'draft', storageThrows =
 		},
 		querySelector(sel) { return sel === '.jl-saved' ? saved : sel === '.jl-recover-writing' ? recover : (parts[sel] || null); },
 		querySelectorAll(sel) {
-			if (sel === 'button[type=submit]') { return [button]; }
 			return carried && sel === 'input[name="jl_share_groups[]"]' ? [tick] : [];
 		},
 		appendChild(node) { added.push(node); },
@@ -76,7 +75,7 @@ function load({ serverText = TEMPLATE, backup, status = 'draft', storageThrows =
 			createElement() { return {}; }
 		},
 		localStorage: storage,
-		window: { addEventListener(name, fn) { windowEvents[name] = fn; } },
+		window: { jlifeBusy: { isPending: () => sending.now, hold: () => () => {} }, addEventListener(name, fn) { windowEvents[name] = fn; } },
 		fetch(url, opts) { fetches.push({ url, opts }); return network ? network() : Promise.resolve({ ok: true }); },
 		setTimeout(fn, ms) { timers.push({ fn, ms }); return timers.length; },
 		clearTimeout() {},
@@ -84,7 +83,7 @@ function load({ serverText = TEMPLATE, backup, status = 'draft', storageThrows =
 	};
 	vm.createContext(context);
 	vm.runInContext(SOURCE, context);
-	return { box, saved, store, timers, fetches, tick, note, photo, added, recover, button, events, windowEvents };
+	return { box, saved, store, timers, fetches, tick, note, photo, added, recover, sending, events, windowEvents };
 }
 
 function type(page, text) {
@@ -200,13 +199,15 @@ test('browser-restored controls cannot change a fresh form, and a live form keep
 	assert.strictEqual(page.box.value, 'Server copy');
 	assert.strictEqual(page.tick.checked, true);
 	page.events.submit({});
-	page.timers.at(-1).fn();
-	assert.strictEqual(page.button.disabled, true);
+	page.sending.now = true;
+	prevented = false;
+	page.events.submit({ preventDefault() { prevented = true; } });
+	assert.ok(prevented, 'a form being sent is not sent again');
+	page.sending.now = false;
 	type(page, 'Text typed on this form');
 	page.box.value = 'Browser reset its control';
 	page.windowEvents.pageshow({ persisted: true });
 	assert.strictEqual(page.box.value, 'Text typed on this form');
-	assert.strictEqual(page.button.disabled, false);
 });
 
 test('a failed autosave never claims a device copy when storage is blocked', async () => {

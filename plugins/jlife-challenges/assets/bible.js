@@ -13,7 +13,8 @@
 		var msg = { saved: 'Saved.', failed: 'Not saved. Please try again.' };
 		try { msg = JSON.parse(form.dataset.i18n); } catch (e) { /* keep fallbacks */ }
 		var saved = { v1: first.value, v2: second.value };
-		var busy = false;
+		var latest = 0;
+		var release = null; // the dimmed picker (#385); a newer choice takes over, so no choice is lost
 
 		function show(text, failed) {
 			status.textContent = text;
@@ -24,12 +25,9 @@
 			second.value = saved.v2;
 		}
 		function send(body, control) {
-			if (busy) { return; }
-			var release = window.jlifeBusy ? window.jlifeBusy.hold(control) : function () {};
-			if (!release) { return; }
-			busy = true;
-			var disabled = [first.disabled, second.disabled];
-			first.disabled = second.disabled = true;
+			var mine = ++latest;
+			if (release) { release(); }
+			release = window.jlifeBusy.hold(control);
 			show('', false);
 			fetch(form.dataset.rest, {
 				method: 'POST',
@@ -43,16 +41,16 @@
 				if (!data || typeof data.bible_version !== 'string' || typeof data.bible_version_2 !== 'string') {
 					throw new Error('bad response');
 				}
+				if (mine !== latest) { return; }
 				saved = { v1: data.bible_version, v2: data.bible_version_2 };
 				restore();
 				show(msg.saved, false);
 			}).catch(function () {
+				if (mine !== latest) { return; }
 				restore();
 				show(msg.failed, true);
-			}).finally(function () {
-				busy = false;
-				first.disabled = disabled[0]; second.disabled = disabled[1];
-				release();
+			}).then(function () {
+				if (mine === latest && release) { release(); }
 			});
 		}
 		function orNull(value) { return value === '' ? null : value; }
@@ -61,7 +59,7 @@
 		second.addEventListener('change', function () { send({ bible_version_2: orNull(second.value) }, second); });
 		form.addEventListener('submit', function (e) {
 			e.preventDefault();
-			send({ bible_version: orNull(first.value), bible_version_2: orNull(second.value) }, e.submitter || first);
+			send({ bible_version: orNull(first.value), bible_version_2: orNull(second.value) }, first);
 		});
 	});
 }());

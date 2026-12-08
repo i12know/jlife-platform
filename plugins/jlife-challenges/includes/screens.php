@@ -139,10 +139,10 @@ function jlife_challenges_page_html( $title, $body, $active = '', $script = '', 
 		. '<title>' . esc_html( $title ) . '</title>'
 		. '<link rel="stylesheet" href="' . esc_url( $base . 'screens.css?v=40' ) . '">' // phpcs:ignore WordPress.WP.EnqueuedResources.NonEnqueuedStylesheet -- standalone page without wp_head.
 		. $reader_css
+		. ( $public ? '' : '<script>' . file_get_contents( dirname( __DIR__ ) . '/assets/busy.js' ) . '</script>' ) // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- a local file. Inline: ready before the first button and before the scripts that use it (#385).
 		. '</head><body' . $body_class . '>' . ( $public ? '' : '<nav class="jl-nav">' . $nav . '</nav>' ) . '<main>' . ( $public ? '' : jlife_challenges_practice_banner( get_current_user_id(), $active ) ) . $body . '</main>' . ( $public ? jlife_challenges_pilot_feedback_footer() : jlife_challenges_help_footer() ) . $dialog
 		. ( '' !== $dialog ? '<script src="' . esc_url( $base . 'nav.js?v=1' ) . '"></script>' : '' ) // phpcs:ignore WordPress.WP.EnqueuedResources.NonEnqueuedScript -- standalone page without wp_footer.
 		. $scripts
-		. ( $public ? '' : '<script defer data-jl-busy-all src="' . esc_url( $base . 'busy.js?v=2' ) . '"></script>' ) // phpcs:ignore WordPress.WP.EnqueuedResources.NonEnqueuedScript -- standalone page without wp_footer.
 		. '</body></html>';
 	return $html;
 }

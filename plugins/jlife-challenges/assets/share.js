@@ -19,11 +19,7 @@
 		var t = text();
 		var done = function () { note.textContent = data.copied; };
 		if (navigator.clipboard && navigator.clipboard.writeText) {
-			var release = window.jlifeBusy ? window.jlifeBusy.hold(copy) : function () {};
-			if (!release) { return; }
-			try {
-				navigator.clipboard.writeText(t).then(done, selectPreview).then(release, release);
-			} catch (err) { release(); selectPreview(); }
+			navigator.clipboard.writeText(t).then(done, selectPreview).then(window.jlifeBusy.hold(copy));
 		} else { selectPreview(); }
 	}
 	function selectPreview() {
@@ -37,13 +33,10 @@
 	if (navigator.share) {
 		chat.hidden = false;
 		chat.addEventListener('click', function () {
-			var release = window.jlifeBusy ? window.jlifeBusy.hold(chat) : function () {};
-			if (!release) { return; }
-			try { navigator.share({ text: text() }).then(release, release); }
-			catch (err) { release(); }
+			var release = window.jlifeBusy.hold(chat);
+			navigator.share({ text: text() }).then(release, release); // a rejection is a cancel
 		});
 	}
 	copy.hidden = false;
 	copy.addEventListener('click', copyText);
-
 }());

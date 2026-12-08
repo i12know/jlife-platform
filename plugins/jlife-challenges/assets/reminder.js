@@ -12,7 +12,6 @@
 		var msg = { saved: 'Saved.', failed: 'Not saved. Please try again.' };
 		try { msg = JSON.parse(form.dataset.i18n); } catch (e) { /* keep fallbacks */ }
 		var saved = box.checked;
-		var busy = false;
 
 		function show(text, failed) {
 			status.textContent = text;
@@ -21,13 +20,9 @@
 		function restore() {
 			box.checked = saved;
 		}
-		function send(body, control) {
-			if (busy) { return; }
-			var release = window.jlifeBusy ? window.jlifeBusy.hold(control) : function () {};
+		function send(body) {
+			var release = window.jlifeBusy.hold(box); // dimmed, and one save at a time (#385)
 			if (!release) { return; }
-			busy = true;
-			var disabled = box.disabled;
-			box.disabled = true;
 			show('', false);
 			fetch(form.dataset.rest, {
 				method: 'POST',
@@ -45,17 +40,13 @@
 			}).catch(function () {
 				restore();
 				show(msg.failed, true);
-			}).finally(function () {
-				busy = false;
-				box.disabled = disabled;
-				release();
-			});
+			}).then(release);
 		}
 
-		box.addEventListener('change', function () { send({ on: box.checked }, box); });
+		box.addEventListener('change', function () { send({ on: box.checked }); });
 		form.addEventListener('submit', function (e) {
 			e.preventDefault();
-			send({ on: box.checked }, e.submitter || box);
+			send({ on: box.checked });
 		});
 	});
 }());

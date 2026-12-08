@@ -29,21 +29,24 @@ function ok(request, data) { request.resolve({ ok: true, json: () => Promise.res
 function submit(page, button) { page.form.submit({ submitter: button, preventDefault() {} }); }
 test('reminder dims, rejects repeat submit while pending, and releases on failure and retry', async () => {
  const p = boot('reminder'); p.box.checked = true; p.box.handlers.change();
- assert.equal(p.box.busy, true); assert.equal(p.box.disabled, true);
+ assert.equal(p.box.busy, true); assert.equal(p.box.disabled, false, 'keeps keyboard focus');
  submit(p, control('')); assert.equal(p.requests.length, 1);
  p.requests[0].reject(Error('offline')); await settle();
- assert.equal(p.box.busy, false); assert.equal(p.box.disabled, false); assert.equal(p.box.checked, false);
+ assert.equal(p.box.busy, false); assert.equal(p.box.checked, false);
  p.box.checked = true; p.box.handlers.change(); ok(p.requests[1], { on: true }); await settle();
  assert.equal(p.box.checked, true); assert.equal(p.box.busy, false);
 });
-test('Bible settings serialize pending edits, preserve returned values, release on failure', async () => {
+test('Bible settings dim the newest choice, keep focus and lose no choice', async () => {
  const p = boot('bible'); p.first.value = 'NKJV'; p.first.handlers.change();
- assert.equal(p.first.busy, true); assert.equal(p.first.disabled, true); assert.equal(p.second.disabled, true);
- submit(p, control('')); assert.equal(p.requests.length, 1);
+ assert.equal(p.first.busy, true); assert.equal(p.first.disabled, false); assert.equal(p.second.disabled, false);
+ p.second.value = 'other'; p.second.handlers.change();
+ assert.equal(p.first.busy, false); assert.equal(p.second.busy, true);
  ok(p.requests[0], { bible_version: 'NKJV', bible_version_2: '' }); await settle();
- assert.equal(p.first.value, 'NKJV'); assert.equal(p.first.busy, false); assert.equal(p.second.disabled, false);
- p.second.value = 'other'; p.second.handlers.change(); p.requests[1].reject(Error('offline')); await settle();
- assert.equal(p.second.value, ''); assert.equal(p.second.busy, false); assert.equal(p.first.disabled, false);
+ assert.equal(p.second.value, 'other'); assert.equal(p.second.busy, true, 'the older answer changes nothing');
+ ok(p.requests[1], { bible_version: 'NKJV', bible_version_2: 'other' }); await settle();
+ assert.equal(p.second.busy, false); assert.equal(p.status.textContent, 'Saved.');
+ p.second.value = ''; p.second.handlers.change(); p.requests[2].reject(Error('offline')); await settle();
+ assert.equal(p.second.value, 'other'); assert.equal(p.second.busy, false);
 });
 test('language holds the chosen control during request, restores on failure, navigates on success', async () => {
  const p = boot('language'); p.first.value = 'vi'; p.first.handlers.change();
@@ -52,5 +55,5 @@ test('language holds the chosen control during request, restores on failure, nav
  assert.equal(p.first.busy, false); assert.equal(p.first.disabled, false); assert.equal(p.first.value, 'en_US');
  p.first.value = 'vi'; p.first.handlers.change(); ok(p.requests[1], { locale: 'vi' }); await settle();
  assert.deepEqual(p.locations, ['/marathon/']);
- assert.equal(p.first.busy, false); assert.equal(p.first.disabled, false);
+ assert.equal(p.first.busy, true, 'dimmed until the new page comes');
 });

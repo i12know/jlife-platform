@@ -448,7 +448,6 @@ class Test_Resume extends WP_UnitTestCase {
 		$me   = get_current_user_id();
 		$key  = jlife_auth_pending_join_key( $me );
 		$page = $this->request( $path );
-		$this->assertStringContainsString( 'data-jl-busy-auth', $page, 'the form uses shared busy feedback' );
 		$first = static function () use ( &$first, $key, $me ) {
 			remove_action( "delete_transient_{$key}", $first );
 			jlife_auth_test_confirm_join( $me );
@@ -1041,17 +1040,20 @@ class Test_Resume extends WP_UnitTestCase {
 	}
 
 	/**
-	 * The sign-in, join and verification forms share language-independent feedback.
+	 * Every sign-in page has the busy script in its head, before any button, so a double
+	 * tap on "Send a new code" is stopped however slow the connection (#373, #385). No
+	 * form changes its label while sending.
 	 */
-	public function test_first_forms_use_busy_feedback() {
-		$this->assertStringContainsString( 'data-jl-busy-auth', $this->request( 'signin' ) );
+	public function test_every_page_has_the_busy_script_before_its_buttons() {
+		$page = jlife_auth_page_html( 'X', $this->first_form( 'signin' ) );
+		$this->assertStringContainsString( 'Send a new code', $page );
+		$this->assertSame( 1, substr_count( $page, 'window.jlifeBusy = ' ) );
+		$this->assertLessThan( strpos( $page, '<body>' ), strpos( $page, 'window.jlifeBusy = ' ) );
+		$this->assertStringNotContainsString( 'Sending…', $this->request( 'signin' ) );
 		$lang = 'vi';
 		foreach ( array( 'invite', 'solo', 'start', 'wait' ) as $mode ) {
-			$page = $this->request( 'join', compact( 'mode', 'lang' ) );
-			$this->assertStringContainsString( 'data-jl-busy-auth', $page, $mode );
-			$this->assertStringNotContainsString( 'Đang gửi…', $page, $mode );
+			$this->assertStringNotContainsString( 'Đang gửi…', $this->request( 'join', compact( 'mode', 'lang' ) ), $mode );
 		}
-		$this->assertStringContainsString( 'data-jl-busy-auth', $this->first_form( 'signin' ) );
 	}
 
 	/**
