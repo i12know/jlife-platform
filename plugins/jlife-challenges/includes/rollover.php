@@ -145,7 +145,7 @@ function jlife_challenges_rollover_reminders( $from_id, $to_id ) {
 	$p = jlife_challenges_table( 'reminder_prefs' );
 	$e = jlife_challenges_table( 'enrollments' );
 	// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- custom tables; names from $wpdb->prefix.
-	$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT p.*, e.consented FROM {$p} p JOIN {$e} e ON e.campaign_id = p.campaign_id AND e.user_id = p.user_id AND e.status = 'active' WHERE p.campaign_id = %d ORDER BY p.id", (int) $from_id ), ARRAY_A );
+	$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT p.*, e.consented, e.consent_version AS accepted_version FROM {$p} p JOIN {$e} e ON e.campaign_id = p.campaign_id AND e.user_id = p.user_id AND e.status = 'active' WHERE p.campaign_id = %d ORDER BY p.id", (int) $from_id ), ARRAY_A );
 	$out  = array(
 		'carry'     => array(),
 		'ask_again' => 0,
@@ -155,7 +155,7 @@ function jlife_challenges_rollover_reminders( $from_id, $to_id ) {
 		if ( null === jlife_challenges_active_enrollment( $to_id, $uid ) || null !== jlife_challenges_reminder_pref( $uid, $to_id ) ) {
 			continue;
 		}
-		if ( jlife_challenges_reminder_is_on( $row ) && ( empty( $row['consented'] ) || ! in_array( (string) $row['consent_version'], JLIFE_CHALLENGES_REMINDER_CARRY_VERSIONS, true ) ) ) {
+		if ( jlife_challenges_reminder_is_on( $row ) && ( empty( $row['consented'] ) || array_diff( array( (string) $row['consent_version'], (string) $row['accepted_version'] ), JLIFE_CHALLENGES_REMINDER_CARRY_VERSIONS ) ) ) {
 			++$out['ask_again'];
 			continue;
 		}

@@ -389,6 +389,30 @@ class Test_Rollover extends JLife_Challenges_TestCase {
 	}
 
 	/**
+	 * A count the database cannot answer stops the rollover; it never reads as an empty destination (#183).
+	 */
+	public function test_failed_destination_count_stops_the_rollover() {
+		global $wpdb;
+		foreach ( array( 'soap_entries', 'score_ledger', 'group_shares' ) as $table ) {
+			$break    = static function ( $sql ) use ( $table ) {
+				return str_contains( $sql, 'SELECT COUNT(*) FROM ' . jlife_challenges_table( $table ) . ' WHERE campaign_id' ) ? 'SELECT broken FROM' : $sql;
+			};
+			$suppress = $wpdb->suppress_errors( true );
+			add_filter( 'query', $break );
+			$stopped = false;
+			try {
+				jlife_challenges_rollover_execute( $this->u['organizer'], $this->pilot, $this->official );
+			} catch ( RuntimeException $e ) {
+				$stopped = true;
+			}
+			remove_filter( 'query', $break );
+			$wpdb->suppress_errors( $suppress );
+			$this->assertTrue( $stopped, $table );
+		}
+		$this->assertSame( 0, $this->rows( 'enrollments', $this->official ), 'nothing written' );
+	}
+
+	/**
 	 * Verify passes after a run, and fails when someone is missing or the official campaign has points.
 	 */
 	public function test_verify() {

@@ -606,7 +606,17 @@ mv ~/.latoc/cron.sh ~/.latoc/cron.sh.paused
 ```
 
 Wait until `~/.latoc/cron.lock` is gone and no `wp-cli` process is listed by
-`ps`, and at least two minutes for web requests that had already started.
+`ps`, and at least two minutes for web requests that had already started (PHP
+stops a request after 60 seconds). Then prove that nothing else is connected to
+the database: a web request, a background job or another operator command would
+each show as a connection.
+
+```bash
+wp db query "SELECT COUNT(*) AS others FROM information_schema.processlist WHERE id <> CONNECTION_ID()"
+```
+
+Go on only when it prints 0 twice, a minute apart. If it does not reach 0, find
+out what is connected; do not go on.
 
 **3. Back up, and prove the backup, before changing anything:**
 
@@ -643,10 +653,13 @@ is not empty, on purpose.
 **7. Roll over groups and invitations** (part 2 below): `--preview`,
 `--validate`, `--execute`, `--verify`. The plan is fine as written; edit it only
 for a real exception. Verify must pass, with `invites_changed` 0,
-`invites_unsettled` 0, `unplanned_groups` 0 and `not_enrolled` 0.
+`invites_unsettled` 0, `unplanned_groups` 0, `extra_members` 0 and
+`not_enrolled` 0. `--verify` can say "Verified" with `unplanned_groups` or
+`extra_members` above 0; in this window that still means **do not reopen**.
 
-**8. Check, then reopen.** Run `wp jlife official status` once more: entries,
-ledger rows and shares are still 0. Only then:
+**8. Check, then reopen.** Run the database connection check from step 2 again,
+then `wp jlife official status`: it must finish without an error, with entries,
+ledger rows and shares still 0. Only then:
 
 ```bash
 rm ~/latoc.vayhub.org/.maintenance
@@ -656,7 +669,24 @@ mv ~/.latoc/cron.sh.paused ~/.latoc/cron.sh
 On a phone: the home page opens, a member sees "Almost time" and their group,
 and an invitation link sent during the practice names the right group.
 
-**If a step fails:** keep the site closed. Rollover commands can be run again.
+**If the group step was interrupted:** keep the site closed, and use the same
+plan file and one operator. Run `--execute` again, then `--verify`. If
+`unplanned_groups` is not 0, a group was made but not recorded. List the groups
+and the recorded IDs:
+
+```bash
+T=$(wp db prefix)jlife_; wp db query "SELECT g.id, g.status, g.started_by, (SELECT COUNT(*) FROM ${T}group_members m WHERE m.group_id = g.id) AS members, (SELECT COUNT(*) FROM ${T}group_shares s WHERE s.group_id = g.id) AS shares, (SELECT COUNT(*) FROM ${T}groups p WHERE p.campaign_id = <pilot id> AND p.invite_hash = g.invite_hash) AS practice_code FROM ${T}groups g WHERE g.campaign_id = <official id>"
+wp option get jlife_rollover_groups_<official id> --format=json
+```
+
+Disable a group (`wp jlife group disable <id>`) only if it is missing from the
+recorded IDs **and** its `started_by`, `members`, `shares` and `practice_code`
+are all 0. Its code was never shown to anyone. Then run `--verify` and the list
+again: every count in step 7 must hold, every recorded group must be active, and
+the only other groups are the ones you just disabled. If any of this cannot be
+shown, restore the backup from step 3.
+
+**If another step fails:** keep the site closed. Rollover commands can be run again.
 Otherwise restore the backup from step 3, check `wp jlife pilot status`, then
 reopen. **After reopening, do not restore that backup**: it would erase what
 people did since, and starters of groups with two or more members can already
@@ -888,8 +918,8 @@ attached to an issue or pasted into chat, and delete it after Dec 20.
    `plan_errors`, `invites_expected`, `invites_same`, `invites_changed` and
    `invites_unsettled` (must be 0; run execute again), and ends with "Verified" or an error. `extra_members` (people
    who joined with a code) and `unplanned_groups` (groups made by hand)
-   are reported, not failures; an empty unplanned group left by a crash during
-   execute can be disabled in J-Life → Groups.
+   are reported, not failures, once people are active again. In the changeover
+   window both must be 0: see "If the group step was interrupted" above.
 
 A practice code opens its Marathon group and never the closed practice group.
 Resetting or revoking it in the Marathon, or disabling that group, ends it.

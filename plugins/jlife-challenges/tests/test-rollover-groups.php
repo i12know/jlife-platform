@@ -785,6 +785,41 @@ class Test_Rollover_Groups extends JLife_Challenges_TestCase {
 	}
 
 	/**
+	 * Stopped between making a group and recording it: the leftover group is empty
+	 * and has no practice code, verify counts it, and disabling it clears the count (#183).
+	 */
+	public function test_group_left_by_an_interruption_is_empty_and_counted() {
+		$this->write_plan();
+		$option = 'pre_update_option_' . jlife_challenges_rollover_groups_option( $this->official );
+		$stop   = static function () {
+			throw new RuntimeException( 'interrupted' );
+		};
+		add_filter( $option, $stop );
+		$stopped = false;
+		try {
+			$this->execute();
+		} catch ( RuntimeException $e ) {
+			$stopped = true;
+		}
+		remove_filter( $option, $stop );
+		$this->assertTrue( $stopped );
+		$left = array_values( $this->official_groups() );
+		$this->assertCount( 1, $left );
+
+		$this->assertSame( 3, $this->execute()['groups_created'], 'the rerun cannot know the leftover group' );
+		$verify = fn() => jlife_challenges_rollover_groups_verify( $this->u['organizer'], $this->pilot, $this->official, $this->plan );
+		$this->assertSame( 1, $verify()['unplanned_groups'] );
+		global $wpdb;
+		$this->assertSame( '0', $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM ' . jlife_challenges_table( 'group_members' ) . ' WHERE group_id = %d', $left[0] ) ) ); // phpcs:ignore WordPress.DB
+		$this->assertNotContains( jlife_challenges_get_group( $left[0] )['invite_hash'], array_map( static fn( $g ) => jlife_challenges_hash_invite( $g['invite_code'] ), $this->pg ) );
+
+		$this->assertNotWPError( jlife_challenges_disable_group( $this->u['organizer'], $left[0] ) );
+		$v = $verify();
+		$this->assertTrue( $v['ok'] );
+		$this->assertSame( 0, $v['unplanned_groups'] + $v['extra_members'] + $v['invites_changed'] + $v['invites_unsettled'] );
+	}
+
+	/**
 	 * A group the organizer adds to the plan gets a new code, in the private file.
 	 */
 	public function test_added_group_gets_a_new_code() {

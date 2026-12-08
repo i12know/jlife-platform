@@ -172,6 +172,7 @@ class Test_Official_Reminder_Consent extends Jlife_Challenges_TestCase {
 		wp_set_current_user( $user_id );
 		$req = new WP_REST_Request( 'POST', '/jlife/v1/reminder' );
 		$req->set_header( 'Content-Type', 'application/json' );
+		$req->set_query_params( array( 'campaign' => jlife_challenges_reminder_campaign_id( $user_id ) ) ); // As the form's REST address.
 		$req->set_body( (string) wp_json_encode( $body ) );
 		return rest_get_server()->dispatch( $req );
 	}
@@ -293,8 +294,9 @@ class Test_Official_Reminder_Consent extends Jlife_Challenges_TestCase {
 		$this->assertSame( 'jlife_reminders_not_offered', $r->get_data()['code'] );
 		wp_set_current_user( $this->p['none'] );
 		$_POST    = array(
-			'jl_reminder'     => 'on',
-			'_jlife_reminder' => wp_create_nonce( JLIFE_CHALLENGES_REMINDER_NONCE ),
+			'jl_reminder'          => 'on',
+			'jl_reminder_campaign' => (string) $this->pilot,
+			'_jlife_reminder'      => wp_create_nonce( JLIFE_CHALLENGES_REMINDER_NONCE ),
 		);
 		$_REQUEST = $_POST;
 		$this->assertSame( '', jlife_challenges_handle_reminder_post( $this->p['none'], $this->pilot ) );
@@ -342,6 +344,66 @@ class Test_Official_Reminder_Consent extends Jlife_Challenges_TestCase {
 		$this->assertSame( 0, $r['reminders_on_carried'] + $r['reminders_off_carried'] );
 		$this->assertSame( $before, $this->rows( 'reminder_prefs', $this->official ) );
 		$this->assertSame( array( $this->p['off'] ), jlife_challenges_reminder_recipients( $this->official ) );
+	}
+
+	/**
+	 * A practice page left open cannot turn Marathon reminders on, through REST or
+	 * the form, with the practice's ID or (a page older than this check) none;
+	 * turning off from such a page still works (#183).
+	 */
+	public function test_stale_practice_page_cannot_opt_in_but_can_opt_out() {
+		$off    = $this->p['off'];
+		$before = $this->rows( 'reminder_prefs', $this->official );
+		foreach ( array( $this->pilot, 0 ) as $shown ) {
+			$r = $this->rest_as(
+				$off,
+				array(
+					'on'       => true,
+					'campaign' => $shown,
+				)
+			);
+			$this->assertSame( 403, $r->get_status() );
+			$this->assertSame( 'jlife_reminders_not_offered', $r->get_data()['code'] );
+			$_POST = array(
+				'jl_reminder'     => 'on',
+				'_jlife_reminder' => wp_create_nonce( JLIFE_CHALLENGES_REMINDER_NONCE ),
+			);
+			if ( $shown ) {
+				$_POST['jl_reminder_campaign'] = (string) $shown;
+			}
+			$_REQUEST = $_POST;
+			$this->assertSame( '', jlife_challenges_handle_reminder_post( $off, $this->official ) );
+		}
+		$this->assertSame( $before, $this->rows( 'reminder_prefs', $this->official ), 'the Marathon choices are untouched' );
+
+		$r = $this->rest_as(
+			$this->p['on'],
+			array(
+				'on'       => false,
+				'campaign' => $this->pilot,
+			)
+		);
+		$this->assertSame( 200, $r->get_status() );
+		$this->assertSame( array(), jlife_challenges_reminder_recipients( $this->official ) );
+	}
+
+	/**
+	 * An opt-in under the reviewed wording does not carry when the recorded
+	 * acceptance is under another wording, or none.
+	 */
+	public function test_acceptance_under_other_wording_is_asked_again() {
+		global $wpdb;
+		foreach ( array(
+			'none' => 'draft-2026-11-05',
+			'vi'   => '',
+		) as $who => $accepted ) {
+			jlife_challenges_write_reminder_pref( $this->p[ $who ], $this->pilot, true, 'en_US', JLIFE_AUTH_CONSENT_VERSION );
+			$wpdb->update( jlife_challenges_table( 'enrollments' ), array( 'consent_version' => $accepted ), array( 'id' => (int) jlife_challenges_get_enrollment( $this->pilot, $this->p[ $who ] )['id'] ) );
+		}
+		$r = jlife_challenges_rollover_execute( $this->u['organizer'], $this->pilot, $this->official );
+		$this->assertSame( 2, $r['reminders_ask_again'] );
+		$this->assertSame( 0, $r['reminders_on_carried'] );
+		$this->assertSame( array( $this->p['on'] ), jlife_challenges_reminder_recipients( $this->official ) );
 	}
 
 	/**
@@ -393,8 +455,9 @@ class Test_Official_Reminder_Consent extends Jlife_Challenges_TestCase {
 		// The pilot opt-out person chooses yes for the Marathon: only the official row changes.
 		wp_set_current_user( $this->p['off'] );
 		$_POST    = array(
-			'jl_reminder'     => 'on',
-			'_jlife_reminder' => wp_create_nonce( JLIFE_CHALLENGES_REMINDER_NONCE ),
+			'jl_reminder'          => 'on',
+			'jl_reminder_campaign' => (string) $this->official,
+			'_jlife_reminder'      => wp_create_nonce( JLIFE_CHALLENGES_REMINDER_NONCE ),
 		);
 		$_REQUEST = $_POST;
 		$this->assertSame( 'on', jlife_challenges_handle_reminder_post( $this->p['off'], jlife_challenges_reminder_campaign_id( $this->p['off'] ) ) );

@@ -452,8 +452,9 @@ function jlife_challenges_handle_reminder_post( $user_id, $campaign_id ) {
 	if ( ! in_array( $choice, array( 'on', 'off' ), true ) ) {
 		return '';
 	}
-	if ( 'on' === $choice && ! jlife_challenges_reminder_choice_open( $campaign_id ) ) {
-		return '';
+	$shown = absint( $_POST['jl_reminder_campaign'] ?? 0 );
+	if ( 'on' === $choice && ( $shown !== (int) $campaign_id || ! jlife_challenges_reminder_choice_open( $campaign_id ) ) ) {
+		return ''; // Not offered, or a page left open from another campaign (#183).
 	}
 	// The language is not this form's: the Language setting owns it (#159).
 	$locale = jlife_challenges_reminder_request_locale( $user_id, $campaign_id, '' );
@@ -466,12 +467,13 @@ function jlife_challenges_handle_reminder_post( $user_id, $campaign_id ) {
  * their own choice: no user ID is accepted. "on" left out changes nothing and
  * just answers the saved state (#189: no rewrite, so no new consent version is
  * recorded). "on": true while the opt-in is not offered (#189) is refused with
- * `jlife_reminders_not_offered` (403); "on": false always works. A "locale" in the body is ignored: since #159 the email language is
+ * `jlife_reminders_not_offered` (403), and so is one whose "campaign" is not the
+ * person's current one (a page left open from the practice, #183); "on": false always works. A "locale" in the body is ignored: since #159 the email language is
  * the account's, changed only by the Language setting (language.php). Goes
  * through jlife_challenges_set_reminder(), so the enrollment check, consent
  * version and audit are the same as every other path.
  *
- * @param WP_REST_Request $request Request (on: bool).
+ * @param WP_REST_Request $request Request (on: bool; campaign: int, from the form's REST address).
  * @return WP_REST_Response|WP_Error
  */
 function jlife_challenges_rest_save_reminder( WP_REST_Request $request ) {
@@ -481,7 +483,7 @@ function jlife_challenges_rest_save_reminder( WP_REST_Request $request ) {
 		$r = jlife_challenges_denied();
 	} elseif ( null === $request['on'] ) {
 		$r = true;
-	} elseif ( $request['on'] && ! jlife_challenges_reminder_choice_open( $campaign_id ) ) {
+	} elseif ( $request['on'] && ( absint( $request['campaign'] ) !== $campaign_id || ! jlife_challenges_reminder_choice_open( $campaign_id ) ) ) {
 		$r = new WP_Error( 'jlife_reminders_not_offered', 'Daily reading emails are not offered right now.' );
 	} else {
 		$locale = jlife_challenges_reminder_request_locale( $user_id, $campaign_id, '' );
@@ -536,7 +538,7 @@ function jlife_challenges_render_reminder_toggle( $user_id, $campaign_id, $marat
 	$pref = jlife_challenges_reminder_pref( $user_id, $campaign_id );
 	$on   = jlife_challenges_reminder_is_on( $pref );
 	$id   = $marathon ? 'jl-reminder-on-marathon' : 'jl-reminder-on';
-	$out  = '<form method="post" class="jl-reminder-toggle" data-rest="' . esc_url( rest_url( 'jlife/v1/reminder' ) ) . '" data-nonce="' . esc_attr( wp_create_nonce( 'wp_rest' ) ) . '"'
+	$out  = '<form method="post" class="jl-reminder-toggle" data-rest="' . esc_url( add_query_arg( 'campaign', $campaign_id, rest_url( 'jlife/v1/reminder' ) ) ) . '" data-nonce="' . esc_attr( wp_create_nonce( 'wp_rest' ) ) . '"'
 		. ' data-i18n="' . esc_attr(
 			(string) wp_json_encode(
 				array(
@@ -546,6 +548,7 @@ function jlife_challenges_render_reminder_toggle( $user_id, $campaign_id, $marat
 			)
 		) . '">'
 		. wp_nonce_field( JLIFE_CHALLENGES_REMINDER_NONCE, '_jlife_reminder', false, false )
+		. '<input type="hidden" name="jl_reminder_campaign" value="' . (int) $campaign_id . '">'
 		. '<input type="hidden" name="jl_reminder" value="off">'
 		. '<label class="jl-check" for="' . esc_attr( $id ) . '"><input type="checkbox" id="' . esc_attr( $id ) . '" name="jl_reminder" value="on"' . checked( $on, true, false ) . '> '
 		. esc_html( jlife_challenges_reminder_label( $campaign_id ) ) . '</label>';
