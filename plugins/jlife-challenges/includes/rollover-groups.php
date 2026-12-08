@@ -109,11 +109,73 @@ function jlife_challenges_rollover_invite_was_valid( $from, $source ) {
 }
 
 /**
+ * The code in a source group's encrypted copy. No copy (made before #330, or
+ * without a key) is normal: the hash alone carries. A copy that is there but
+ * does not decrypt, or does not match the hash, is a fault the operator must
+ * resolve, never a reason to carry less.
+ *
+ * @param array $source Source group row.
+ * @return string|null|WP_Error The code, null when there is no copy, or the fault.
+ */
+function jlife_challenges_rollover_source_code( $source ) {
+	if ( '' === (string) $source['invite_secret'] ) {
+		return null;
+	}
+	$code = jlife_challenges_decrypt_invite( (string) $source['invite_secret'], (int) $source['id'], (int) $source['campaign_id'] );
+	if ( null === $code ) {
+		return new WP_Error( 'jlife_rollover_invite_unreadable', 'The stored invitation does not decrypt.' );
+	}
+	if ( ! hash_equals( (string) $source['invite_hash'], jlife_challenges_hash_invite( $code ) ) ) {
+		return new WP_Error( 'jlife_rollover_invite_mismatch', 'The stored invitation does not match its hash.' );
+	}
+	return $code;
+}
+
+/**
+ * Refuse when a planned group still to be settled has a faulty encrypted
+ * invitation. Reads only; names source group IDs, never codes.
+ *
+ * @param array $l Loaded plan (jlife_challenges_rollover_groups_load()).
+ * @return true|WP_Error
+ */
+function jlife_challenges_rollover_invites_check( $l ) {
+	$to_id   = (int) $l['to']['id'];
+	$map     = jlife_challenges_rollover_groups_map( $to_id );
+	$pending = jlife_challenges_rollover_invites_pending( $to_id );
+	$bad     = array(
+		'jlife_rollover_invite_unreadable' => array(),
+		'jlife_rollover_invite_mismatch'   => array(),
+	);
+	foreach ( array_keys( $l['check']['groups'] ) as $key ) {
+		$source = jlife_challenges_rollover_source_group( (int) $l['from']['id'], (string) $key );
+		if ( ! $source || ( isset( $map[ $key ] ) && ! isset( $pending[ $key ] ) ) || ! jlife_challenges_rollover_invite_was_valid( $l['from'], $source ) ) {
+			continue;
+		}
+		$code = jlife_challenges_rollover_source_code( $source );
+		if ( is_wp_error( $code ) ) {
+			$bad[ $code->get_error_code() ][] = (int) $source['id'];
+		}
+	}
+	$parts = array();
+	if ( $bad['jlife_rollover_invite_unreadable'] ) {
+		$parts[] = sprintf( 'Stored invitation does not decrypt (source group ID: %s). Check wp jlife invite-key status and that JLIFE_INVITE_KEY is the key it was stored with.', implode( ', ', $bad['jlife_rollover_invite_unreadable'] ) );
+	}
+	if ( $bad['jlife_rollover_invite_mismatch'] ) {
+		$parts[] = sprintf( 'Stored invitation does not match its hash (source group ID: %s). Check whether the WordPress auth salts changed; if so, the old code no longer works.', implode( ', ', $bad['jlife_rollover_invite_mismatch'] ) );
+	}
+	if ( array() === $parts ) {
+		return true;
+	}
+	$parts[] = 'If it cannot be repaired, revoke that group\'s code in the source campaign; its new group then starts without one. Nothing was written. Keep the site closed until this is resolved.';
+	return new WP_Error( 'jlife_rollover_invite_fault', implode( ' ', $parts ) );
+}
+
+/**
  * Give a destination group its source group's invite (#183): the same hash, so
  * codes and links already sent keep working, valid to the end of the
  * destination. The encrypted copy is bound to its group and campaign, so it is
  * decrypted and encrypted again, never copied; a code stored only as a hash
- * stays that way. A code that was not valid leaves the group with none. Only
+ * stays that way, and a faulty copy is an error, not a hash-only code. A code that was not valid leaves the group with none. Only
  * the temporary code is ever replaced: one reset or revoked since is kept.
  *
  * @param int    $actor     Organizer.
@@ -140,8 +202,11 @@ function jlife_challenges_rollover_settle_invite( $actor, $from, $to, $source, $
 			return new WP_Error( 'jlife_rollover_invite', 'The destination campaign has no usable end date. Nothing was changed for this group; run --execute again after fixing it.' );
 		}
 		$secret = null;
-		$code   = jlife_challenges_decrypt_invite( (string) $source['invite_secret'], (int) $source['id'], (int) $source['campaign_id'] );
-		if ( null !== $code && hash_equals( $hash, jlife_challenges_hash_invite( $code ) ) ) {
+		$code   = jlife_challenges_rollover_source_code( $source );
+		if ( is_wp_error( $code ) ) {
+			return $code;
+		}
+		if ( null !== $code ) {
 			$secret = jlife_challenges_encrypt_invite( $code, (int) $group_id, $to_id );
 			if ( null === $secret || jlife_challenges_decrypt_invite( $secret, (int) $group_id, $to_id ) !== $code ) {
 				return new WP_Error( 'jlife_rollover_invite', 'An invitation could not be encrypted for its new group. Check wp jlife invite-key status, then run --execute again to finish.' );
@@ -498,6 +563,10 @@ function jlife_challenges_rollover_groups_validate( $actor, $from_id, $to_id, $f
 	if ( is_wp_error( $l ) ) {
 		return $l;
 	}
+	$invites = array() === $l['check']['errors'] ? jlife_challenges_rollover_invites_check( $l ) : true;
+	if ( is_wp_error( $invites ) ) {
+		return $invites;
+	}
 	return array_merge(
 		$l['check']['counts'],
 		array(
@@ -550,6 +619,10 @@ function jlife_challenges_rollover_groups_execute( $actor, $from_id, $to_id, $fi
 	}
 	if ( 'closed' !== jlife_challenges_campaign_phase( $l['from'] ) ) {
 		return new WP_Error( 'jlife_rollover_source_open', 'Close the source campaign first: from here on its invitation codes open the destination groups. Nothing was written.' );
+	}
+	$invites = jlife_challenges_rollover_invites_check( $l );
+	if ( is_wp_error( $invites ) ) {
+		return $invites;
 	}
 	$to      = $l['to'];
 	$to_id   = (int) $to['id'];

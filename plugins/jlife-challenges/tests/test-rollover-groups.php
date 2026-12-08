@@ -648,6 +648,44 @@ class Test_Rollover_Groups extends JLife_Challenges_TestCase {
 	}
 
 	/**
+	 * An encrypted invitation that does not decrypt, or does not match its hash,
+	 * stops validate and execute before anything is written; it is never carried
+	 * as hash-only. Repairing one and revoking the other lets the run finish.
+	 */
+	public function test_faulty_encrypted_code_is_refused_not_downgraded() {
+		$this->use_key();
+		foreach ( array( 'friday', 'youth' ) as $k ) {
+			$this->store_secret( $k );
+		}
+		$friday = $this->pg['friday']['id'];
+		$youth  = $this->pg['youth']['id'];
+		$good   = jlife_challenges_get_group( $friday )['invite_secret'];
+		$this->set_group( $friday, array( 'invite_secret' => jlife_challenges_get_group( $youth )['invite_secret'] ) ); // Another group's copy: does not decrypt here.
+		$this->set_group( $youth, array( 'invite_secret' => jlife_challenges_encrypt_invite( $this->pg['evening']['invite_code'], $youth, $this->pilot ) ) ); // Decrypts, but is not this group's code.
+		$this->write_plan();
+
+		$validated = jlife_challenges_rollover_groups_validate( $this->u['organizer'], $this->pilot, $this->official, $this->plan );
+		foreach ( array( $validated, $this->execute() ) as $r ) {
+			$this->assertWPError( $r );
+			$this->assertSame( 'jlife_rollover_invite_fault', $r->get_error_code() );
+			$this->assertStringContainsString( "does not decrypt (source group ID: {$friday})", $r->get_error_message() );
+			$this->assertStringContainsString( "does not match its hash (source group ID: {$youth})", $r->get_error_message() );
+			foreach ( $this->pg as $g ) {
+				$this->assertStringNotContainsString( $g['invite_code'], $r->get_error_message() );
+			}
+		}
+		$this->assertSame( array(), $this->official_groups(), 'nothing was written' );
+
+		$this->set_group( $friday, array( 'invite_secret' => $good ) );
+		$this->assertTrue( jlife_challenges_revoke_invite( $this->u['organizer'], $youth ) );
+		$r = $this->execute();
+		$this->assertIsArray( $r );
+		$this->assertSame( 1, $r['invites_shareable'], 'Friday Friends' );
+		$this->assertSame( 1, $r['invites_none'], 'Youth Group' );
+		$this->assertSame( 1, $r['invites_hash_only'], 'Evening never had an encrypted copy' );
+	}
+
+	/**
 	 * A revoked code and one that ran out before the practice ended stay dead:
 	 * their groups arrive without a working code.
 	 */

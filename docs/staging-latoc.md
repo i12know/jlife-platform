@@ -612,12 +612,13 @@ Wait until `~/.latoc/cron.lock` is gone and no `wp-cli` process is listed by
 
 ```bash
 B=~/.latoc/backups/changeover-$(date +%Y%m%d-%H%M%S).sql; (umask 077; wp db export "$B" && gzip "$B" && gzip -t "$B.gz" && echo "backup ok: $B.gz")
-bash latoc-restore-test.sh   # bin/deploy/latoc-restore-test.sh, copied to the server before the window
+bash latoc-restore-test.sh "$B.gz"   # bin/deploy/latoc-restore-test.sh, copied to the server before the window
 ```
 
-The second command loads the newest backup into a scratch database and deletes
-it. Go on only if it names this backup, says `import ok`, and live and restored
-counts match on every line.
+The second command loads this backup into a scratch database, compares it with
+the live one, and deletes the scratch copy. Go on only if it ends with
+`RESTORE TEST PASSED`. Any difference, missing table or failed query ends with
+`RESTORE TEST FAILED`. It works on production only; never run it for `latoc-qa`.
 
 **4. Close the practice:** `wp jlife campaign close <pilot id> --dry-run`, then
 without `--dry-run`.
@@ -846,6 +847,13 @@ attached to an issue or pasted into chat, and delete it after Dec 20.
    `group_name_invalid`, `group_name_mismatch`, `duplicate_membership`,
    `minor_starter`, `group_limit`, `start_limit`. `not_enrolled` counts rows
    for people who are not in the Marathon (never added; not an error).
+   Validate and execute also stop if a group's encrypted invitation does not
+   decrypt or does not match its hash, and name the practice group ID. Keep the
+   site closed, then fix the key (docs/invite-key.md) and validate again. If it
+   cannot be repaired, the owner decides whether to revoke that practice code
+   (J-Life → Groups needs the open site, so use
+   `wp eval 'jlife_challenges_revoke_invite( <organizer user id>, <group id> );'`);
+   that Marathon group then starts without a code.
 4. **Execute** (refused while the pilot is open):
 
    ```bash
@@ -1067,7 +1075,7 @@ Photo reflections need the setting on for the campaign you test with. The settin
   gunzip -c backups/<timestamp>.sql.gz | /opt/cpanel/ea-php82/root/usr/bin/php ~/.latoc/wp-cli-2.11.0.phar --path=<document root> db import -
   ```
 
-- **Restore test** ([#56](https://github.com/i12know/jlife-platform/issues/56)): [`bin/deploy/latoc-restore-test.sh`](../bin/deploy/latoc-restore-test.sh) loads the newest backup into a scratch database (`<cpanel user>_rtest`, created and deleted with cPanel's `uapi`), compares table and row counts with the live site, and always deletes the scratch database. It only reads the live database and prints no passwords (the database password goes to a `mktemp` file, mode 600, removed on exit). Paste the script into cPanel → Terminal as `~/.latoc/restore-test.sh`, run it, then delete it. Re-run it before the Nov 29 shadow pilot and after any change to the backup step.
+- **Restore test** ([#56](https://github.com/i12know/jlife-platform/issues/56)): [`bin/deploy/latoc-restore-test.sh`](../bin/deploy/latoc-restore-test.sh) loads the newest backup into a scratch database (`<cpanel user>_rtest`, created and deleted with cPanel's `uapi`), compares table and row counts with the live site (including every table the Marathon rollover touches, and the rollover options), and always deletes the scratch database it made. It ends with `RESTORE TEST PASSED`, or `RESTORE TEST FAILED` and a non-zero exit on any difference or failed query; `bin/deploy/test-restore-test.sh` covers this in CI. Give a backup file to test that one. On an open site, activity since the backup also counts as a difference, so test a fresh backup at a quiet time. Production only: it refuses any other site address. It only reads the live database and prints no passwords (the database password goes to a `mktemp` file, mode 600, removed on exit). Paste the script into cPanel → Terminal as `~/.latoc/restore-test.sh`, run it, then delete it. Re-run it before the Nov 29 shadow pilot and after any change to the backup step.
 - **Last restore test: 2026-11-19, passed.** Backup `20261119T030929Z.sql.gz` (256 KB) passed `gzip -t`; scratch database created and granted (`status: 1`); import succeeded in under a second; **31 of 31 tables** restored; row counts matched live exactly for `options` (177), `users` (11), `posts` (120), `blogs` (1) and every J-Life table checked (campaigns, enrollments, group members, SOAP entries, score ledger, audit log); restored `siteurl` was `https://latoc.vayhub.org`; scratch database deleted.
 
 ## Rollback
