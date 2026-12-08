@@ -46,7 +46,7 @@ class Test_Qa_Audio extends Jlife_Scripture_TestCase {
 	 * Every verse of John 1, in rising order, with its audio file, in both languages.
 	 */
 	public function test_timings_cover_the_chapter() {
-		$times = json_decode( (string) file_get_contents( __DIR__ . '/qa-audio/timings.json' ), true );
+		$times = json_decode( (string) file_get_contents( __DIR__ . '/qa-audio/timings.json' ), true ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- a local test file.
 		$this->assertSame( array( 'en-JHN-1', 'vi-JHN-1' ), array_keys( $times ) );
 		foreach ( $times as $name => $verses ) {
 			$sorted = $verses;
