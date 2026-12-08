@@ -606,10 +606,11 @@ mv ~/.latoc/cron.sh ~/.latoc/cron.sh.paused
 ```
 
 Wait until `~/.latoc/cron.lock` is gone and no `wp-cli` process is listed by
-`ps`, and at least two minutes for web requests that had already started (PHP
-stops a request after 60 seconds). Then prove that nothing else is connected to
-the database: a web request, a background job or another operator command would
-each show as a connection.
+`ps`, and at least two minutes for web requests that had already started. PHP's
+60-second limit does not count time spent waiting, so it proves nothing here.
+Prove instead that nothing else is connected to the database: a web request, a
+background job or another operator command would each show as a connection.
+phpMyAdmin may not, so nobody uses it during the window.
 
 ```bash
 wp db query "SELECT COUNT(*) AS others FROM information_schema.processlist WHERE id <> CONNECTION_ID()"
@@ -666,8 +667,10 @@ rm ~/latoc.vayhub.org/.maintenance
 mv ~/.latoc/cron.sh.paused ~/.latoc/cron.sh
 ```
 
-On a phone: the home page opens, a member sees "Almost time" and their group,
-and an invitation link sent during the practice names the right group.
+On a phone: the home page opens, and a member sees "Almost time" and their group.
+An invitation link sent during the practice opens the join form with its code
+filled in (the form does not name the group), and a member's My Group shows the
+same code under the right group.
 
 **If the group step was interrupted:** keep the site closed, and use the same
 plan file and one operator. Run `--execute` again, then `--verify`. If
@@ -681,7 +684,9 @@ wp option get jlife_rollover_groups_<official id> --format=json
 
 Disable a group (`wp jlife group disable <id>`) only if it is missing from the
 recorded IDs **and** its `started_by`, `members`, `shares` and `practice_code`
-are all 0. Its code was never shown to anyone. Then run `--verify` and the list
+are all 0. Its code was never shown to anyone. (A recorded group whose practice
+code was revoked can show `practice_code` 1 or more, because both codes are
+empty. That is harmless; leave it active.) Then run `--verify` and the list
 again: every count in step 7 must hold, every recorded group must be active, and
 the only other groups are the ones you just disabled. If any of this cannot be
 shown, restore the backup from step 3.
