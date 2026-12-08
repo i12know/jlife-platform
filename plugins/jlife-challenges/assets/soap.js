@@ -121,7 +121,7 @@
 
 	var saving = null;
 	function save() {
-		if (submitting || queuedSubmit) { return Promise.resolve(false); }
+		if (window.jlifeBusy.isPending(form) || queuedSubmit) { return Promise.resolve(false); }
 		if (form.dataset.status === 'submitted') { return Promise.resolve(false); } // Edits to a submitted entry are saved with the button.
 		if (saving) { return saving.then(save); } // Keep autosaves on this page in request order.
 		var sent = trustedText;
@@ -188,16 +188,25 @@
 			if (trustedText === lastSaved) { return; } // nothing unsaved: follow the link
 			e.preventDefault();
 			clearTimeout(timer);
+			if (window.jlifeBusy.isPending(form)) { // being submitted: stay until that page comes
+				status.textContent = msg.leave_failed;
+				return;
+			}
 			if (form.dataset.status === 'submitted') {
 				backup();
 				status.textContent = msg.leave_unsaved;
 				box.focus();
 				return;
 			}
+			var release = window.jlifeBusy.leave(link);
+			if (!release) { return; }
 			save().then(function (ok) {
+				if (!window.jlifeBusy.isPending(link.href)) { return; } // another link was chosen meanwhile
+				if (queuedSubmit) { release(); return; } // Submit was chosen meanwhile: it goes next
 				if (ok) {
 					window.location.href = link.href;
 				} else {
+					release();
 					status.textContent = msg.leave_failed;
 					box.focus();
 				}
@@ -295,29 +304,21 @@
 				e.preventDefault();
 				if (photoBusy) { return; }
 				photoBusy = true;
+				var release = window.jlifeBusy.hold(photoRemove);
 				send(form.dataset.photoRemove).then(function () {
 					show(false, '', '');
 					say(msg.photo_removed, false);
 				}).catch(function (err) {
 					say(err && err.fromServer && err.message ? err.message : msg.photo_failed, true); // only the server's own (translated) text; a network error's English text never shows
-				}).then(function () { photoBusy = false; });
+				}).then(function () { photoBusy = false; release(); });
 			});
 		}
 	}
 
-	var submitting = false;
 	var queuedSubmit = false;
-	var submitTimer = null;
-	var buttons = form.querySelectorAll('button[type=submit]');
-	window.addEventListener('pageshow', function (event) {
-		reconcile();
-		if (!event.persisted || !submitting) { return; }
-		submitting = false;
-		clearTimeout(submitTimer);
-		buttons.forEach(function (button) { button.disabled = false; });
-	});
+	window.addEventListener('pageshow', function () { reconcile(); });
 	form.addEventListener('submit', function (e) {
-		if (photoBusy || submitting || queuedSubmit) {
+		if (photoBusy || queuedSubmit || window.jlifeBusy.isPending(form)) {
 			e.preventDefault();
 			return;
 		}
@@ -332,16 +333,14 @@
 			// Finish an older draft request before the server handles this submission.
 			e.preventDefault();
 			queuedSubmit = true;
+			var release = window.jlifeBusy.hold(e.submitter);
 			saving.then(function () {
 				queuedSubmit = false;
+				if (release) { release(); }
 				if (e.submitter) { form.requestSubmit(e.submitter); } else { form.requestSubmit(); }
 			});
-			return;
 		}
-		submitting = true;
-		submitTimer = setTimeout(function () {
-			buttons.forEach(function (button) { button.disabled = true; });
-		}, 0); // after the submitter's value is captured
+		// Otherwise busy.js dims the button and locks the form.
 	});
 }());
 
