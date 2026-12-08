@@ -21,6 +21,7 @@ function load(segments, passages = 3) {
 	let timers = [];
 	const fetches = [];
 	const seeks = [];
+	const plays = [];
 	const handlers = {};
 	const audio = {
 		readyState: 0, paused: true, ended: false, error: null, seeking: false, muted: false, time: 0, source: '',
@@ -29,8 +30,13 @@ function load(segments, passages = 3) {
 		set src(url) { Object.assign(this, { source: url, readyState: 0, time: 0, ended: false, error: null, seeking: false }); },
 		get currentTime() { return this.time; },
 		set currentTime(t) { seeks.push(t); Object.assign(this, { time: t, seeking: true, ended: false }); },
-		play() { this.paused = false; return Promise.resolve(); },
-		pause() { if (!this.paused) { this.paused = true; handlers.pause(); } }
+		play() {
+			this.paused = false;
+			return new Promise((resolve, reject) => plays.push(reject));
+		},
+		// A real pause event is queued, not immediate: with `late` the test delivers it.
+		late: false,
+		pause() { if (!this.paused) { this.paused = true; if (!this.late) { handlers.pause(); } } }
 	};
 	const statuses = [];
 	const buttons = Array.from({ length: passages }, (_, i) => {
@@ -67,8 +73,9 @@ function load(segments, passages = 3) {
 		clearTimeout: (t) => { timers = timers.filter((x) => x !== t); }
 	});
 	const page = {
-		audio, fetches, seeks, statuses, handlers,
+		audio, fetches, seeks, plays, statuses, handlers,
 		tap: (i) => buttons[i].click(),
+		age: (ms) => { clock += ms; },
 		label: (i) => buttons[i].attributes['aria-label'],
 		// The browser has the file (or the seek) ready.
 		ready() {
@@ -255,4 +262,176 @@ test('late events from the replaced source change nothing', async () => {
 	p.ready();
 	assert.strictEqual(p.audio.currentTime, 10);
 	assert.ok(p.audio.src.startsWith(A));
+});
+
+// The reader's latest choice wins, whatever order late media events come in.
+const EVENTS = ['loadedmetadata', 'seeked', 'playing', 'pause', 'timeupdate', 'ended', 'error'];
+const ORDERS = EVENTS.flatMap((a) => EVENTS.flatMap((b) => EVENTS.map((c) => [a, b, c]))).filter((o) => new Set(o).size === 3);
+const deliver = (p, order) => order.forEach((type) => p.handlers[type]());
+
+test('choosing another passage of the same file while loadedmetadata is queued', async () => {
+	const p = load([slice(0, A, 10, 20), slice(1, A, 50, 60)]);
+	p.tap(0);
+	p.fetches[0].ok();
+	await settle();
+	p.audio.readyState = 4; // Ready, but the event has not been delivered.
+	p.tap(0);
+	p.tap(1);
+	p.handlers.loadedmetadata();
+	assert.strictEqual(p.audio.currentTime, 50);
+	assert.strictEqual(p.label(1), 'pause 1');
+});
+
+test('a media error delivered before the pause event does not restart playback', async () => {
+	const p = load([slice(0, A, 10, 20)]);
+	await p.begin();
+	p.run(3000);
+	p.audio.late = true;
+	p.audio.error = { code: 2 };
+	p.tap(0);
+	p.handlers.error();
+	p.handlers.pause();
+	await settle();
+	assert.strictEqual(p.fetches.length, 1);
+	assert.strictEqual(p.audio.paused, true);
+	assert.strictEqual(p.label(0), 'resume 0');
+});
+
+test('after Pause, no order of late events plays, looks up or moves', async () => {
+	for (const error of [null, { code: 2 }]) {
+		for (const order of ORDERS) {
+			const p = load([slice(0, A, 10, 20), slice(1, B, 5, 8)]);
+			await p.begin();
+			p.run(1000);
+			Object.assign(p.audio, { late: true, error });
+			p.tap(0);
+			const [at, plays] = [p.audio.currentTime, p.plays.length];
+			deliver(p, order);
+			await settle();
+			assert.deepStrictEqual([p.audio.paused, p.label(0), p.audio.currentTime, p.plays.length, p.fetches.length], [true, 'resume 0', at, plays, 1], order.join());
+		}
+	}
+});
+
+test('after choosing a passage, no order of late events leaves it', async () => {
+	for (const url of [A, B]) {
+		for (const readyState of [0, 4]) {
+			for (const order of ORDERS) {
+				const p = load([slice(0, A, 10, 20), slice(1, url, 50, 60)]);
+				p.tap(0);
+				p.fetches[0].ok();
+				await settle();
+				p.audio.readyState = readyState;
+				p.audio.late = true;
+				p.tap(0);
+				p.tap(1);
+				deliver(p, order);
+				p.ready();
+				assert.deepStrictEqual([p.audio.paused, p.audio.currentTime, p.audio.muted, p.label(1), p.fetches.length], [false, 50, false, 'pause 1', 1], `${url} ${readyState} ${order}`);
+			}
+		}
+	}
+});
+
+test('pause then resume before any event arrives keeps playing from the same place', async () => {
+	for (const order of ORDERS) {
+		const p = load([slice(0, A, 10, 20)]);
+		await p.begin();
+		p.run(1000);
+		p.audio.late = true;
+		const at = p.audio.currentTime;
+		p.tap(0);
+		p.tap(0);
+		deliver(p, order);
+		assert.deepStrictEqual([p.audio.paused, p.audio.currentTime, p.label(0), p.fetches.length], [false, at, 'pause 0', 1], order.join());
+	}
+});
+
+test('Pause while links are being renewed keeps the place', async () => {
+	for (const how of ['ok', 'fail']) {
+		const p = load([slice(0, A, 10, 20), slice(0, A, 30, 40)]);
+		await p.begin();
+		p.run(3000);
+		const at = p.audio.currentTime;
+		p.audio.error = { code: 2 };
+		p.handlers.error();
+		p.tap(0);
+		p.fetches[1][how]();
+		await settle();
+		assert.deepStrictEqual([p.audio.paused, p.label(0), p.statuses[0].textContent], [true, 'resume 0', 'paused']);
+		p.tap(0);
+		p.fetches[2].ok();
+		await settle();
+		p.ready();
+		assert.deepStrictEqual([p.audio.paused, p.audio.currentTime], [false, at]);
+	}
+});
+
+test('a browser that pauses the element when a link fails (Chrome) still gets fresh links', async () => {
+	for (const order of [['error', 'pause'], ['pause', 'error']]) {
+		const p = load([slice(0, A, 10, 20)]);
+		await p.begin();
+		p.run(3000);
+		const at = p.audio.currentTime;
+		Object.assign(p.audio, { paused: true, error: { code: 2 } });
+		deliver(p, order);
+		p.fetches[1].ok();
+		await settle();
+		p.ready();
+		assert.deepStrictEqual([p.audio.paused, p.audio.currentTime, p.label(0)], [false, at, 'pause 0']);
+	}
+});
+
+test('the lock screen can pause and resume', async () => {
+	const p = load([slice(0, A, 10, 12), slice(1, B, 5, 8)]);
+	await p.begin();
+	p.audio.pause();
+	assert.strictEqual(p.label(0), 'resume 0');
+	p.audio.play();
+	p.handlers.playing();
+	assert.strictEqual(p.label(0), 'pause 0');
+	p.run(2200);
+	assert.ok(p.audio.src.startsWith(B));
+});
+
+test('a refused play() from before the latest tap changes nothing', async () => {
+	const p = load([slice(0, A, 10, 20)]);
+	await p.begin();
+	const refused = p.plays.at(-1);
+	p.tap(0);
+	p.tap(0);
+	refused(Object.assign(new Error(), { name: 'NotAllowedError' }));
+	await settle();
+	assert.strictEqual(p.label(0), 'pause 0');
+	p.plays.at(-1)(Object.assign(new Error(), { name: 'NotAllowedError' }));
+	await settle();
+	assert.strictEqual(p.statuses[0].textContent, 'again');
+});
+
+test('pausing in the moment a range or file ends, then resuming, goes on to the next', async () => {
+	for (const end of [12, null]) {
+		const p = load([slice(0, A, 10, end), slice(1, B, 5, 8)]);
+		await p.begin();
+		Object.assign(p.audio, { time: 12, ended: end === null, paused: end === null });
+		p.tap(0);
+		p.tap(0);
+		assert.ok(p.audio.src.startsWith(B));
+		assert.strictEqual(p.label(1), 'pause 1');
+	}
+});
+
+test('with links too old: resume keeps the place, another passage starts at its own start', async () => {
+	for (const [choice, want] of [[0, 'place'], [1, 50]]) {
+		const p = load([slice(0, A, 10, 20), slice(1, A, 50, 60)]);
+		await p.begin();
+		p.run(3000);
+		const at = p.audio.currentTime;
+		p.tap(0);
+		p.age(24 * 3600 * 1000);
+		p.tap(choice);
+		p.fetches[1].ok();
+		await settle();
+		p.ready();
+		assert.deepStrictEqual([p.audio.currentTime, p.label(0)], [want === 'place' ? at : want, `pause ${choice}`]);
+	}
 });

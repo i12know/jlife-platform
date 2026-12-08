@@ -564,6 +564,37 @@ class Test_Audio extends Jlife_Scripture_TestCase {
 	}
 
 	/**
+	 * A database layer that throws while a slot is taken or given back never
+	 * escapes: taking fails as usual, and a finished lookup is still answered.
+	 */
+	public function test_a_throwing_lock_stays_inside() {
+		$this->use_tones();
+		$id      = $this->signed_in();
+		$payload = jlife_scripture_audio_payload( $id, 'nlt', array( 'Mark 1:15' ) );
+		foreach ( array(
+			'GET_LOCK'     => 502,
+			'RELEASE_LOCK' => 200,
+		) as $statement => $status ) {
+			$this->tones->calls = array();
+			$throw              = static function ( $query ) use ( $statement ) {
+				if ( false !== strpos( $query, "SELECT $statement(" ) ) {
+					throw new RuntimeException( 'Database layer: ' . self::KEY ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- test.
+				}
+				return $query;
+			};
+			add_filter( 'query', $throw );
+			$response = $this->ask( $payload );
+			remove_filter( 'query', $throw );
+			$this->assertSame( $status, $response->get_status(), $statement );
+			$this->assertStringNotContainsString( self::KEY, wp_json_encode( $response->get_data() ) . $this->logged() );
+			$this->assertSame( 200 === $status, array() !== $this->tones->calls, $statement );
+		}
+		global $wpdb;
+		$wpdb->get_var( 'SELECT RELEASE_ALL_LOCKS()' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- what the end of a request does.
+		$this->assertSame( array( true, true ), $this->free_slots() );
+	}
+
+	/**
 	 * Every call gets at most 5 seconds and never more than what is left of the
 	 * total; once that is used up no further call starts.
 	 */

@@ -160,7 +160,9 @@ const JLIFE_SCRIPTURE_AUDIO_LOOKUPS = 2;
 
 /**
  * Take a lookup slot without waiting. A database lock: nothing is stored, and
- * it frees itself if the request dies.
+ * it frees itself if the request dies. It lasts only as long as this database
+ * session: after a reconnect, or through a proxy that switches sessions, the
+ * limit no longer holds (each lookup's time limit still does).
  *
  * @return string|null The lock's name, or null when every slot is busy.
  */
@@ -174,6 +176,22 @@ function jlife_scripture_audio_take_slot() {
 		}
 	}
 	return null;
+}
+
+/**
+ * Give a lookup slot back. A failure is harmless: it goes with the connection.
+ *
+ * @param string|null $slot The lock's name, or null when none was taken.
+ */
+function jlife_scripture_audio_free_slot( $slot ) {
+	global $wpdb;
+	try {
+		if ( null !== $slot ) {
+			$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $slot ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- a lock, not data.
+		}
+	} catch ( Throwable $e ) {
+		unset( $e );
+	}
 }
 
 /**
@@ -331,18 +349,18 @@ function jlife_scripture_audio_rest( $request ) {
 	if ( null === $edition ) {
 		return new WP_Error( 'jlife_scripture_audio_refused', __( 'Audio is not available right now.', 'jlife-scripture' ), array( 'status' => 403 ) );
 	}
-	$slot = jlife_scripture_audio_take_slot();
-	if ( null === $slot ) {
-		return new WP_Error( 'jlife_scripture_audio_busy', __( 'Audio is not available right now.', 'jlife-scripture' ), array( 'status' => 503 ) );
-	}
+	$slot = null;
 	try {
+		$slot = jlife_scripture_audio_take_slot();
+		if ( null === $slot ) {
+			return new WP_Error( 'jlife_scripture_audio_busy', __( 'Audio is not available right now.', 'jlife-scripture' ), array( 'status' => 503 ) );
+		}
 		$playlist = jlife_scripture_audio_playlist( $data['p'], $edition );
 	} catch ( Throwable $e ) {
 		// Dropped unread: its message or stack trace could hold the request URL, so it must not reach PHP's log.
 		$playlist = new WP_Error( 'jlife_scripture_audio_unavailable', __( 'Audio is not available right now.', 'jlife-scripture' ), array( 'status' => 502 ) );
 	} finally {
-		global $wpdb;
-		$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $slot ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- a lock, not data.
+		jlife_scripture_audio_free_slot( $slot );
 	}
 	return is_wp_error( $playlist ) ? $playlist : new WP_REST_Response( $playlist, 200 );
 }
@@ -464,7 +482,7 @@ function jlife_scripture_audio_info( $audio ) {
  * pages that print that handle print it too). Only called when audio is on.
  */
 function jlife_scripture_audio_enqueue() {
-	wp_enqueue_script( 'jlife-scripture-audio', plugins_url( 'assets/audio.js', JLIFE_SCRIPTURE_FILE ), array(), '0.1.1', true );
+	wp_enqueue_script( 'jlife-scripture-audio', plugins_url( 'assets/audio.js', JLIFE_SCRIPTURE_FILE ), array(), '0.1.2', true );
 	if ( ! wp_styles()->get_data( 'jlife-scripture', 'after' ) ) {
 		wp_add_inline_style( 'jlife-scripture', (string) file_get_contents( dirname( JLIFE_SCRIPTURE_FILE ) . '/assets/audio.css' ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- the plugin's own stylesheet.
 	}

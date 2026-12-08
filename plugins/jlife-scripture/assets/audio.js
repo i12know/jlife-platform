@@ -1,6 +1,11 @@
 /* Listening to the day's passages (#289): one <audio> element playing slices of
  * chapter files in order. Links are asked for only after a tap. Only pause,
- * finish and problems are announced, so nothing talks over the reading. */
+ * finish and problems are announced, so nothing talks over the reading.
+ *
+ * The reader's latest choice wins. A tap sets state, slice and position at
+ * once. Media events arrive late and in any order, so a handler looks at the
+ * element as it is now and only brings it in line with that choice. Lookups and
+ * play() promises are dropped when `intent` has moved on. */
 ( () => {
 	'use strict';
 	const LINK_LIFE_MS = 23 * 3600 * 1000; // The provider's signed links last about 24 hours.
@@ -39,11 +44,11 @@
 		let fetchedAt = 0;
 		let index = 0; // Current slice.
 		let passage = 0; // Current passage (button).
-		let loadedUrl = null; // The chapter file in the audio element.
-		let pendingSeek = null;
+		let loadedUrl = null; // The chapter file in the audio element; null while links are looked up.
+		let pendingSeek = null; // Where to read from once the file or fresh links are there.
 		let endTimer = null;
 		let retried = false;
-		let request = 0; // Ignores answers that a later tap replaced.
+		let intent = 0; // Grows with every choice: a tap, or pause and play from outside the page.
 		let lookup = null; // The lookup in flight; it covers the whole day, so later taps share it.
 
 		function say( message ) {
@@ -85,12 +90,21 @@
 			endTimer = null;
 		}
 
+		function pause() {
+			clearEndTimer();
+			state = 'paused';
+			audio.pause();
+			render();
+			say( config.text.paused );
+		}
+
 		function start() {
+			const mine = intent;
 			state = 'playing';
 			render();
 			audio.play().catch( ( error ) => {
 				// AbortError only means another load or pause replaced this call.
-				if ( error.name === 'NotAllowedError' && state === 'playing' ) {
+				if ( error.name === 'NotAllowedError' && mine === intent && state === 'playing' ) {
 					state = 'paused';
 					render();
 					say( config.text.again );
@@ -110,8 +124,12 @@
 			if ( loadedUrl === slice.url && ! audio.error ) {
 				if ( audio.readyState === 0 ) {
 					pendingSeek = time;
-				} else if ( ! carryOn ) {
-					audio.currentTime = time;
+					audio.muted = time > 0;
+				} else {
+					pendingSeek = null; // A queued loadedmetadata must not go back to an older place.
+					if ( ! carryOn ) {
+						audio.currentTime = time;
+					}
 				}
 			} else {
 				loadedUrl = slice.url;
@@ -123,10 +141,10 @@
 		}
 
 		function stop( message ) {
-			request++;
 			clearEndTimer();
 			state = 'idle';
 			index = 0;
+			pendingSeek = null;
 			audio.pause();
 			audio.muted = false;
 			render();
@@ -167,8 +185,10 @@
 
 		// Get links, then play: the tapped passage, or the same slice and place again.
 		async function fetchAndPlay( target, slice, at ) {
-			const mine = ++request;
+			const mine = intent;
 			state = 'loading';
+			loadedUrl = null;
+			pendingSeek = slice === undefined ? null : at ?? queue.segments[ slice ].start;
 			showPassage( target );
 			render();
 			const shared = lookup = lookup ?? ask();
@@ -176,7 +196,7 @@
 			if ( lookup === shared ) {
 				lookup = null;
 			}
-			if ( mine !== request ) {
+			if ( mine !== intent ) {
 				return; // A later tap took over: this answer, good or bad, changes nothing.
 			}
 			queue = body;
@@ -186,14 +206,20 @@
 				return;
 			}
 			fetchedAt = Date.now();
-			loadedUrl = null;
 			info.querySelector( '.jls-audio-copyright' ).textContent = body.copyright;
 			go( slice ?? queue.segments.findIndex( ( s ) => s.passage === target ), at );
 		}
 
+		// The place in the current slice, to come back to.
+		function place() {
+			return pendingSeek ?? ( audio.currentTime || undefined );
+		}
+
 		function tap( i ) {
-			if ( state === 'playing' ) {
-				audio.pause();
+			intent++;
+			// While links are renewed there is a place to keep; before the first reading there is none.
+			if ( state === 'playing' || ( state === 'loading' && pendingSeek !== null ) ) {
+				pause();
 				return;
 			}
 			if ( state === 'loading' ) {
@@ -203,20 +229,21 @@
 			const resume = state === 'paused' && i === passage;
 			say( '' );
 			retried = false;
-			if ( ! queue || Date.now() - fetchedAt > LINK_LIFE_MS ) {
-				// Keep the place before the element is reused (a resume with stale links).
+			if ( ! queue || Date.now() - fetchedAt > LINK_LIFE_MS || ( resume && ( audio.error || loadedUrl === null ) ) ) {
+				// Keep the place before the element is reused.
 				const slice = resume && queue ? index : undefined;
-				const at = slice !== undefined && pendingSeek === null ? audio.currentTime : undefined;
+				const at = slice === undefined ? undefined : place();
 				// Start the element inside the tap; the real source follows.
 				loadedUrl = null;
 				audio.muted = false;
 				audio.src = silence();
 				audio.play().catch( () => {} );
 				fetchAndPlay( i, slice, at );
-			} else if ( resume && audio.error ) {
-				fetchAndPlay( i, index, pendingSeek ?? ( audio.currentTime || undefined ) );
+			} else if ( resume && audio.ended ) {
+				next(); // Paused in the moment the file ran out: play() would begin it again.
 			} else if ( resume ) {
 				start();
+				checkEnd();
 			} else {
 				go( queue.segments.findIndex( ( s ) => s.passage === i ) );
 			}
@@ -240,10 +267,8 @@
 			}
 		}
 
-		// Events queued by an earlier source can arrive after a new one is set;
-		// each handler checks the element's present state first.
 		audio.addEventListener( 'loadedmetadata', () => {
-			if ( audio.readyState === 0 ) {
+			if ( audio.readyState === 0 || loadedUrl === null ) {
 				return;
 			}
 			if ( pendingSeek !== null && Math.abs( audio.currentTime - pendingSeek ) > 0.02 ) {
@@ -255,29 +280,33 @@
 			}
 		} );
 		audio.addEventListener( 'seeked', () => {
-			if ( pendingSeek === null ) {
+			if ( pendingSeek === null && ! audio.seeking ) {
 				audio.muted = false;
 			}
 		} );
 		audio.addEventListener( 'timeupdate', checkEnd );
 		audio.addEventListener( 'ended', () => state === 'playing' && audio.ended && next() );
-		// Our own pause and outside interruptions (calls, headphones, other apps).
+		// Outside interruptions (calls, headphones, other apps); a tap has already
+		// set the state. Chrome also pauses the element itself when a link fails:
+		// that is left to the error handler.
 		audio.addEventListener( 'pause', () => {
-			clearEndTimer();
-			// A queued pause event can arrive after a new play() has started.
 			if ( state === 'playing' && audio.paused && ! audio.ended && ! audio.error ) {
-				state = 'paused';
-				render();
-				say( config.text.paused );
+				intent++;
+				pause();
 			}
 		} );
 		audio.addEventListener( 'playing', () => {
-			if ( state === 'paused' ) {
+			if ( audio.paused ) {
+				return;
+			}
+			if ( state === 'idle' || ( state === 'paused' && loadedUrl === null ) ) {
+				audio.pause(); // A media key after the end must not read on past the passage.
+			} else if ( state === 'paused' ) {
+				intent++;
 				state = 'playing'; // Resumed from outside the page, e.g. the lock screen.
 				render();
 				say( '' );
-			} else if ( state === 'idle' ) {
-				audio.pause(); // A media key after the end must not read on past the passage.
+				checkEnd();
 			}
 		} );
 		// An expired link or a lost connection: fresh links once, then stop. While
@@ -292,7 +321,7 @@
 				return;
 			}
 			retried = true;
-			fetchAndPlay( passage, index, pendingSeek ?? ( audio.currentTime || undefined ) );
+			fetchAndPlay( passage, index, place() );
 		} );
 
 		buttons.forEach( ( button, i ) => {
