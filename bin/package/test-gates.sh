@@ -47,12 +47,17 @@ rights() { # LABEL MESSAGE DEPLOYMENT PUBLIC REVIEW
 rights "release without any approval" "not approved for public redistribution" false false "Synthetic review."
 rights "release with evaluation-only approval" "not approved for public redistribution" true false "Synthetic review."
 rights "release with a placeholder review" "still holds a placeholder" true true "PENDING"
+rights "release with an uncommitted approval" "uncommitted changes" true true "Synthetic review."
+git -C "$W/repo" -c user.name=CI -c user.email=ci@example.test -c commit.gpgsign=false commit -qam "Synthetic approval"
+refused "approval from another commit" "needs the same commit" \
+  bash "$W/repo/bin/package/latoc-dist.sh" --app="$TOOLING" --output="$W/dist"
+[ -z "$(find "$W/dist" -type f)" ] || fail "a refused release build left a file"
 
 # --- Release source --------------------------------------------------------------
 G="$W/git"
 git init -q "$G"
 g() { git -C "$G" -c user.name=CI -c user.email=ci@example.test -c commit.gpgsign=false "$@"; }
-g commit -q --allow-empty -m base; trunk="$(g symbolic-ref --short HEAD)"
+g commit -q --allow-empty -m base; old="$(g rev-parse HEAD)"; trunk="$(g symbolic-ref --short HEAD)"
 g checkout -q -b topic; g commit -q --allow-empty -m topic; topic="$(g rev-parse HEAD)"
 g checkout -q "$trunk"; g merge -q --no-ff -m merge topic; good="$(g rev-parse HEAD)"
 g update-ref refs/remotes/origin/main "$good"
@@ -63,4 +68,5 @@ echo "PASS state of main accepted"
 refused "someone other than the owner" "Only the repository owner" gate "$good" 0.0.2 other owner
 refused "branch name as release source" "full 40-character commit" gate "$trunk" 0.0.2 owner owner
 refused "commit that was never main" "not a reviewed state of main" gate "$topic" 0.0.2 owner owner
+refused "older state of main" "same commit that holds the content approval" gate "$old" 0.0.2 owner owner
 refused "version already released" "already released" gate "$good" 0.0.1 owner owner

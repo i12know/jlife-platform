@@ -63,6 +63,9 @@ else
   jq -e '.approved_for_this_deployment==true and .public_redistribution_approved==true' "$PROFILE" >/dev/null \
     || die "The content profile is not approved for public redistribution (#331). Only an --unapproved-test build is possible; never share one."
   ! jq -r .rights_review "$PROFILE" | grep -qE 'PENDING|OWNER TO CONFIRM' || die "Profile is marked approved but rights_review still holds a placeholder."
+  # The approval covers the content of its own commit only, so both must be the same commit.
+  [ -z "$(git -C "$TOOLING" status --porcelain)" ] || die "The packaging checkout has uncommitted changes; a release build needs a committed approval."
+  [ "$COMMIT" = "$TOOLING_COMMIT" ] || die "The content approval is in commit $TOOLING_COMMIT, but the application is $COMMIT. A release build needs the same commit."
 fi
 
 # --- Pinned downloads --------------------------------------------------------

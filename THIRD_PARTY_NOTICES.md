@@ -20,6 +20,14 @@ These are copied into the repository and shipped inside the plugin bundle built 
 | Kinh Thánh 1925 text (eBible.org `vie1934`) | `plugins/jlife-scripture/data/vie1934/` | n/a | Public domain per eBible.org (NT since 2019-01-01, OT since 2021-01-01) | Source URL, edition and checksums are recorded in `data/bible-versions.json` and checked by `bin/validate-scripture.js` | Content, not software. Not covered by the software license; see [content-rights.md](docs/content-rights.md). |
 | Home-screen launcher icons | `plugins/jlife-challenges/assets/launcher/` | n/a | **Open** | Not verified | Made from the owner's LATOC logo emblem (#251). A brand asset: not licensed under the software license. Rights holder wording: **[OWNER TO CONFIRM]**. |
 
+**Portable LATOC distribution only** (#331; `bin/package/latoc-dist.sh`). Not in this repository or the plugin bundle:
+
+| Component | Where | Version | License | Verified | Notes |
+|---|---|---|---|---|---|
+| Polylang (WP SYNTEX) | Unmodified upstream ZIP inside the distribution's `bundle/` | 3.9.2, pinned by SHA-256 | GPL-3.0-or-later | Plugin header, readme and license file in the pinned ZIP (independent review on PR 362, 2026-12-08) | A separate plugin that keeps its own license files. The full distribution notices come with the operator guide, before any release. |
+
+WordPress and WP-CLI are not in the ZIP; the operator downloads them.
+
 No JavaScript or CSS libraries are bundled: the files in `plugins/*/assets/` are first-party.
 
 **Open (packaging):** the plugin bundle excludes `vendor/` and `composer.*` but does not include the root `LICENSE` or this file. Parsedown's own `LICENSE.txt` does ship. A follow-up should add `LICENSE` and `THIRD_PARTY_NOTICES.md` to the bundle. This PR does not touch the workflow.

@@ -3,13 +3,17 @@ name: Package LATOC distribution
 # Builds the portable LATOC ZIP and installs it from the ZIP alone (#331).
 # Pull requests and ordinary runs only test: they upload and publish nothing.
 # A release run (owner only, from main, "release" ticked) uses the same steps and
-# ends in a DRAFT GitHub release. Nothing is public until the owner opens that
-# draft and presses Publish. No secrets, no deployment.
+# ends in a DRAFT GitHub release, which the owner publishes by hand. Two limits:
+# - The approved ZIP is also a workflow artifact for one day. This repository is
+#   public, so any signed-in GitHub user can download it once it is uploaded.
+#   Approving public redistribution and starting a release run is the decision.
+# - GitHub lets anyone with write access to the repository manage releases.
+# No secrets, no deployment.
 on:
   workflow_dispatch:
     inputs:
       ref:
-        description: Application commit to package. A release needs a full commit SHA from main.
+        description: Application commit to package. A release needs the full SHA of main's current commit.
         type: string
         required: true
       version:
@@ -66,10 +70,8 @@ jobs:
         run: |
           set -euo pipefail
           bash tooling/bin/package/release-gate.sh tooling "$COMMIT" "$VERSION" "$ACTOR" "$OWNER"
-          for sha in "$COMMIT" "$GITHUB_SHA"; do
-            passed="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$sha&branch=main&event=push&status=success" --jq .total_count)"
-            [ "$passed" -ge 1 ] || { echo "::error::CI has not passed on main for $sha."; exit 1; }
-          done
+          passed="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$COMMIT&branch=main&event=push&status=success" --jq .total_count)"
+          [ "$passed" -ge 1 ] || { echo "::error::CI has not passed on main for $COMMIT."; exit 1; }
       # The application being packaged (on pull requests, the same checkout).
       - uses: actions/checkout@v7
         if: github.event_name == 'workflow_dispatch'
@@ -121,9 +123,7 @@ jobs:
         if: inputs.release
         with:
           name: latoc-portable
-          path: |
-            ${{ runner.temp }}/dist/*.zip
-            ${{ runner.temp }}/dist/*.zip.sha256
+          path: ${{ runner.temp }}/dist/*.zip
           if-no-files-found: error
           retention-days: 1
 
@@ -137,7 +137,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v7
+      # Pinned to a reviewed commit, because this job can write.
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: latoc-portable
           path: dist
@@ -152,11 +153,12 @@ jobs:
           set -euo pipefail
           cd dist
           zip="latoc-portable-$VERSION.zip"; tag="latoc-portable-v$VERSION"
-          echo "$EXPECTED  $zip" | sha256sum -c -
+          # The published checksum file is the package job's digest, not a file from the artifact.
+          echo "$EXPECTED  $zip" > "$zip.sha256"
           sha256sum -c "$zip.sha256"
           existing="$(gh api --paginate "repos/$GH_REPO/releases" --jq '.[].tag_name')"
           ! grep -qxF "$tag" <<<"$existing" || { echo "::error::A release or draft for $tag already exists."; exit 1; }
           gh release create "$tag" "$zip" "$zip.sha256" --draft --prerelease --target "$COMMIT" \
             --title "LATOC portable $VERSION" \
             --notes "Application commit: $COMMIT"$'\n\n'"SHA256: $EXPECTED"$'\n\n'"Start with README-FIRST.md in the ZIP. The software license does not cover the ministry content; see the notices in the ZIP."
-          echo "Draft $tag is ready. It is not public until the owner publishes it." >> "$GITHUB_STEP_SUMMARY"
+          echo "Draft $tag is ready. Before publishing, check that it holds the ZIP and its .sha256 file. After publishing, check that the tag points to $COMMIT." >> "$GITHUB_STEP_SUMMARY"

@@ -167,8 +167,10 @@ for lang in vi en; do
   ! grep -qi '<iframe' "$W/day-$lang.html" || fail "a Bible page is framed ($lang)"
 done
 grep -q 'jls-verse' "$W/day-vi.html" || fail "Kinh Thánh 1925 text not shown"
-grep -q 'biblegateway.com' "$W/day-en.html" && ! grep -q 'jls-verse' "$W/day-en.html" || fail "English is not link-out only"
-pass "Bible display: Kinh Thánh 1925 on the page, English link-out only, no frames"
+grep -q 'biblegateway.com' "$W/day-en.html" && ! grep -q 'jls-verse' "$W/day-en.html" || fail "English shows Bible text or has no Bible Gateway link"
+# Not the release behavior yet: without an API.Bible key, English (NLT) shows a load error above
+# the ERV link. Before a release it must be an intentional KJV link with no error (#331).
+pass "Bible display: Kinh Thánh 1925 on the page; English has no Bible text, only a Bible Gateway link; no frames"
 
 # --- 6. Captured mail, .test only ----------------------------------------------
 MAIL_LOG="$W/state/mail/messages.jsonl"
