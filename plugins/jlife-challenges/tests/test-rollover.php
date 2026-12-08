@@ -284,14 +284,16 @@ class Test_Rollover extends JLife_Challenges_TestCase {
 	}
 
 	/**
-	 * Groups, entries, points, shares and reminder choices never carry over; the official campaign stays at zero.
+	 * Groups, entries, points and shares never carry over; the official campaign stays at zero. An opt-out does (#183).
 	 */
 	public function test_nothing_but_enrollments_carries_over() {
 		jlife_challenges_set_reminder( $this->p['adult'], $this->p['adult'], $this->pilot, false );
 		jlife_challenges_rollover_execute( $this->u['organizer'], $this->pilot, $this->official );
-		foreach ( array( 'group_members', 'groups', 'soap_entries', 'score_ledger', 'group_shares', 'reminder_prefs', 'reminder_sends' ) as $t ) {
+		foreach ( array( 'group_members', 'groups', 'soap_entries', 'score_ledger', 'group_shares', 'reminder_sends' ) as $t ) {
 			$this->assertSame( 0, $this->rows( $t, $this->official ), "no official {$t}" );
 		}
+		$this->assertSame( 1, $this->rows( 'reminder_prefs', $this->official ), 'only the opt-out' );
+		$this->assertFalse( jlife_challenges_reminder_is_on( jlife_challenges_reminder_pref( $this->p['adult'], $this->official ) ) );
 		$this->assertSame( 0, (int) jlife_challenges_progress( $this->p['adult'], $this->p['adult'], $this->official )['points'] );
 		$this->assertSame( array(), jlife_challenges_active_memberships( $this->official, $this->p['adult'] ), 'solo until part 2 (#182)' );
 	}
@@ -384,6 +386,30 @@ class Test_Rollover extends JLife_Challenges_TestCase {
 		$wpdb->insert( jlife_challenges_table( 'score_ledger' ), array( 'campaign_id' => $this->official, 'user_id' => $this->p['direct'], 'day_key' => 'd001', 'entry_id' => 1, 'points' => 1, 'status' => 'earned', 'reason' => '', 'source' => 'platform', 'engine' => 'soap-regex', 'engine_version' => '1', 'created' => $now ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
 		$this->assert_code( 'jlife_rollover_destination_not_empty', jlife_challenges_rollover_execute( $this->u['organizer'], $this->pilot, $this->official ), 'points' );
 		$this->assertSame( 0, $this->rows( 'enrollments', $this->official ) );
+	}
+
+	/**
+	 * A count the database cannot answer stops the rollover; it never reads as an empty destination (#183).
+	 */
+	public function test_failed_destination_count_stops_the_rollover() {
+		global $wpdb;
+		foreach ( array( 'soap_entries', 'score_ledger', 'group_shares' ) as $table ) {
+			$break    = static function ( $sql ) use ( $table ) {
+				return str_contains( $sql, 'SELECT COUNT(*) FROM ' . jlife_challenges_table( $table ) . ' WHERE campaign_id' ) ? 'SELECT broken FROM' : $sql;
+			};
+			$suppress = $wpdb->suppress_errors( true );
+			add_filter( 'query', $break );
+			$stopped = false;
+			try {
+				jlife_challenges_rollover_execute( $this->u['organizer'], $this->pilot, $this->official );
+			} catch ( RuntimeException $e ) {
+				$stopped = true;
+			}
+			remove_filter( 'query', $break );
+			$wpdb->suppress_errors( $suppress );
+			$this->assertTrue( $stopped, $table );
+		}
+		$this->assertSame( 0, $this->rows( 'enrollments', $this->official ), 'nothing written' );
 	}
 
 	/**

@@ -216,19 +216,37 @@ function jlife_challenges_unsubscribe_token_valid( $user_id, $campaign_id, $toke
 }
 
 /**
+ * The campaigns a recorded rollover carried this campaign's people into (the
+ * `campaign_rollover` audit rows; never guessed from a key or a date).
+ *
+ * @param int $campaign_id Source campaign.
+ * @return int[]
+ */
+function jlife_challenges_rolled_over_to( $campaign_id ) {
+	global $wpdb;
+	$t = jlife_challenges_table( 'audit_log' );
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- custom table; name from $wpdb->prefix.
+	return array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT campaign_id FROM {$t} WHERE action = 'campaign_rollover' AND object_type = 'campaign' AND object_id = %d", (int) $campaign_id ) ) );
+}
+
+/**
  * Stop a person's reminders because they used their unsubscribe link. Changes
- * only the reminder row (nothing about sign-in), and only if they were opted in.
+ * only reminder rows (nothing about sign-in), and only those that are on. A link
+ * from a practice email also stops the reminders of the Marathon that campaign
+ * was rolled over into (#183), even if the practice choice is already off.
  *
  * @param int $user_id     Participant.
- * @param int $campaign_id Campaign.
+ * @param int $campaign_id The link's campaign.
  */
 function jlife_challenges_unsubscribe( $user_id, $campaign_id ) {
-	$pref = jlife_challenges_reminder_pref( $user_id, $campaign_id );
-	if ( ! jlife_challenges_reminder_is_on( $pref ) ) {
-		return;
+	foreach ( array_unique( array_merge( array( (int) $campaign_id ), jlife_challenges_rolled_over_to( $campaign_id ) ) ) as $id ) {
+		$pref = jlife_challenges_reminder_pref( $user_id, $id );
+		if ( ! jlife_challenges_reminder_is_on( $pref ) ) {
+			continue;
+		}
+		jlife_challenges_write_reminder_pref( $user_id, $id, false, jlife_challenges_reminder_locale( (string) $pref['locale'] ) );
+		jlife_challenges_audit( 0, 'reminder_opt_out', 'reminder', (int) $user_id, $id, array( 'via' => 'link' ) );
 	}
-	jlife_challenges_write_reminder_pref( $user_id, $campaign_id, false, jlife_challenges_reminder_locale( (string) $pref['locale'] ) );
-	jlife_challenges_audit( 0, 'reminder_opt_out', 'reminder', (int) $user_id, (int) $campaign_id, array( 'via' => 'link' ) );
 }
 
 /**
@@ -434,8 +452,9 @@ function jlife_challenges_handle_reminder_post( $user_id, $campaign_id ) {
 	if ( ! in_array( $choice, array( 'on', 'off' ), true ) ) {
 		return '';
 	}
-	if ( 'on' === $choice && ! jlife_challenges_reminder_choice_open( $campaign_id ) ) {
-		return '';
+	$shown = absint( $_POST['jl_reminder_campaign'] ?? 0 );
+	if ( 'on' === $choice && ( $shown !== (int) $campaign_id || ! jlife_challenges_reminder_choice_open( $campaign_id ) ) ) {
+		return ''; // Not offered, or a page left open from another campaign (#183).
 	}
 	// The language is not this form's: the Language setting owns it (#159).
 	$locale = jlife_challenges_reminder_request_locale( $user_id, $campaign_id, '' );
@@ -448,12 +467,13 @@ function jlife_challenges_handle_reminder_post( $user_id, $campaign_id ) {
  * their own choice: no user ID is accepted. "on" left out changes nothing and
  * just answers the saved state (#189: no rewrite, so no new consent version is
  * recorded). "on": true while the opt-in is not offered (#189) is refused with
- * `jlife_reminders_not_offered` (403); "on": false always works. A "locale" in the body is ignored: since #159 the email language is
+ * `jlife_reminders_not_offered` (403), and so is one whose "campaign" is not the
+ * person's current one (a page left open from the practice, #183); "on": false always works. A "locale" in the body is ignored: since #159 the email language is
  * the account's, changed only by the Language setting (language.php). Goes
  * through jlife_challenges_set_reminder(), so the enrollment check, consent
  * version and audit are the same as every other path.
  *
- * @param WP_REST_Request $request Request (on: bool).
+ * @param WP_REST_Request $request Request (on: bool; campaign: int, from the form's REST address).
  * @return WP_REST_Response|WP_Error
  */
 function jlife_challenges_rest_save_reminder( WP_REST_Request $request ) {
@@ -463,7 +483,7 @@ function jlife_challenges_rest_save_reminder( WP_REST_Request $request ) {
 		$r = jlife_challenges_denied();
 	} elseif ( null === $request['on'] ) {
 		$r = true;
-	} elseif ( $request['on'] && ! jlife_challenges_reminder_choice_open( $campaign_id ) ) {
+	} elseif ( $request['on'] && ( absint( $request['campaign'] ) !== $campaign_id || ! jlife_challenges_reminder_choice_open( $campaign_id ) ) ) {
 		$r = new WP_Error( 'jlife_reminders_not_offered', 'Daily reading emails are not offered right now.' );
 	} else {
 		$locale = jlife_challenges_reminder_request_locale( $user_id, $campaign_id, '' );
@@ -502,8 +522,8 @@ function jlife_challenges_reminder_campaign_id( $user_id ) {
  * or, on failure, puts the box back and asks to try again; without it, the Save
  * button posts the form. Shown only while the opt-in is offered (saved mode
  * Live, #189) and the campaign is running or upcoming (#181); hiding it changes
- * nothing that is saved. The choice is always this campaign's own row: no other
- * campaign's choice is read, copied or pre-ticked.
+ * nothing that is saved. The choice is always this campaign's own row; the
+ * rollover may have written it from the practice choice (#183).
  *
  * @param int  $user_id     Participant.
  * @param int  $campaign_id Campaign.
@@ -518,7 +538,7 @@ function jlife_challenges_render_reminder_toggle( $user_id, $campaign_id, $marat
 	$pref = jlife_challenges_reminder_pref( $user_id, $campaign_id );
 	$on   = jlife_challenges_reminder_is_on( $pref );
 	$id   = $marathon ? 'jl-reminder-on-marathon' : 'jl-reminder-on';
-	$out  = '<form method="post" class="jl-reminder-toggle" data-rest="' . esc_url( rest_url( 'jlife/v1/reminder' ) ) . '" data-nonce="' . esc_attr( wp_create_nonce( 'wp_rest' ) ) . '"'
+	$out  = '<form method="post" class="jl-reminder-toggle" data-rest="' . esc_url( add_query_arg( 'campaign', $campaign_id, rest_url( 'jlife/v1/reminder' ) ) ) . '" data-nonce="' . esc_attr( wp_create_nonce( 'wp_rest' ) ) . '"'
 		. ' data-i18n="' . esc_attr(
 			(string) wp_json_encode(
 				array(
@@ -528,6 +548,7 @@ function jlife_challenges_render_reminder_toggle( $user_id, $campaign_id, $marat
 			)
 		) . '">'
 		. wp_nonce_field( JLIFE_CHALLENGES_REMINDER_NONCE, '_jlife_reminder', false, false )
+		. '<input type="hidden" name="jl_reminder_campaign" value="' . (int) $campaign_id . '">'
 		. '<input type="hidden" name="jl_reminder" value="off">'
 		. '<label class="jl-check" for="' . esc_attr( $id ) . '"><input type="checkbox" id="' . esc_attr( $id ) . '" name="jl_reminder" value="on"' . checked( $on, true, false ) . '> '
 		. esc_html( jlife_challenges_reminder_label( $campaign_id ) ) . '</label>';

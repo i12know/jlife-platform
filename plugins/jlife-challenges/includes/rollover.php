@@ -7,8 +7,10 @@
  * - Site-scoped, with explicit source and destination IDs (ADR 0001). The
  *   source is only read; only new destination enrollments are written.
  * - An enrollment keeps the user ID, the age band and the consent record.
- *   Nothing else carries: no entries, points, shares, groups (#182), reminder
- *   choices (#181) or guardian consent.
+ *   The reminder choice carries with its own dates, language and wording
+ *   version, an opt-in only where the recorded consent covers it (#183).
+ *   Nothing else carries: no entries, points, shares, groups (#182) or guardian
+ *   consent.
  * - Every enrollment is one INSERT IGNORE on the UNIQUE (campaign_id, user_id)
  *   key, so reruns add nothing and an interrupted run is finished by rerunning.
  * - Results, output and the audit row are counts only.
@@ -119,6 +121,47 @@ function jlife_challenges_rollover_consent( $user_id, $source = null ) {
 		'consent_version' => '' !== $at ? (string) get_user_meta( $user_id, 'jlife_consent_version', true ) : '',
 		'consented'       => $at,
 	);
+}
+
+/**
+ * Consent wording versions under which a practice opt-in also covers the
+ * official Marathon (#183). Reviewed 2026-12-07, English and Vietnamese: "Email
+ * me each morning's reading", "If you choose daily reminders, we email you each
+ * morning's reading", and the privacy page; none limits it to the practice
+ * period. Any other version: the person is asked again.
+ */
+const JLIFE_CHALLENGES_REMINDER_CARRY_VERSIONS = array( 'draft-2026-11-28' );
+
+/**
+ * The source's reminder choices of people active in both campaigns who have no
+ * choice of their own in the destination yet. Reads only.
+ *
+ * @param int $from_id Source campaign.
+ * @param int $to_id   Destination campaign.
+ * @return array { carry: array[] reminder_prefs rows, ask_again: int opt-ins whose consent is missing or not reviewed }
+ */
+function jlife_challenges_rollover_reminders( $from_id, $to_id ) {
+	global $wpdb;
+	$p = jlife_challenges_table( 'reminder_prefs' );
+	$e = jlife_challenges_table( 'enrollments' );
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- custom tables; names from $wpdb->prefix.
+	$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT p.*, e.consented, e.consent_version AS accepted_version FROM {$p} p JOIN {$e} e ON e.campaign_id = p.campaign_id AND e.user_id = p.user_id AND e.status = 'active' WHERE p.campaign_id = %d ORDER BY p.id", (int) $from_id ), ARRAY_A );
+	$out  = array(
+		'carry'     => array(),
+		'ask_again' => 0,
+	);
+	foreach ( $rows as $row ) {
+		$uid = (int) $row['user_id'];
+		if ( null === jlife_challenges_active_enrollment( $to_id, $uid ) || null !== jlife_challenges_reminder_pref( $uid, $to_id ) ) {
+			continue;
+		}
+		if ( jlife_challenges_reminder_is_on( $row ) && ( empty( $row['consented'] ) || array_diff( array( (string) $row['consent_version'], (string) $row['accepted_version'] ), JLIFE_CHALLENGES_REMINDER_CARRY_VERSIONS ) ) ) {
+			++$out['ask_again'];
+			continue;
+		}
+		$out['carry'][] = $row;
+	}
+	return $out;
 }
 
 /**
@@ -246,11 +289,28 @@ function jlife_challenges_rollover_execute( $actor, $from_id, $to_id ) {
 		}
 		$added += (int) $wrote;
 	}
+	$reminders = jlife_challenges_rollover_reminders( $from_id, $to_id );
+	$carried   = array(
+		'on'  => 0,
+		'off' => 0,
+	);
+	$p         = jlife_challenges_table( 'reminder_prefs' );
+	foreach ( $reminders['carry'] as $row ) {
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- custom table; name from $wpdb->prefix. INSERT IGNORE on UNIQUE (campaign_id, user_id): a choice made in the destination always wins.
+		$wrote = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$p} (campaign_id, user_id, opted_in, opted_out, consent_version, locale, updated) VALUES (%d, %d, NULLIF(%s, ''), NULLIF(%s, ''), %s, %s, %s)", $to_id, (int) $row['user_id'], (string) $row['opted_in'], (string) $row['opted_out'], (string) $row['consent_version'], (string) $row['locale'], (string) $row['updated'] ) );
+		if ( false === $wrote ) {
+			return new WP_Error( 'jlife_db', 'A reminder choice could not be saved. Run --execute again to finish.' );
+		}
+		$carried[ jlife_challenges_reminder_is_on( $row ) ? 'on' : 'off' ] += (int) $wrote;
+	}
 	$after  = jlife_challenges_rollover_source_snapshot( $from_id );
 	$result = array_merge(
 		$plan['counts'],
 		array(
 			'enrolled_now'          => $added,
+			'reminders_on_carried'  => $carried['on'],
+			'reminders_off_carried' => $carried['off'],
+			'reminders_ask_again'   => $reminders['ask_again'],
 			'source_changed_by_run' => $before === $after ? 0 : 1,
 		)
 	);
@@ -329,6 +389,7 @@ function jlife_challenges_rollover_verify( $actor, $from_id, $to_id ) {
 		),
 		jlife_challenges_rollover_destination_counts( $to_id ),
 		array(
+			'reminders_not_carried'    => count( jlife_challenges_rollover_reminders( $from_id, $to_id )['carry'] ), // Reported: a later consent can add one after the run.
 			'executed'                 => $last ? 1 : 0,
 			'source_changed_by_run'    => $last && ( $last['source_before'] ?? null ) !== ( $last['source_after'] ?? null ) ? 1 : 0,
 			'source_changed_since_run' => $last && ( $last['source_after'] ?? null ) !== $now ? 1 : 0,

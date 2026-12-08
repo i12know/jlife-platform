@@ -9,6 +9,13 @@ The format follows the spirit of [Keep a Changelog](https://keepachangelog.com/e
 ## Unreleased
 
 ### Changed
+- **Invitations and reminder choices continue into the Marathon** (#183, owner decision of 2026-12-07; replaces "new codes" in #182 and "ask again" in #181). No schema change. Design doc §3d; the runbook has one short changeover window.
+  - **Invitations:** `rollover-groups --execute` gives each Marathon group its practice group's valid code, so links already sent keep working and members can still share them. Revoked and early-expired codes stay dead, a later reset wins, and an old code never opens the practice group. Execute now needs the practice closed.
+  - **Reminders:** `campaign rollover --execute` carries each choice with its original dates, language and wording version; an opt-in without clear recorded consent is asked again. An unsubscribe link in an old practice email also stops Marathon reminders.
+  - A faulty encrypted invitation stops `rollover-groups` before anything is written; it is never carried as hash-only.
+  - `latoc-restore-test.sh` also compares groups, reminders, shares, photos and the rollover options, and fails on any difference or failed query.
+  - `wp jlife official status` shows the scoring engine.
+  - After independent review: a page left open from the practice cannot turn Marathon reminders on (off always works), a reminder carries only if the recorded consent is also under the reviewed wording, and a failed database count stops the command instead of reading as zero.
 - **Busy controls dim, and a second tap does nothing** (#385, from #386 by Nathaniel (Dien) Nguyen). A control whose action is under way shows at half opacity with its own label, on the sign-in, join and participant pages; this replaces "Sending…". `assets/busy.js` (the same file in jlife-auth and jlife-challenges) is printed inline, so it works before the first button shows. A sent form stays locked until its page is left, reloaded or shown again with Back, even if another action is chosen or the load is stopped, because the server may still be saving it. Server-side duplicate protection is unchanged.
   - **Covered:** every POST form (codes, join, start a group, Submit, Save, Encourage, Reply, reports), same-site links and day arrows, invitation share and copy, photo removal, and the language, Bible and reminder settings.
   - **Not covered:** links to other sites or new tabs, jumps within a page, show/hide controls, photo upload (it has its own status text), the public reading pages, the unsubscribe page and wp-admin.

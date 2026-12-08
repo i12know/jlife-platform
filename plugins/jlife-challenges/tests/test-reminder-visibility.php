@@ -64,6 +64,7 @@ class Test_Reminder_Visibility extends Jlife_Challenges_TestCase {
 		wp_set_current_user( $user_id );
 		$req = new WP_REST_Request( 'POST', '/jlife/v1/reminder' );
 		$req->set_header( 'Content-Type', 'application/json' );
+		$req->set_query_params( array( 'campaign' => $this->campaign ) ); // As the form's REST address.
 		$req->set_body( (string) wp_json_encode( $body ) );
 		return rest_get_server()->dispatch( $req );
 	}
@@ -173,7 +174,11 @@ class Test_Reminder_Visibility extends Jlife_Challenges_TestCase {
 			$r = $this->rest_as( $this->u['b'], array( 'on' => true ) );
 			$this->assertSame( 403, $r->get_status(), "REST on, {$mode}" );
 			$this->assertSame( 'jlife_reminders_not_offered', $r->get_data()['code'] );
-			$this->post_as( $this->u['b'], array( 'jl_reminder' => 'on' ), JLIFE_CHALLENGES_REMINDER_NONCE, '_jlife_reminder' );
+			$post = array(
+				'jl_reminder'          => 'on',
+				'jl_reminder_campaign' => (string) $this->campaign,
+			);
+			$this->post_as( $this->u['b'], $post, JLIFE_CHALLENGES_REMINDER_NONCE, '_jlife_reminder' );
 			$this->assertSame( '', jlife_challenges_handle_reminder_post( $this->u['b'], $this->campaign ), "form on, {$mode}" );
 			$this->assertNull( $this->pref( 'b' ), "nobody turned on, {$mode}" );
 			$this->assertSame( array(), jlife_challenges_reminder_recipients( $this->campaign ) );

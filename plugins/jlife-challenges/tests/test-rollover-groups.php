@@ -2,7 +2,7 @@
 /**
  * Rollover, part 2 (#182, docs/challenges-engine-design.md §3d): prepare the
  * official groups from the pilot's, through a plan file the organizer reviews
- * and edits, then create them with new invite codes. Written before the code.
+ * can edit, then create them; valid invite codes are kept (#183).
  *
  * @package jlife-challenges
  */
@@ -318,7 +318,7 @@ class Test_Rollover_Groups extends JLife_Challenges_TestCase {
 	}
 
 	/**
-	 * Execute creates the planned groups and memberships with new codes; solo readers stay solo; nothing else carries.
+	 * Execute creates the planned groups and memberships with their practice codes; solo readers stay solo; nothing else carries.
 	 */
 	public function test_execute_creates_groups_and_memberships() {
 		$this->write_plan();
@@ -346,26 +346,21 @@ class Test_Rollover_Groups extends JLife_Challenges_TestCase {
 		$this->assertSame( array(), $this->groups_of( 'leaver' ) );
 		$this->assertNull( jlife_challenges_get_membership( $groups['Youth Group'], $this->p['removed'] ) );
 
-		// New codes, in a private file next to the plan; each opens its official group.
-		$codes = $this->plan . '.codes.csv';
-		$this->assertSame( 0600, fileperms( $codes ) & 0777 );
-		$lines = $this->read_lines( $codes );
-		$this->assertCount( 4, $lines, 'header and three codes' );
-		foreach ( array_slice( $lines, 1 ) as $line ) {
-			$row   = array_combine( $lines[0], $line );
-			$group = jlife_challenges_joinable_group_for_invite( $row['invite_code'] );
-			$this->assertSame( $groups[ $row['group_name'] ], (int) $group['id'] );
+		// The codes people already have open the official groups (#183), for adults and minors alike.
+		$this->assertFileDoesNotExist( $this->plan . '.codes.csv' );
+		$names = array(
+			'friday'  => 'Friday Friends',
+			'youth'   => 'Youth Group',
+			'evening' => 'Evening',
+		);
+		foreach ( $names as $k => $name ) {
+			$this->assertSame( $groups[ $name ], (int) jlife_challenges_joinable_group_for_invite( $this->pg[ $k ]['invite_code'] )['id'] );
 		}
-
-		// Old pilot codes never open an official group.
+		$this->assertNull( jlife_challenges_joinable_group_for_invite( $this->pg['disabled']['invite_code'] ), 'a disabled group stays shut' );
 		$late = self::factory()->user->create( array( 'role' => 'subscriber' ) );
-		foreach ( array( 'friday', 'youth', 'evening' ) as $k ) {
-			$this->assertNull( jlife_challenges_joinable_group_for_invite( $this->pg[ $k ]['invite_code'] ) );
-			$found = jlife_challenges_group_for_invite( $this->pg[ $k ]['invite_code'] );
-			$this->assertTrue( null === $found || (int) $found['campaign_id'] === $this->pilot, 'a pilot code is a pilot group only' );
-			$this->assertWPError( jlife_challenges_join_with_code( $late, $this->pg[ $k ]['invite_code'], 'adult' ) );
-		}
-		$this->assertNull( jlife_challenges_get_enrollment( $this->official, $late ) );
+		$this->assertIsInt( jlife_challenges_join_with_code( $late, $this->pg['youth']['invite_code'], 'minor' ) );
+		$this->assertSame( 'minor', jlife_challenges_active_enrollment( $this->official, $late )['age_band'] );
+		$this->assertNull( jlife_challenges_get_enrollment( $this->pilot, $late ), 'never into the closed pilot' );
 
 		foreach ( array( 'soap_entries', 'score_ledger', 'group_shares' ) as $t ) {
 			$this->assertSame( 0, $this->rows( $t, $this->official ), "no official {$t}" );
@@ -385,7 +380,7 @@ class Test_Rollover_Groups extends JLife_Challenges_TestCase {
 		$this->assertSame( 7, $again['memberships_existing'] );
 		$this->assertCount( 3, $this->official_groups() );
 		$this->assertSame( 7, $this->rows( 'group_members', $this->official ) );
-		$this->assertCount( 4, $this->read_lines( $this->plan . '.codes.csv' ), 'no new codes' );
+		$this->assertFileDoesNotExist( $this->plan . '.codes.csv', 'no new codes' );
 		$this->assertTrue( jlife_challenges_rollover_groups_verify( $this->u['organizer'], $this->pilot, $this->official, $this->plan )['ok'] );
 	}
 
@@ -585,5 +580,278 @@ class Test_Rollover_Groups extends JLife_Challenges_TestCase {
 			$this->assertSame( $n, $this->rows( $t, $this->pilot ), "pilot {$t}" );
 		}
 		$this->assertSame( 'closed', jlife_challenges_get_campaign( $this->pilot )['status'] );
+	}
+
+	/**
+	 * Use an invitation key for the rest of the test.
+	 */
+	private function use_key() {
+		add_filter( 'jlife_challenges_invite_key', static fn() => base64_encode( str_repeat( 'k', 32 ) ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- the key's format; a test key.
+	}
+
+	/**
+	 * Store an encrypted copy of a pilot group's code, as production does.
+	 *
+	 * @param string $k Fixture key.
+	 */
+	private function store_secret( $k ) {
+		$id = $this->pg[ $k ]['id'];
+		$this->set_group( $id, array( 'invite_secret' => jlife_challenges_encrypt_invite( $this->pg[ $k ]['invite_code'], $id, $this->pilot ) ) );
+	}
+
+	/**
+	 * Change a group row directly.
+	 *
+	 * @param int   $id   Group.
+	 * @param array $data Columns.
+	 */
+	private function set_group( $id, $data ) {
+		global $wpdb;
+		$wpdb->update( jlife_challenges_table( 'groups' ), $data, array( 'id' => $id ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- test fixture.
+	}
+
+	/**
+	 * Execute the plan as the organizer.
+	 *
+	 * @return array|WP_Error
+	 */
+	private function execute() {
+		return jlife_challenges_rollover_groups_execute( $this->u['organizer'], $this->pilot, $this->official, $this->plan );
+	}
+
+	/**
+	 * A stored code is encrypted again for the new group, so an ordinary member
+	 * can still share it (#372); a hash-only code works but is not shown.
+	 */
+	public function test_stored_and_hash_only_codes_are_kept() {
+		$this->use_key();
+		$this->store_secret( 'friday' );
+		$this->write_plan();
+		$r = $this->execute();
+		$this->assertSame( 1, $r['invites_shareable'] );
+		$this->assertSame( 2, $r['invites_hash_only'] );
+		$groups = $this->official_groups();
+		$friday = jlife_challenges_get_group( $groups['Friday Friends'] );
+		$this->assertNotSame( jlife_challenges_get_group( $this->pg['friday']['id'] )['invite_secret'], $friday['invite_secret'], 'never the same ciphertext' );
+		$this->assertSame( '2027-04-03 06:59:59', $friday['invite_expires'], 'to the end of the Marathon' );
+		foreach ( array( 'multi', 'youth1' ) as $member ) {
+			$this->assertSame(
+				array(
+					'state' => 'ok',
+					'code'  => $this->pg['friday']['invite_code'],
+				),
+				jlife_challenges_member_invite( $this->p[ $member ], $groups['Friday Friends'] )
+			);
+		}
+		$this->assertSame( 'legacy', jlife_challenges_member_invite( $this->p['multi'], $groups['Evening'] )['state'] );
+		$this->assertNotNull( jlife_challenges_joinable_group_for_invite( $this->pg['evening']['invite_code'] ) );
+	}
+
+	/**
+	 * An encrypted invitation that does not decrypt, or does not match its hash,
+	 * stops validate and execute before anything is written; it is never carried
+	 * as hash-only. Repairing one and revoking the other lets the run finish.
+	 */
+	public function test_faulty_encrypted_code_is_refused_not_downgraded() {
+		$this->use_key();
+		foreach ( array( 'friday', 'youth' ) as $k ) {
+			$this->store_secret( $k );
+		}
+		$friday = $this->pg['friday']['id'];
+		$youth  = $this->pg['youth']['id'];
+		$good   = jlife_challenges_get_group( $friday )['invite_secret'];
+		$this->set_group( $friday, array( 'invite_secret' => jlife_challenges_get_group( $youth )['invite_secret'] ) ); // Another group's copy: does not decrypt here.
+		$this->set_group( $youth, array( 'invite_secret' => jlife_challenges_encrypt_invite( $this->pg['evening']['invite_code'], $youth, $this->pilot ) ) ); // Decrypts, but is not this group's code.
+		$this->write_plan();
+
+		$validated = jlife_challenges_rollover_groups_validate( $this->u['organizer'], $this->pilot, $this->official, $this->plan );
+		foreach ( array( $validated, $this->execute() ) as $r ) {
+			$this->assertWPError( $r );
+			$this->assertSame( 'jlife_rollover_invite_fault', $r->get_error_code() );
+			$this->assertStringContainsString( "does not decrypt (source group ID: {$friday})", $r->get_error_message() );
+			$this->assertStringContainsString( "does not match its hash (source group ID: {$youth})", $r->get_error_message() );
+			foreach ( $this->pg as $g ) {
+				$this->assertStringNotContainsString( $g['invite_code'], $r->get_error_message() );
+			}
+		}
+		$this->assertSame( array(), $this->official_groups(), 'nothing was written' );
+
+		$this->set_group( $friday, array( 'invite_secret' => $good ) );
+		$this->assertTrue( jlife_challenges_revoke_invite( $this->u['organizer'], $youth ) );
+		$r = $this->execute();
+		$this->assertIsArray( $r );
+		$this->assertSame( 1, $r['invites_shareable'], 'Friday Friends' );
+		$this->assertSame( 1, $r['invites_none'], 'Youth Group' );
+		$this->assertSame( 1, $r['invites_hash_only'], 'Evening never had an encrypted copy' );
+	}
+
+	/**
+	 * A revoked code and one that ran out before the practice ended stay dead:
+	 * their groups arrive without a working code.
+	 */
+	public function test_revoked_and_early_expired_codes_stay_dead() {
+		$this->assertTrue( jlife_challenges_revoke_invite( $this->u['organizer'], $this->pg['youth']['id'] ) );
+		$this->set_group( $this->pg['evening']['id'], array( 'invite_expires' => '2026-12-14 07:59:58' ) ); // One second before the practice ended.
+		$this->write_plan();
+		$r = $this->execute();
+		$this->assertSame( 2, $r['invites_none'] );
+		$this->assertSame( 1, $r['invites_hash_only'] );
+		$groups = $this->official_groups();
+		foreach ( array( 'Youth Group', 'Evening' ) as $name ) {
+			$this->assertSame( '', jlife_challenges_get_group( $groups[ $name ] )['invite_hash'] );
+		}
+		foreach ( array( 'youth', 'evening' ) as $k ) {
+			$this->assertNull( jlife_challenges_joinable_group_for_invite( $this->pg[ $k ]['invite_code'] ) );
+		}
+		$this->assertTrue( jlife_challenges_rollover_groups_verify( $this->u['organizer'], $this->pilot, $this->official, $this->plan )['ok'] );
+	}
+
+	/**
+	 * Resetting, revoking or disabling in the Marathon ends the old code, and a rerun does not bring it back.
+	 */
+	public function test_later_invite_choices_win() {
+		$org = $this->u['organizer'];
+		$this->write_plan();
+		$this->execute();
+		$groups = $this->official_groups();
+		$new    = jlife_challenges_reset_invite( $this->p['starter'], $groups['Friday Friends'] );
+		$this->assertIsString( $new );
+		$this->assertTrue( jlife_challenges_revoke_invite( $org, $groups['Youth Group'] ) );
+		$this->assertTrue( jlife_challenges_disable_group( $org, $groups['Evening'] ) );
+		$this->assertNull( jlife_challenges_group_for_invite( $this->pg['evening']['invite_code'] ), 'no fallback to the practice group' );
+		$this->execute();
+		$late = self::factory()->user->create( array( 'role' => 'subscriber' ) );
+		foreach ( array( 'friday', 'youth', 'evening' ) as $k ) {
+			$this->assertNull( jlife_challenges_joinable_group_for_invite( $this->pg[ $k ]['invite_code'] ), $k );
+			$this->assertWPError( jlife_challenges_join_with_code( $late, $this->pg[ $k ]['invite_code'], 'adult' ) );
+		}
+		$this->assertSame( $groups['Friday Friends'], (int) jlife_challenges_joinable_group_for_invite( $new )['id'] );
+	}
+
+	/**
+	 * Interrupted between making a group and giving it its code: verify fails, a
+	 * rerun finishes it, but a code the starter made meanwhile is kept.
+	 */
+	public function test_interrupted_invite_is_finished_unless_changed() {
+		$this->use_key();
+		foreach ( array( 'friday', 'youth' ) as $k ) {
+			$this->store_secret( $k );
+		}
+		$this->write_plan();
+		$calls = 0;
+		$fail  = static function ( $value ) use ( &$calls ) {
+			++$calls;
+			return 0 === $calls % 2 ? null : $value; // Odd: the temporary code. Even: the carried one.
+		};
+		add_filter( 'jlife_challenges_invite_encrypted', $fail );
+		$this->assertWPError( $this->execute() );
+		remove_filter( 'jlife_challenges_invite_encrypted', $fail );
+		$groups = $this->official_groups();
+		$this->assertSame( array( 'Friday Friends' ), array_keys( $groups ), 'stopped at the first group' );
+		$v = jlife_challenges_rollover_groups_verify( $this->u['organizer'], $this->pilot, $this->official, $this->plan );
+		$this->assertSame( 1, $v['invites_unsettled'] );
+		$this->assertFalse( $v['ok'] );
+
+		$new = jlife_challenges_reset_invite( $this->u['organizer'], $groups['Friday Friends'] );
+		$r   = $this->execute();
+		$this->assertSame( 1, $r['invites_kept'] );
+		$this->assertSame( 1, $r['invites_shareable'], 'Youth Group' );
+		$this->assertSame( $groups['Friday Friends'], (int) jlife_challenges_joinable_group_for_invite( $new )['id'] );
+		$this->assertNull( jlife_challenges_joinable_group_for_invite( $this->pg['friday']['invite_code'] ) );
+		$v = jlife_challenges_rollover_groups_verify( $this->u['organizer'], $this->pilot, $this->official, $this->plan );
+		$this->assertTrue( $v['ok'] );
+		$this->assertSame( 1, $v['invites_changed'] );
+		$this->assertSame( 2, $v['invites_same'] );
+	}
+
+	/**
+	 * The same interruption with nothing changed: the rerun gives the group its practice code.
+	 */
+	public function test_interrupted_invite_rerun_restores_the_code() {
+		$this->use_key();
+		$this->store_secret( 'friday' );
+		$this->write_plan();
+		$calls = 0;
+		$fail  = static function ( $value ) use ( &$calls ) {
+			++$calls;
+			return 2 === $calls ? null : $value;
+		};
+		add_filter( 'jlife_challenges_invite_encrypted', $fail );
+		$this->assertWPError( $this->execute() );
+		$r = $this->execute();
+		$this->assertSame( 1, $r['groups_existing'] );
+		$this->assertSame( 1, $r['invites_shareable'] );
+		$this->assertSame( $this->official_groups()['Friday Friends'], (int) jlife_challenges_joinable_group_for_invite( $this->pg['friday']['invite_code'] )['id'] );
+	}
+
+	/**
+	 * Stopped between making a group and recording it: the leftover group is empty
+	 * and has no practice code, verify counts it, and disabling it clears the count (#183).
+	 */
+	public function test_group_left_by_an_interruption_is_empty_and_counted() {
+		$this->write_plan();
+		$option = 'pre_update_option_' . jlife_challenges_rollover_groups_option( $this->official );
+		$stop   = static function () {
+			throw new RuntimeException( 'interrupted' );
+		};
+		add_filter( $option, $stop );
+		$stopped = false;
+		try {
+			$this->execute();
+		} catch ( RuntimeException $e ) {
+			$stopped = true;
+		}
+		remove_filter( $option, $stop );
+		$this->assertTrue( $stopped );
+		$left = array_values( $this->official_groups() );
+		$this->assertCount( 1, $left );
+
+		$this->assertSame( 3, $this->execute()['groups_created'], 'the rerun cannot know the leftover group' );
+		$verify = fn() => jlife_challenges_rollover_groups_verify( $this->u['organizer'], $this->pilot, $this->official, $this->plan );
+		$this->assertSame( 1, $verify()['unplanned_groups'] );
+		global $wpdb;
+		$this->assertSame( '0', $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM ' . jlife_challenges_table( 'group_members' ) . ' WHERE group_id = %d', $left[0] ) ) ); // phpcs:ignore WordPress.DB
+		$this->assertNotContains( jlife_challenges_get_group( $left[0] )['invite_hash'], array_map( static fn( $g ) => jlife_challenges_hash_invite( $g['invite_code'] ), $this->pg ) );
+
+		$this->assertNotWPError( jlife_challenges_disable_group( $this->u['organizer'], $left[0] ) );
+		$v = $verify();
+		$this->assertTrue( $v['ok'] );
+		$this->assertSame( 0, $v['unplanned_groups'] + $v['extra_members'] + $v['invites_changed'] + $v['invites_unsettled'] );
+	}
+
+	/**
+	 * A group the organizer adds to the plan gets a new code, in the private file.
+	 */
+	public function test_added_group_gets_a_new_code() {
+		$this->write_plan();
+		$this->replace_rows(
+			array(
+				array(
+					'group_key'  => 'new-1',
+					'group_name' => 'Added',
+					'role'       => 'member',
+					'user_id'    => (string) $this->p['solo'],
+				),
+			)
+		);
+		$this->execute();
+		$codes = $this->plan . '.codes.csv';
+		$this->assertSame( 0600, fileperms( $codes ) & 0777 );
+		$lines = $this->read_lines( $codes );
+		$this->assertCount( 2, $lines );
+		$this->assertSame( $this->official_groups()['Added'], (int) jlife_challenges_joinable_group_for_invite( $lines[1][2] )['id'] );
+	}
+
+	/**
+	 * While the source still runs its codes must open its own groups, so execute refuses.
+	 */
+	public function test_execute_refuses_an_open_source() {
+		global $wpdb;
+		$this->write_plan();
+		$wpdb->update( jlife_challenges_table( 'campaigns' ), array( 'status' => 'active' ), array( 'id' => $this->pilot ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- test fixture.
+		$r = $this->execute();
+		$this->assertWPError( $r );
+		$this->assertSame( 'jlife_rollover_source_open', $r->get_error_code() );
+		$this->assertSame( array(), $this->official_groups() );
 	}
 }

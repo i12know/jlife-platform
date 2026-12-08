@@ -133,8 +133,9 @@ class Jlife_Campaign_Command {
 	 * Carry the people of one campaign (normally the closed pilot) and everyone
 	 * who chose "I'll start Dec 20" into a campaign that has not started yet
 	 * (the official Marathon), on this site. Keeps each person's user ID, age
-	 * band and consent record; carries no entries, points, shares, groups or
-	 * reminder choices. Safe to run again. Prints counts only.
+	 * band, consent record and reminder choice (an opt-in only where the recorded
+	 * consent covers it); carries no entries, points, shares or groups. Safe to
+	 * run again. Prints counts only.
 	 *
 	 * ## OPTIONS
 	 *
@@ -195,9 +196,10 @@ class Jlife_Campaign_Command {
 
 	/**
 	 * Prepare the destination's groups from the source's through a plan file
-	 * the organizer reviews (#182). The plan (display names and user IDs) and
-	 * the new invite codes are written only to owner-only files (mode 0600),
-	 * never to the screen. Prints counts and error classes only.
+	 * the organizer can edit (#182). Valid invite codes keep working for the new
+	 * groups (#183). The plan (display names and user IDs) and the codes of
+	 * groups added to the plan by hand are written only to owner-only files
+	 * (mode 0600), never to the screen. Prints counts and error classes only.
 	 *
 	 * ## OPTIONS
 	 *
@@ -217,7 +219,7 @@ class Jlife_Campaign_Command {
 	 * : Check the edited plan. Writes nothing.
 	 *
 	 * [--execute]
-	 * : Make the planned groups and memberships. New invite codes go to "<file>.codes.csv". Safe to run again.
+	 * : Make the planned groups and memberships (the source must be closed). Codes of groups added by hand go to "<file>.codes.csv". Safe to run again.
 	 *
 	 * [--verify]
 	 * : Compare the plan with the database. Exits with an error if anything planned is missing.
@@ -260,18 +262,18 @@ class Jlife_Campaign_Command {
 			WP_CLI::log( sprintf( '  error: %-17s %d', $class, $n ) );
 		}
 		if ( 'preview' === $mode ) {
-			WP_CLI::success( 'Plan written (mode 0600; not shown here). Review and edit it, then run --validate.' );
+			WP_CLI::success( 'Plan written (mode 0600; not shown here). Edit it only for exceptions, then run --validate.' );
 		} elseif ( 'validate' === $mode ) {
 			if ( ! $r['ok'] ) {
 				WP_CLI::error( 'The plan has errors (classes above). Nothing was written.' );
 			}
 			WP_CLI::success( 'The plan is valid. Nothing was written.' );
 		} elseif ( 'execute' === $mode ) {
-			WP_CLI::success( sprintf( 'Created %d group(s); added %d membership(s). New invite codes are in the .codes.csv file next to the plan (mode 0600; not shown here).', $r['groups_created'], $r['memberships_added'] ) );
+			WP_CLI::success( sprintf( 'Created %d group(s); added %d membership(s). Valid invite codes were kept; codes of groups added by hand are in the .codes.csv file next to the plan (mode 0600; not shown here).', $r['groups_created'], $r['memberships_added'] ) );
 		} elseif ( $r['ok'] ) {
 			WP_CLI::success( 'Verified: every planned group and membership is in place.' );
 		} else {
-			WP_CLI::error( 'Verify failed: planned groups or memberships are missing or have another role, or the plan has errors (counts above).' );
+			WP_CLI::error( 'Verify failed: planned groups or memberships are missing or have another role, an invitation is unsettled, or the plan has errors (counts above).' );
 		}
 	}
 

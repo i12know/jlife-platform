@@ -47,7 +47,10 @@ class Test_Reminders extends Jlife_Challenges_TestCase {
 	 */
 	private function post_as( $user_id, $post ) {
 		wp_set_current_user( $user_id );
-		$_POST    = $post + array( '_jlife_reminder' => wp_create_nonce( JLIFE_CHALLENGES_REMINDER_NONCE ) );
+		$_POST    = $post + array(
+			'_jlife_reminder'      => wp_create_nonce( JLIFE_CHALLENGES_REMINDER_NONCE ),
+			'jl_reminder_campaign' => (string) $this->campaign,
+		);
 		$_REQUEST = $_POST;
 	}
 
@@ -306,6 +309,7 @@ class Test_Reminders extends Jlife_Challenges_TestCase {
 		wp_set_current_user( $user_id );
 		$req = new WP_REST_Request( 'POST', '/jlife/v1/reminder' );
 		$req->set_header( 'Content-Type', 'application/json' );
+		$req->set_query_params( array( 'campaign' => $this->campaign ) ); // As the form's REST address.
 		$req->set_body( (string) wp_json_encode( $body ) );
 		return rest_get_server()->dispatch( $req );
 	}
@@ -320,7 +324,7 @@ class Test_Reminders extends Jlife_Challenges_TestCase {
 		$marathon = jlife_challenges_render_reminder_settings( $this->u['a'], $this->campaign );
 		foreach ( array( $today, $marathon ) as $html ) {
 			$this->assertStringContainsString( 'Email me each morning&#039;s reading.</label>', $html );
-			$this->assertStringContainsString( 'data-rest="' . esc_url( rest_url( 'jlife/v1/reminder' ) ) . '"', $html );
+			$this->assertStringContainsString( 'data-rest="' . esc_url( add_query_arg( 'campaign', $this->campaign, rest_url( 'jlife/v1/reminder' ) ) ) . '"', $html );
 			$this->assertStringContainsString( 'data-nonce="', $html );
 			$this->assertMatchesRegularExpression( '/<input type="hidden" name="jl_reminder" value="off"><label class="jl-check" for="([^"]+)"><input type="checkbox" id="\1"/', $html, 'clickable label; unticked posts off' );
 			$this->assertStringContainsString( 'aria-live="polite"', $html );

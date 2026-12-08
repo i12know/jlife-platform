@@ -84,7 +84,7 @@ class Jlife_Official_Command {
 			WP_CLI::log( sprintf( 'No campaign %s yet. Run: wp jlife official create', $key ) );
 		} else {
 			$id = (int) $c['id'];
-			WP_CLI::log( sprintf( '%s (id %d): %s to %s, status %s, phase %s, %d days, photo reflections %s.', $c['campaign_key'], $id, $c['start_date'], $c['end_date'], $c['status'], jlife_challenges_campaign_phase( $c ), jlife_challenges_day_count( $c ), jlife_challenges_campaign_accepts_photos( $c ) ? 'on' : 'off' ) );
+			WP_CLI::log( sprintf( '%s (id %d): %s to %s, status %s, phase %s, %d days, scoring engine %s, photo reflections %s.', $c['campaign_key'], $id, $c['start_date'], $c['end_date'], $c['status'], jlife_challenges_campaign_phase( $c ), jlife_challenges_day_count( $c ), (string) $c['scoring_engine'], jlife_challenges_campaign_accepts_photos( $c ) ? 'on' : 'off' ) );
 			$counts = array(
 				'enrollments' => jlife_challenges_close_count( 'enrollments', $id, 'active' ),
 				'entries'     => jlife_challenges_close_count( 'soap_entries', $id ),
