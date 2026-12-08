@@ -1,24 +1,30 @@
 name: Package LATOC distribution
 
 # Builds the portable LATOC ZIP and installs it from the ZIP alone (#331).
-# Produces a workflow artifact only: no release, no tag, no deployment, no
-# secrets. The owner shares an approved artifact privately. Note that on a
-# public repository any signed-in GitHub user can download workflow artifacts.
+# Pull requests and ordinary runs only test: they upload and publish nothing.
+# A release run (owner only, from main, "release" ticked) uses the same steps and
+# ends in a DRAFT GitHub release. Nothing is public until the owner opens that
+# draft and presses Publish. No secrets, no deployment.
 on:
   workflow_dispatch:
     inputs:
       ref:
-        description: Application commit, branch or tag to package.
+        description: Application commit to package. A release needs a full commit SHA from main.
         type: string
         required: true
       version:
         description: Distribution version.
         type: string
         default: 0.1.0
+      release:
+        description: Prepare a draft GitHub release (owner only; needs approved content rights).
+        type: boolean
+        default: false
   pull_request:
     paths:
       - bin/package/**
       - profiles/**
+      - .wp-env.json
       - .github/workflows/package-latoc.yml
       # The builder runs this workflow's payload step and these tools.
       - .github/workflows/deploy-latoc-qa.yml
@@ -32,6 +38,11 @@ jobs:
     name: Build and install-test the ZIP (PHP 8.4)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      zip_sha256: ${{ steps.digest.outputs.zip_sha256 }}
     steps:
       - name: Packaging definition must be main's
         if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
@@ -42,7 +53,23 @@ jobs:
       - uses: actions/checkout@v7
         with:
           path: tooling
+          fetch-depth: ${{ inputs.release && '0' || '1' }}
           persist-credentials: false
+      - name: Release gate (owner, reviewed main commit, passed CI)
+        if: inputs.release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ inputs.ref }}
+          VERSION: ${{ inputs.version }}
+          ACTOR: ${{ github.triggering_actor }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          bash tooling/bin/package/release-gate.sh tooling "$COMMIT" "$VERSION" "$ACTOR" "$OWNER"
+          for sha in "$COMMIT" "$GITHUB_SHA"; do
+            passed="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$sha&branch=main&event=push&status=success" --jq .total_count)"
+            [ "$passed" -ge 1 ] || { echo "::error::CI has not passed on main for $sha."; exit 1; }
+          done
       # The application being packaged (on pull requests, the same checkout).
       - uses: actions/checkout@v7
         if: github.event_name == 'workflow_dispatch'
@@ -57,22 +84,29 @@ jobs:
           coverage: none
       - name: Safety scan self-test
         run: bash tooling/bin/package/test-scan.sh
+      - name: Core, rights and release gates refuse bad input
+        run: bash tooling/bin/package/test-gates.sh
       - name: Build the ZIP
-        id: build
         env:
           VERSION: ${{ inputs.version || '0.1.0' }}
           EVENT: ${{ github.event_name }}
+          RELEASE: ${{ inputs.release || false }}
           RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           set -euo pipefail
           app=tooling
           [ "$EVENT" = workflow_dispatch ] && app=app
-          approved="$(jq -r .approved_for_this_deployment tooling/profiles/latoc-evaluation.json)"
-          flags=()
-          [ "$approved" = true ] || flags=(--unapproved-test)
+          # Without the flag the builder itself insists on approved content rights.
+          flags=(--unapproved-test)
+          [ "$RELEASE" = true ] && flags=()
           bash tooling/bin/package/latoc-dist.sh --app="$app" --output="$RUNNER_TEMP/dist" \
             --version="$VERSION" --run-id="$RUN_ID" "${flags[@]}"
-          echo "approved=$approved" >> "$GITHUB_OUTPUT"
+      - name: Record the digest
+        id: digest
+        run: |
+          set -euo pipefail
+          echo "zip_sha256=$(sha256sum "$RUNNER_TEMP"/dist/*.zip | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+          { echo "### LATOC distribution"; echo '```'; cat "$RUNNER_TEMP"/dist/*.zip.sha256; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Install from the ZIP alone (no checkout left)
         run: |
           set -euo pipefail
@@ -82,28 +116,47 @@ jobs:
           cd "$alone"
           rm -rf "$GITHUB_WORKSPACE/tooling" "$GITHUB_WORKSPACE/app"
           bash test-dist.sh ./*.zip
-      # Only after the install test passed, only for an owner-started run, and
-      # only once the content profile's rights review is approved.
+      # Hands the tested, rights-approved ZIP to the release job. Release runs only.
       - uses: actions/upload-artifact@v7
-        if: github.event_name == 'workflow_dispatch' && steps.build.outputs.approved == 'true'
+        if: inputs.release
         with:
           name: latoc-portable
           path: |
             ${{ runner.temp }}/dist/*.zip
             ${{ runner.temp }}/dist/*.zip.sha256
           if-no-files-found: error
-          retention-days: 14
-      - name: Summary
-        if: always() && steps.build.outputs.approved != ''
+          retention-days: 1
+
+  # The only job that can write. It runs no repository code.
+  draft-release:
+    name: Prepare the draft release
+    needs: package
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: latoc-portable
+          path: dist
+      - name: Create the draft (the owner publishes it by hand)
         env:
-          APPROVED: ${{ steps.build.outputs.approved }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          COMMIT: ${{ inputs.ref }}
+          VERSION: ${{ inputs.version }}
+          EXPECTED: ${{ needs.package.outputs.zip_sha256 }}
         run: |
-          {
-            echo "### LATOC distribution"
-            echo '```'
-            cat "$RUNNER_TEMP"/dist/*.zip.sha256
-            echo '```'
-            if [ "$APPROVED" != true ]; then
-              echo "Content rights review is **pending**: this was an unapproved test build and **no artifact was uploaded**."
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          cd dist
+          zip="latoc-portable-$VERSION.zip"; tag="latoc-portable-v$VERSION"
+          echo "$EXPECTED  $zip" | sha256sum -c -
+          sha256sum -c "$zip.sha256"
+          existing="$(gh api --paginate "repos/$GH_REPO/releases" --jq '.[].tag_name')"
+          ! grep -qxF "$tag" <<<"$existing" || { echo "::error::A release or draft for $tag already exists."; exit 1; }
+          gh release create "$tag" "$zip" "$zip.sha256" --draft --prerelease --target "$COMMIT" \
+            --title "LATOC portable $VERSION" \
+            --notes "Application commit: $COMMIT"$'\n\n'"SHA256: $EXPECTED"$'\n\n'"Start with README-FIRST.md in the ZIP. The software license does not cover the ministry content; see the notices in the ZIP."
+          echo "Draft $tag is ready. It is not public until the owner publishes it." >> "$GITHUB_STEP_SUMMARY"

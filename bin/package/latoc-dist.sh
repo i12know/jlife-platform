@@ -2,6 +2,7 @@
 # Build the portable LATOC distribution ZIP (#331). GPL-2.0-or-later.
 #
 #   latoc-dist.sh --output=DIR [--app=REPO] [--version=0.1.0] [--run-id=ID] [--unapproved-test]
+#                 [--core-archive=FILE]   (a local copy; it must still match the pin)
 #
 # The application (plugins, installer, seeds, plans, notices) comes from the
 # committed HEAD of --app (default: this checkout). The packaging files and the
@@ -22,7 +23,7 @@ die() { echo "ERROR: $*" >&2; exit 1; }
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 TOOLING="$(cd "$HERE/../.." && pwd)"
-APP="$TOOLING"; OUT=""; VERSION=0.1.0; RUN_ID=local; UNAPPROVED_TEST=0
+APP="$TOOLING"; OUT=""; VERSION=0.1.0; RUN_ID=local; UNAPPROVED_TEST=0; CORE_ARCHIVE=""
 for arg in "$@"; do
   case "$arg" in
     --app=*) APP="${arg#*=}" ;;
@@ -30,6 +31,7 @@ for arg in "$@"; do
     --version=*) VERSION="${arg#*=}" ;;
     --run-id=*) RUN_ID="${arg#*=}" ;;
     --unapproved-test) UNAPPROVED_TEST=1 ;;
+    --core-archive=*) CORE_ARCHIVE="${arg#*=}" ;;
     *) die "Unknown argument: $arg" ;;
   esac
 done
@@ -42,7 +44,7 @@ TOOLING_COMMIT="$(git -C "$TOOLING" rev-parse --verify HEAD)"
 mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
 W="$(mktemp -d)"
 trap 'rm -rf "$W"' EXIT
-mkdir -p "$W/src" "$W/stage" "$W/cli" "$W/core"
+mkdir -p "$W/src" "$W/stage" "$W/cli"
 # Exactly the committed files: nothing untracked or edited in the checkout.
 git -C "$APP" archive --format=tar HEAD | tar -xf - -C "$W/src"
 
@@ -51,25 +53,31 @@ PROFILE="$TOOLING/profiles/latoc-evaluation.json"
 CORE_VERSION="$(jq -r '.core' "$W/src/.wp-env.json" | sed 's/.*#//')"
 [ "$(jq -r .core_version "$PROFILE")" = "$CORE_VERSION" ] || die "Profile core_version differs from the application's WordPress pin $CORE_VERSION."
 cp "$PROFILE" "$W/profile.json"
-SUFFIX=""; APPROVED=true
-if [ "$(jq -r .approved_for_this_deployment "$PROFILE")" = true ]; then
-  ! jq -r .rights_review "$PROFILE" | grep -qE 'PENDING|OWNER TO CONFIRM' || die "Profile is marked approved but rights_review still holds a placeholder."
-else
-  [ "$UNAPPROVED_TEST" = 1 ] || die "The content profile's rights review is pending (#331). Only an --unapproved-test build is possible; never share one."
+if [ "$UNAPPROVED_TEST" = 1 ]; then
   APPROVED=false; SUFFIX=-UNAPPROVED-TEST
   # The assembler and installer require approval; flipped in this test copy only.
   jq '.approved_for_this_deployment=true' "$PROFILE" > "$W/profile.json"
+else
+  # A build that may be shared: public redistribution is its own approval.
+  APPROVED=true; SUFFIX=""
+  jq -e '.approved_for_this_deployment==true and .public_redistribution_approved==true' "$PROFILE" >/dev/null \
+    || die "The content profile is not approved for public redistribution (#331). Only an --unapproved-test build is possible; never share one."
+  ! jq -r .rights_review "$PROFILE" | grep -qE 'PENDING|OWNER TO CONFIRM' || die "Profile is marked approved but rights_review still holds a placeholder."
 fi
 
 # --- Pinned downloads --------------------------------------------------------
 WP_CLI_URL="https://github.com/wp-cli/wp-cli/releases/download/v${WP_CLI_VERSION}/wp-cli-${WP_CLI_VERSION}.phar"
 curl -fsSL -o "$W/cli/wp-cli.phar" "$WP_CLI_URL"
 echo "$WP_CLI_SHA512  $W/cli/wp-cli.phar" | sha512sum -c --quiet - || die "WP-CLI differs from the pinned SHA512."
-php -d memory_limit=512M "$W/cli/wp-cli.phar" core download --version="$CORE_VERSION" --locale=en_US --path="$W/core" --quiet
-# `core download` checks the archive against wordpress.org. `core verify-checksums` is not a gate: for
-# 7.1.5 the checksum list disagrees with the archive on some php-ai-client files. The installer's
-# pinned core-tree fingerprint (RELEASE.json) is the guard.
-php -d memory_limit=512M "$W/cli/wp-cli.phar" core verify-checksums --path="$W/core" >/dev/null 2>&1 \n  || echo "NOTE: wp core verify-checksums does not pass for this pristine download; the pinned tree fingerprint decides."
+# WordPress: reviewed pins, checked before anything is assembled (see latoc-core.sh).
+CORE_PINS="$(bash "$HERE/latoc-core.sh" pins)"
+[ "$(jq -r .version <<<"$CORE_PINS")" = "$CORE_VERSION" ] || die "latoc-core.sh has no pins for WordPress $CORE_VERSION."
+if [ -z "$CORE_ARCHIVE" ]; then
+  CORE_ARCHIVE="$W/wordpress.tar.gz"
+  curl -fsSL -o "$CORE_ARCHIVE" "$(jq -r .url <<<"$CORE_PINS")"
+fi
+bash "$HERE/latoc-core.sh" extract "$CORE_ARCHIVE" "$W/core" "$W/src/bin/latoc/installer.php"
+php -d memory_limit=512M "$W/cli/wp-cli.phar" core verify-checksums --path="$W/core" || die "WordPress core does not match wordpress.org's checksum list."
 
 # --- Inputs: the QA workflow's payload step, unchanged ------------------------
 RECIPE="$(awk '
@@ -99,12 +107,13 @@ cp "$W/src/bin/latoc/config.example.json" "$W/src/bin/latoc/mail.example.json" "
 cp "$W/src/LICENSE" "$W/src/THIRD_PARTY_NOTICES.md" "$STAGE/"
 cp "$HERE/README-FIRST.md" "$STAGE/"
 
+[ "$(jq -r .core_sha256 "$STAGE/bundle/manifest.json")" = "$(jq -r .core_tree_sha256 <<<"$CORE_PINS")" ] || die "The bundle manifest does not hold the pinned core fingerprint."
 read -r INSTALLER_VERSION INSTALLER_SHA < <(php -r 'require $argv[1]; echo LATOC_INSTALLER_VERSION, " ", installer_hash(), "\n";' "$STAGE/tools/installer.php")
 jq -n \
   --arg version "$VERSION" --argjson approved "$APPROVED" --arg commit "$COMMIT" --arg tooling "$TOOLING_COMMIT" \
   --arg installer_version "$INSTALLER_VERSION" --arg installer_sha "$INSTALLER_SHA" \
   --arg manifest_sha "$(sha256sum "$STAGE/bundle/manifest.json" | awk '{print $1}')" \
-  --arg core_version "$CORE_VERSION" --arg core_sha "$(jq -r .core_sha256 "$STAGE/bundle/manifest.json")" \
+  --argjson core "$CORE_PINS" \
   --arg cli_version "$WP_CLI_VERSION" --arg cli_url "$WP_CLI_URL" --arg cli_sha "$WP_CLI_SHA512" \
   --arg polylang_version "$POLYLANG_VERSION" --arg polylang_sha "$POLYLANG_SHA256" \
   --arg profile "$(jq -r .version "$PROFILE")" --arg run "$RUN_ID" \
@@ -112,7 +121,7 @@ jq -n \
     application_commit:$commit, tooling_commit:$tooling,
     installer:{version:$installer_version, code_sha256:$installer_sha},
     bundle_manifest_sha256:$manifest_sha,
-    wordpress:{version:$core_version, locale:"en_US", core_tree_sha256:$core_sha},
+    wordpress:$core,
     wp_cli:{version:$cli_version, url:$cli_url, sha512:$cli_sha},
     polylang:{version:$polylang_version, sha256:$polylang_sha},
     content_profile_version:$profile, build_run_id:$run}' > "$STAGE/RELEASE.json"

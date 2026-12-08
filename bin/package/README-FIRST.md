@@ -1,8 +1,9 @@
-# LATOC portable distribution (evaluation)
+# LATOC portable distribution
 
-A private evaluation package. Do not redistribute it. If the file name contains
-`UNAPPROVED-TEST`, it is an automated test build whose content rights review is
-not finished: do not install it outside a disposable test, and do not share it.
+Approved versions are published only on this project's GitHub Releases page. If
+the file name contains `UNAPPROVED-TEST`, it is an automated test build whose
+content is not cleared for sharing: do not install it outside a disposable test,
+and do not share it.
 
 This installs one fresh, dedicated WordPress site. It does not convert, adopt or
 upgrade an existing site. The step-by-step operator guide is not part of this
@@ -10,7 +11,7 @@ build yet.
 
 ## Check what you received
 
-1. Compare the ZIP's SHA256 with the value sent to you separately.
+1. Compare the ZIP's SHA256 with the value on its GitHub release page.
 2. Unzip, enter the folder and run `sha256sum -c SHA256SUMS`.
 3. `RELEASE.json` lists the versions and pinned checksums.
 
@@ -26,10 +27,11 @@ build yet.
 
 ## What you fetch yourself
 
-- WordPress, the exact version and locale in `RELEASE.json`:
-  `wp core download --version=VERSION --locale=en_US --path=NEW_DIRECTORY`. The
-  installer refuses a copy that differs from the fingerprint pinned in the bundle
-  (`wp core verify-checksums` is not reliable for 7.1.5).
+- WordPress, from the URL in `RELEASE.json`. Check it against `archive_sha256`
+  with `sha256sum`, then unpack it into a new directory:
+  `tar -xzf wordpress-VERSION.tar.gz -C NEW_DIRECTORY --strip-components=1`.
+  Do not use `wp core download`: WP-CLI 2.11 cuts off some long file names in this
+  archive, and the installer then refuses the copy.
 - WP-CLI from the URL in `RELEASE.json`; check it with `sha512sum`.
 
 ## Licensing

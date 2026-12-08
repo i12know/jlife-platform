@@ -56,9 +56,14 @@ pass "RELEASE.json matches the shipped files"
 curl -fsSL -o "$W/cli/wp-cli.phar" "$(release .wp_cli.url)"
 echo "$(release .wp_cli.sha512)  $W/cli/wp-cli.phar" | sha512sum -c --quiet - || fail "WP-CLI checksum"
 CORE_VERSION="$(release .wordpress.version)"
-"$PHP" "$W/cli/wp-cli.phar" core download --version="$CORE_VERSION" --locale="$(release .wordpress.locale)" --path="$W/core" --quiet
-# Reproducibility: preflight below refuses this tree unless it matches the fingerprint pinned in the bundle.
-pass "pinned WP-CLI verified; WordPress $CORE_VERSION fetched"
+curl -fsSL -o "$W/wordpress.tar.gz" "$(release .wordpress.url)"
+echo "$(release .wordpress.archive_sha256)  $W/wordpress.tar.gz" | sha256sum -c --quiet - || fail "WordPress checksum"
+tar -xzf "$W/wordpress.tar.gz" -C "$W/core" --strip-components=1 --no-same-owner
+"$PHP" "$W/cli/wp-cli.phar" core verify-checksums --path="$W/core" || fail "WordPress does not match wordpress.org's checksum list"
+[ "$(release .wordpress.core_tree_sha256)" = "$(jq -r .core_sha256 "$PKG/bundle/manifest.json")" ] || fail "RELEASE.json core fingerprint"
+cp -r "$W/core" "$W/core-tampered"
+echo '// tampered' >> "$W/core-tampered/wp-includes/functions.php"
+pass "pinned WP-CLI and WordPress $CORE_VERSION verified, also against wordpress.org's checksum list"
 
 installer() { "$PHP" "$PKG/tools/installer.php" "$@"; }
 wp_cli() { "$PHP" "$W/cli/wp-cli.phar" --path="$W/root" --url="$URL" "$@"; }
@@ -131,6 +136,7 @@ grep -q '"target":"fresh"' "$W/out.txt" || fail "preflight did not report a fres
 pass "preflight: fresh target"
 refusals
 refuse "unknown nonempty document root" "Unknown nonempty document root" '.root=$w+"/other-root" | .state=$w+"/other-state"'
+refuse "tampered WordPress core" "Core source fingerprint mismatch" '.core_source=$w+"/core-tampered"'
 refuse "nonempty database" "Database is nonempty" '.database.name="latoc_other"'
 [ -z "$(ls -A "$W/root")" ] && [ -z "$(ls -A "$W/state")" ] || fail "a refused preflight wrote something"
 
