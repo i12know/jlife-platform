@@ -1,6 +1,6 @@
 <?php
 /**
- * Official-Marathon reminder consent during Dec 14–19 onboarding (#181), and
+ * Official-Marathon reminder choices during Dec 14–19 onboarding (#181), and
  * the consent record a later join carries (PR #197 decision 4).
  *
  * The story: a pilot (Nov 29–Dec 13) and the official Marathon (Dec 20 – Apr 2),
@@ -226,11 +226,11 @@ class Test_Official_Reminder_Consent extends Jlife_Challenges_TestCase {
 	}
 
 	/**
-	 * Dec 15–19, Live: the official-enrolled see an unticked choice naming the
+	 * Dec 15–19, Live: the official-enrolled see a choice naming the
 	 * start date on Today ("Almost time") and My Marathon; the wording follows
 	 * the campaign's own start date.
 	 */
-	public function test_onboarding_choice_names_the_start_date_and_is_unticked() {
+	public function test_onboarding_choice_names_the_start_date() {
 		foreach ( array( '2026-12-15 18:00:00', '2026-12-20 07:59:59' ) as $moment ) { // Dec 15, and Dec 19 23:59:59 Pacific.
 			$this->set_now( $moment );
 			foreach ( $this->p as $who => $id ) {
@@ -239,7 +239,7 @@ class Test_Official_Reminder_Consent extends Jlife_Challenges_TestCase {
 				$this->assertStringContainsString( '<h1>Almost time</h1>', $today );
 				foreach ( array( $today, $marathon ) as $html ) {
 					$this->assertStringContainsString( 'Email me each morning&#039;s Marathon reading starting December 20, 2026?', $html, "{$who} at {$moment}" );
-					$this->assertFalse( $this->ticked( $html ), "{$who}: unticked" );
+					$this->assertSame( 'on' === $who, $this->ticked( $html ), "{$who}: ticked only where they chose it in practice" );
 				}
 			}
 		}
@@ -302,22 +302,76 @@ class Test_Official_Reminder_Consent extends Jlife_Challenges_TestCase {
 	}
 
 	/**
-	 * Nothing is carried: after the rollover the official campaign has no
-	 * reminder rows and no recipients; the pilot opt-in is not pre-ticked, nor
-	 * is the pilot opt-out; the pilot rows are untouched.
+	 * The practice choice is carried with its own dates, language and wording
+	 * version (#183); nobody else is opted in and the pilot rows are untouched.
 	 */
-	public function test_no_consent_is_carried_and_nothing_is_pre_ticked() {
+	public function test_practice_choice_is_carried_as_recorded() {
 		$pilot_rows = $this->rows( 'reminder_prefs', $this->pilot );
 		$this->assertCount( 2, $pilot_rows );
-		$this->assertSame( array(), $this->rows( 'reminder_prefs', $this->official ), 'no official row for anyone' );
-		$this->assertSame( array(), jlife_challenges_reminder_recipients( $this->official ) );
+		$strip = static fn( $row ) => array_diff_key( $row, array_flip( array( 'id', 'campaign_id' ) ) );
+		$this->assertSame( array_map( $strip, $pilot_rows ), array_map( $strip, $this->rows( 'reminder_prefs', $this->official ) ) );
+		$this->assertSame( array( $this->p['on'] ), jlife_challenges_reminder_recipients( $this->official ) );
 		foreach ( array( 'on', 'off', 'none' ) as $who ) {
 			list( $today, $marathon ) = $this->screens( $this->p[ $who ] );
-			$this->assertFalse( $this->ticked( $today ), "{$who}: unticked on Today" );
-			$this->assertFalse( $this->ticked( $marathon ), "{$who}: unticked on My Marathon" );
+			$this->assertSame( 'on' === $who, $this->ticked( $today ), "{$who}: Today" );
+			$this->assertSame( 'on' === $who, $this->ticked( $marathon ), "{$who}: My Marathon" );
 		}
-		$this->assertSame( array(), $this->rows( 'reminder_prefs', $this->official ), 'rendering writes nothing' );
 		$this->assertSame( $pilot_rows, $this->rows( 'reminder_prefs', $this->pilot ), 'pilot rows untouched' );
+	}
+
+	/**
+	 * A rerun never replaces a choice made in the Marathon, and never opts in
+	 * someone whose practice consent is missing or has a wording not reviewed.
+	 */
+	public function test_rerun_keeps_newer_choices_and_uncertain_consent_is_asked_again() {
+		global $wpdb;
+		$org = $this->u['organizer'];
+		$this->assertSame( 200, $this->rest_as( $this->p['on'], array( 'on' => false ) )->get_status() );
+		$this->assertSame( 200, $this->rest_as( $this->p['off'], array( 'on' => true ) )->get_status() );
+		foreach ( array(
+			'none' => JLIFE_AUTH_CONSENT_VERSION,
+			'vi'   => 'not-reviewed',
+		) as $who => $version ) {
+			jlife_challenges_write_reminder_pref( $this->p[ $who ], $this->pilot, true, 'en_US', $version );
+		}
+		$wpdb->update( jlife_challenges_table( 'enrollments' ), array( 'consented' => null ), array( 'id' => (int) jlife_challenges_get_enrollment( $this->pilot, $this->p['none'] )['id'] ) );
+		$before = $this->rows( 'reminder_prefs', $this->official );
+
+		$r = jlife_challenges_rollover_execute( $org, $this->pilot, $this->official );
+		$this->assertSame( 2, $r['reminders_ask_again'] );
+		$this->assertSame( 0, $r['reminders_on_carried'] + $r['reminders_off_carried'] );
+		$this->assertSame( $before, $this->rows( 'reminder_prefs', $this->official ) );
+		$this->assertSame( array( $this->p['off'] ), jlife_challenges_reminder_recipients( $this->official ) );
+	}
+
+	/**
+	 * The unsubscribe link in a practice email stops that person's Marathon
+	 * reminders, even with the practice choice already off; opening it changes
+	 * nothing, a bad token changes nothing, and nobody else is affected.
+	 */
+	public function test_practice_unsubscribe_link_stops_marathon_reminders() {
+		$this->assertSame( 200, $this->rest_as( $this->p['vi'], array( 'on' => true ) )->get_status() );
+		jlife_challenges_write_reminder_pref( $this->p['on'], $this->pilot, false, 'en_US' );
+		$q    = array(
+			'c' => (string) $this->pilot,
+			'u' => (string) $this->p['on'],
+			't' => jlife_challenges_unsubscribe_token( $this->p['on'], $this->pilot ),
+		);
+		$post = array( 'List-Unsubscribe' => 'One-Click' );
+		$both = array( $this->p['on'], $this->p['vi'] );
+
+		$this->assertSame( 'confirm', jlife_challenges_unsubscribe_request( 'GET', $q, array() )['state'] );
+		$this->assertSame( 'invalid', jlife_challenges_unsubscribe_request( 'POST', array_merge( $q, array( 'u' => (string) $this->p['vi'] ) ), $post )['state'] );
+		$this->assertSame( $both, jlife_challenges_reminder_recipients( $this->official ) );
+
+		$this->assertSame( 'done', jlife_challenges_unsubscribe_request( 'POST', $q, $post )['state'] );
+		$this->assertSame( array( $this->p['vi'] ), jlife_challenges_reminder_recipients( $this->official ) );
+
+		// One way only: a Marathon link never touches the practice row.
+		jlife_challenges_write_reminder_pref( $this->p['vi'], $this->pilot, true, 'vi', JLIFE_AUTH_CONSENT_VERSION );
+		jlife_challenges_unsubscribe( $this->p['vi'], $this->official );
+		$this->assertTrue( jlife_challenges_reminder_is_on( jlife_challenges_reminder_pref( $this->p['vi'], $this->pilot ) ) );
+		$this->assertSame( array(), jlife_challenges_reminder_recipients( $this->official ) );
 	}
 
 	/**
@@ -333,7 +387,7 @@ class Test_Official_Reminder_Consent extends Jlife_Challenges_TestCase {
 		$this->assertTrue( jlife_challenges_reminder_is_on( $pref ) );
 		$this->assertSame( JLIFE_AUTH_CONSENT_VERSION, $pref['consent_version'] );
 		$this->assertSame( 'vi', $pref['locale'], 'the account language' );
-		$this->assertSame( array( $this->p['vi'] ), jlife_challenges_reminder_recipients( $this->official ) );
+		$this->assertSame( array( $this->p['on'], $this->p['vi'] ), jlife_challenges_reminder_recipients( $this->official ) );
 		$this->assertTrue( $this->ticked( $this->screens( $this->p['vi'] )[0] ), 'ticked on the next visit' );
 
 		// The pilot opt-out person chooses yes for the Marathon: only the official row changes.
@@ -349,7 +403,7 @@ class Test_Official_Reminder_Consent extends Jlife_Challenges_TestCase {
 		$this->assertSame( $pilot_rows, $this->rows( 'reminder_prefs', $this->pilot ), 'pilot rows untouched' );
 
 		$this->assertFalse( $this->rest_as( $this->p['vi'], array( 'on' => false ) )->get_data()['on'], 'unticking works' );
-		$this->assertSame( array( $this->p['off'] ), jlife_challenges_reminder_recipients( $this->official ) );
+		$this->assertSame( array( $this->p['on'], $this->p['off'] ), jlife_challenges_reminder_recipients( $this->official ) );
 	}
 
 	/**
@@ -357,9 +411,7 @@ class Test_Official_Reminder_Consent extends Jlife_Challenges_TestCase {
 	 * left queued); Day 1 sends once per person, however often the scheduler runs.
 	 */
 	public function test_no_send_before_day_1_and_day_1_once() {
-		foreach ( array( 'on', 'vi' ) as $who ) {
-			$this->assertSame( 200, $this->rest_as( $this->p[ $who ], array( 'on' => true ) )->get_status() );
-		}
+		$this->assertSame( 200, $this->rest_as( $this->p['vi'], array( 'on' => true ) )->get_status() ); // "on" was carried.
 		// A pilot row someone left queued: never sent.
 		global $wpdb;
 		$wpdb->insert(
@@ -425,6 +477,7 @@ class Test_Official_Reminder_Consent extends Jlife_Challenges_TestCase {
 
 		$this->assertSame( 200, $this->rest_as( $late, array( 'on' => true ) )->get_status() );
 		$this->assertContains( $late, jlife_challenges_reminder_recipients( $this->official ), 'a recipient: the join carried the consent record' );
+		$this->assertFalse( $this->rest_as( $this->p['on'], array( 'on' => false ) )->get_data()['on'] ); // The carried opt-in is not part of this story.
 		$this->make_reading_day( 3 );
 		$this->tick_at( '2026-12-22 14:00:00' ); // Day 3, 06:00 Pacific.
 		$this->assertCount( 1, $this->sent );

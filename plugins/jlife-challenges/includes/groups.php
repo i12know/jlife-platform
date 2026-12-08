@@ -919,7 +919,10 @@ function jlife_challenges_user_enrollments_any_status( $user_id ) {
 }
 
 /**
- * The active, unexpired group an invite code opens, or null.
+ * The active, unexpired group an invite code opens, or null. A code carried by
+ * rollover-groups (#183) is on two rows, the practice group's and the official
+ * one's: the newest row decides, so a disabled official group never falls back
+ * to the practice group.
  *
  * @param string $code Invite code (any case).
  * @return array|null Group row.
@@ -929,8 +932,8 @@ function jlife_challenges_group_for_invite( $code ) {
 		return null;
 	}
 	global $wpdb;
-	$group = $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM ' . jlife_challenges_table( 'groups' ) . " WHERE invite_hash = %s AND status = 'active'", jlife_challenges_hash_invite( $code ) ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- table name from $wpdb->prefix.
-	if ( ! $group || ( $group['invite_expires'] && strtotime( $group['invite_expires'] . ' UTC' ) < jlife_challenges_now()->getTimestamp() ) ) {
+	$group = $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM ' . jlife_challenges_table( 'groups' ) . ' WHERE invite_hash = %s ORDER BY id DESC LIMIT 1', jlife_challenges_hash_invite( $code ) ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- table name from $wpdb->prefix.
+	if ( ! $group || 'active' !== $group['status'] || ( $group['invite_expires'] && strtotime( $group['invite_expires'] . ' UTC' ) < jlife_challenges_now()->getTimestamp() ) ) {
 		return null;
 	}
 	return $group;

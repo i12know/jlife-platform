@@ -11,7 +11,9 @@
  *   review, never email addresses.
  * - Groups and memberships are made with jlife_challenges_create_group() and
  *   jlife_challenges_add_membership(), so they are checked and audited as
- *   usual. New invite codes go only to a 0600 file next to the plan.
+ *   usual. A group made from a source group keeps its valid invite code
+ *   (#183); a revoked or early-expired code leaves it without one. Only groups
+ *   the organizer adds to the plan get a new code, in a 0600 file next to it.
  * - Reruns find the groups they made by plan key (an option per destination),
  *   never by name: names are not unique.
  * - Results, output and the audit row are counts and error classes only.
@@ -46,6 +48,141 @@ function jlife_challenges_rollover_groups_option( $to_id ) {
 function jlife_challenges_rollover_groups_map( $to_id ) {
 	$map = get_option( jlife_challenges_rollover_groups_option( $to_id ), array() );
 	return is_array( $map ) ? array_map( 'intval', $map ) : array();
+}
+
+/**
+ * The option holding the groups whose invite is not settled yet: plan key =>
+ * the hash of the temporary code the group was made with.
+ *
+ * @param int $to_id Destination campaign.
+ * @return string
+ */
+function jlife_challenges_rollover_invites_option( $to_id ) {
+	return 'jlife_rollover_invites_' . (int) $to_id;
+}
+
+/**
+ * Plan key => temporary invite hash, for groups whose invite is not settled.
+ *
+ * @param int $to_id Destination campaign.
+ * @return string[]
+ */
+function jlife_challenges_rollover_invites_pending( $to_id ) {
+	$pending = get_option( jlife_challenges_rollover_invites_option( $to_id ), array() );
+	return is_array( $pending ) ? array_map( 'strval', $pending ) : array();
+}
+
+/**
+ * The source group a plan key stands for (`g<source group id>`), or null for a
+ * group the organizer added.
+ *
+ * @param int    $from_id Source campaign.
+ * @param string $key     Plan key.
+ * @return array|null Group row.
+ */
+function jlife_challenges_rollover_source_group( $from_id, $key ) {
+	if ( ! preg_match( '/^g([1-9]\d*)$/', (string) $key, $m ) ) {
+		return null;
+	}
+	$group = jlife_challenges_get_group( (int) $m[1] );
+	return $group && (int) $group['campaign_id'] === (int) $from_id ? $group : null;
+}
+
+/**
+ * Was the source group's code still valid when its campaign ended (#183)? The
+ * run happens later, when every practice code has expired, so the cutoff is the
+ * campaign's last moment, not now.
+ *
+ * @param array $from   Source campaign row.
+ * @param array $source Source group row.
+ * @return bool
+ */
+function jlife_challenges_rollover_invite_was_valid( $from, $source ) {
+	if ( 'active' !== $source['status'] || '' === (string) $source['invite_hash'] ) {
+		return false;
+	}
+	if ( empty( $source['invite_expires'] ) ) {
+		return true;
+	}
+	$cutoff = jlife_challenges_invite_expiry_for_campaign( $from );
+	return null !== $cutoff && (string) $source['invite_expires'] >= $cutoff;
+}
+
+/**
+ * Give a destination group its source group's invite (#183): the same hash, so
+ * codes and links already sent keep working, valid to the end of the
+ * destination. The encrypted copy is bound to its group and campaign, so it is
+ * decrypted and encrypted again, never copied; a code stored only as a hash
+ * stays that way. A code that was not valid leaves the group with none. Only
+ * the temporary code is ever replaced: one reset or revoked since is kept.
+ *
+ * @param int    $actor     Organizer.
+ * @param array  $from      Source campaign row.
+ * @param array  $to        Destination campaign row.
+ * @param array  $source    Source group row.
+ * @param int    $group_id  Destination group.
+ * @param string $temporary Hash of the code the group was made with.
+ * @return string|WP_Error shareable|hash_only|none|kept (a newer choice was left alone).
+ */
+function jlife_challenges_rollover_settle_invite( $actor, $from, $to, $source, $group_id, $temporary ) {
+	$to_id = (int) $to['id'];
+	$state = 'none';
+	$data  = array(
+		'invite_hash'    => '',
+		'invite_expires' => null,
+		'invite_secret'  => null,
+	);
+	if ( jlife_challenges_rollover_invite_was_valid( $from, $source ) ) {
+		$state   = 'hash_only';
+		$hash    = (string) $source['invite_hash'];
+		$expires = jlife_challenges_invite_expiry_for_campaign( $to );
+		if ( null === $expires ) {
+			return new WP_Error( 'jlife_rollover_invite', 'The destination campaign has no usable end date. Nothing was changed for this group; run --execute again after fixing it.' );
+		}
+		$secret = null;
+		$code   = jlife_challenges_decrypt_invite( (string) $source['invite_secret'], (int) $source['id'], (int) $source['campaign_id'] );
+		if ( null !== $code && hash_equals( $hash, jlife_challenges_hash_invite( $code ) ) ) {
+			$secret = jlife_challenges_encrypt_invite( $code, (int) $group_id, $to_id );
+			if ( null === $secret || jlife_challenges_decrypt_invite( $secret, (int) $group_id, $to_id ) !== $code ) {
+				return new WP_Error( 'jlife_rollover_invite', 'An invitation could not be encrypted for its new group. Check wp jlife invite-key status, then run --execute again to finish.' );
+			}
+			$state = 'shareable';
+		}
+		$data = array(
+			'invite_hash'    => $hash,
+			'invite_expires' => $expires,
+			'invite_secret'  => $secret,
+		);
+	}
+	global $wpdb;
+	$done = $wpdb->update( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom table; hash, expiry and encrypted copy change together, and only while the temporary code is there.
+		jlife_challenges_table( 'groups' ),
+		$data,
+		array(
+			'id'          => (int) $group_id,
+			'invite_hash' => (string) $temporary,
+		),
+		array( '%s', '%s', '%s' ),
+		array( '%d', '%s' )
+	);
+	if ( false === $done ) {
+		return new WP_Error( 'jlife_db', 'An invitation could not be saved. Run --execute again to finish.' );
+	}
+	if ( 0 === (int) $done ) {
+		return 'kept';
+	}
+	jlife_challenges_audit(
+		$actor,
+		'invite_carried',
+		'group',
+		(int) $group_id,
+		$to_id,
+		array(
+			'from_group' => (int) $source['id'],
+			'state'      => $state,
+		)
+	);
+	return $state;
 }
 
 /**
@@ -411,10 +548,14 @@ function jlife_challenges_rollover_groups_execute( $actor, $from_id, $to_id, $fi
 	if ( array() !== $l['check']['errors'] ) {
 		return new WP_Error( 'jlife_plan_invalid', 'The plan has errors; run --validate. Nothing was written.' );
 	}
+	if ( 'closed' !== jlife_challenges_campaign_phase( $l['from'] ) ) {
+		return new WP_Error( 'jlife_rollover_source_open', 'Close the source campaign first: from here on its invitation codes open the destination groups. Nothing was written.' );
+	}
 	$to      = $l['to'];
 	$to_id   = (int) $to['id'];
 	$from_id = (int) $l['from']['id'];
 	$map     = jlife_challenges_rollover_groups_map( $to_id );
+	$pending = jlife_challenges_rollover_invites_pending( $to_id );
 	$days    = max( 60, jlife_challenges_days_between( jlife_challenges_local_date( $to, jlife_challenges_now() ), (string) $to['end_date'] ) + 1 );
 	$counts  = array(
 		'groups_planned'       => $l['check']['counts']['groups'],
@@ -426,6 +567,10 @@ function jlife_challenges_rollover_groups_execute( $actor, $from_id, $to_id, $fi
 		'not_enrolled'         => $l['check']['counts']['not_enrolled'],
 		'membership_errors'    => 0,
 		'codes_not_saved'      => 0,
+		'invites_shareable'    => 0,
+		'invites_hash_only'    => 0,
+		'invites_none'         => 0,
+		'invites_kept'         => 0,
 	);
 	global $wpdb;
 	foreach ( $l['check']['groups'] as $key => $g ) {
@@ -435,7 +580,8 @@ function jlife_challenges_rollover_groups_execute( $actor, $from_id, $to_id, $fi
 		 * @param int $to_id Destination campaign.
 		 */
 		do_action( 'jlife_challenges_rollover_groups_step', $to_id );
-		$group = isset( $map[ $key ] ) ? jlife_challenges_get_group( $map[ $key ] ) : null;
+		$group  = isset( $map[ $key ] ) ? jlife_challenges_get_group( $map[ $key ] ) : null;
+		$source = jlife_challenges_rollover_source_group( $from_id, (string) $key );
 		if ( $group && (int) $group['campaign_id'] === $to_id ) {
 			++$counts['groups_existing'];
 		} else {
@@ -443,13 +589,27 @@ function jlife_challenges_rollover_groups_execute( $actor, $from_id, $to_id, $fi
 			if ( is_wp_error( $made ) ) {
 				return $made;
 			}
+			if ( $source ) {
+				// Before the map, so a group a rerun finds is either settled or listed here.
+				$pending[ $key ] = jlife_challenges_hash_invite( (string) $made['invite_code'] );
+				update_option( jlife_challenges_rollover_invites_option( $to_id ), $pending, false );
+			}
 			$map[ $key ] = (int) $made['id'];
 			update_option( jlife_challenges_rollover_groups_option( $to_id ), $map, false );
 			++$counts['groups_created'];
-			if ( ! jlife_challenges_rollover_groups_save_code( (string) $file . '.codes.csv', (string) $key, $g['name'], (string) $made['invite_code'] ) ) {
+			if ( ! $source && ! jlife_challenges_rollover_groups_save_code( (string) $file . '.codes.csv', (string) $key, $g['name'], (string) $made['invite_code'] ) ) {
 				++$counts['codes_not_saved'];
 			}
 			$group = jlife_challenges_get_group( (int) $made['id'] );
+		}
+		if ( $source && isset( $pending[ $key ] ) ) {
+			$invite = jlife_challenges_rollover_settle_invite( $actor, $l['from'], $to, $source, (int) $group['id'], $pending[ $key ] );
+			if ( is_wp_error( $invite ) ) {
+				return $invite;
+			}
+			++$counts[ 'invites_' . $invite ];
+			unset( $pending[ $key ] );
+			update_option( jlife_challenges_rollover_invites_option( $to_id ), $pending, false );
 		}
 		$starters = wp_list_filter( $g['rows'], array( 'role' => 'starter' ) );
 		if ( $starters && 0 === (int) $group['started_by'] ) {
@@ -512,6 +672,10 @@ function jlife_challenges_rollover_groups_verify( $actor, $from_id, $to_id, $fil
 		'unplanned_groups'    => 0,
 		'not_enrolled'        => $l['check']['counts']['not_enrolled'],
 		'plan_errors'         => (int) array_sum( $l['check']['errors'] ),
+		'invites_expected'    => 0,
+		'invites_same'        => 0,
+		'invites_changed'     => 0,
+		'invites_unsettled'   => count( jlife_challenges_rollover_invites_pending( $to_id ) ),
 	);
 	global $wpdb;
 	$gm = jlife_challenges_table( 'group_members' );
@@ -523,6 +687,11 @@ function jlife_challenges_rollover_groups_verify( $actor, $from_id, $to_id, $fil
 			continue;
 		}
 		++$counts['groups_found'];
+		$source = jlife_challenges_rollover_source_group( (int) $l['from']['id'], (string) $key );
+		if ( $source && jlife_challenges_rollover_invite_was_valid( $l['from'], $source ) ) {
+			++$counts['invites_expected'];
+			++$counts[ (string) $group['invite_hash'] === (string) $source['invite_hash'] ? 'invites_same' : 'invites_changed' ];
+		}
 		$planned = array();
 		foreach ( $g['rows'] as $row ) {
 			$planned[ $row['user_id'] ] = true;
@@ -546,6 +715,6 @@ function jlife_challenges_rollover_groups_verify( $actor, $from_id, $to_id, $fil
 	foreach ( (array) $wpdb->get_col( $wpdb->prepare( "SELECT id FROM {$t} WHERE campaign_id = %d AND status = 'active'", $to_id ) ) as $gid ) {
 		$counts['unplanned_groups'] += isset( $made[ (int) $gid ] ) ? 0 : 1;
 	}
-	$counts['ok'] = 0 === $counts['plan_errors'] && 0 === $counts['groups_missing'] && 0 === $counts['memberships_missing'] && 0 === $counts['role_mismatch'];
+	$counts['ok'] = 0 === $counts['plan_errors'] && 0 === $counts['groups_missing'] && 0 === $counts['memberships_missing'] && 0 === $counts['role_mismatch'] && 0 === $counts['invites_unsettled'];
 	return $counts;
 }

@@ -216,19 +216,37 @@ function jlife_challenges_unsubscribe_token_valid( $user_id, $campaign_id, $toke
 }
 
 /**
+ * The campaigns a recorded rollover carried this campaign's people into (the
+ * `campaign_rollover` audit rows; never guessed from a key or a date).
+ *
+ * @param int $campaign_id Source campaign.
+ * @return int[]
+ */
+function jlife_challenges_rolled_over_to( $campaign_id ) {
+	global $wpdb;
+	$t = jlife_challenges_table( 'audit_log' );
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- custom table; name from $wpdb->prefix.
+	return array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT campaign_id FROM {$t} WHERE action = 'campaign_rollover' AND object_type = 'campaign' AND object_id = %d", (int) $campaign_id ) ) );
+}
+
+/**
  * Stop a person's reminders because they used their unsubscribe link. Changes
- * only the reminder row (nothing about sign-in), and only if they were opted in.
+ * only reminder rows (nothing about sign-in), and only those that are on. A link
+ * from a practice email also stops the reminders of the Marathon that campaign
+ * was rolled over into (#183), even if the practice choice is already off.
  *
  * @param int $user_id     Participant.
- * @param int $campaign_id Campaign.
+ * @param int $campaign_id The link's campaign.
  */
 function jlife_challenges_unsubscribe( $user_id, $campaign_id ) {
-	$pref = jlife_challenges_reminder_pref( $user_id, $campaign_id );
-	if ( ! jlife_challenges_reminder_is_on( $pref ) ) {
-		return;
+	foreach ( array_unique( array_merge( array( (int) $campaign_id ), jlife_challenges_rolled_over_to( $campaign_id ) ) ) as $id ) {
+		$pref = jlife_challenges_reminder_pref( $user_id, $id );
+		if ( ! jlife_challenges_reminder_is_on( $pref ) ) {
+			continue;
+		}
+		jlife_challenges_write_reminder_pref( $user_id, $id, false, jlife_challenges_reminder_locale( (string) $pref['locale'] ) );
+		jlife_challenges_audit( 0, 'reminder_opt_out', 'reminder', (int) $user_id, $id, array( 'via' => 'link' ) );
 	}
-	jlife_challenges_write_reminder_pref( $user_id, $campaign_id, false, jlife_challenges_reminder_locale( (string) $pref['locale'] ) );
-	jlife_challenges_audit( 0, 'reminder_opt_out', 'reminder', (int) $user_id, (int) $campaign_id, array( 'via' => 'link' ) );
 }
 
 /**
@@ -502,8 +520,8 @@ function jlife_challenges_reminder_campaign_id( $user_id ) {
  * or, on failure, puts the box back and asks to try again; without it, the Save
  * button posts the form. Shown only while the opt-in is offered (saved mode
  * Live, #189) and the campaign is running or upcoming (#181); hiding it changes
- * nothing that is saved. The choice is always this campaign's own row: no other
- * campaign's choice is read, copied or pre-ticked.
+ * nothing that is saved. The choice is always this campaign's own row; the
+ * rollover may have written it from the practice choice (#183).
  *
  * @param int  $user_id     Participant.
  * @param int  $campaign_id Campaign.

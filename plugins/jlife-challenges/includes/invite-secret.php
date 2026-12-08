@@ -382,7 +382,7 @@ function jlife_challenges_backfill_invites( $actor, $file, $dry_run = false ) {
 		++$counts['rows'];
 		$hash = jlife_challenges_hash_invite( $code );
 		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from $wpdb->prefix.
-		$group = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$t} WHERE invite_hash = %s AND status = 'active'", $hash ), ARRAY_A );
+		$group = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$t} WHERE invite_hash = %s AND status = 'active' ORDER BY id DESC LIMIT 1", $hash ), ARRAY_A );
 		if ( ! $group || ! hash_equals( (string) $group['invite_hash'], $hash ) ) {
 			++$counts['no_match'];
 			continue;
