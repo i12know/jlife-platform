@@ -142,7 +142,7 @@ function jlife_challenges_roster_eligible( $user_id, $group_id, $source_group ) 
 	if ( ! $prior || 'active' !== $prior['status'] ) {
 		$source_group = 0;
 	}
-	$choice = $group ?: ( $prefs['groups'][ $source_group ] ?? $prefs['site'] );
+	$choice = '' !== $group ? $group : ( $prefs['groups'][ $source_group ] ?? $prefs['site'] );
 	if ( 'withdraw' === $choice || JLIFE_CHALLENGES_ROSTER_VERSION === $choice ) {
 		return 'withdraw' === $choice ? '' : 'explicit';
 	}

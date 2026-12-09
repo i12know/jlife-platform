@@ -1070,13 +1070,13 @@ function jlife_challenges_screen_group() {
 	if ( isset( $_GET['joined'] ) && 'ok' === $view['state'] ) {
 		$joined = (string) $view['group_name'];
 	}
-	$confirm     = isset( $_GET['confirm'] ) ? sanitize_key( wp_unslash( $_GET['confirm'] ) ) : '';
-	$left        = isset( $_GET['left'] );
-	$enc         = isset( $_GET['enc'] ) ? sanitize_key( wp_unslash( $_GET['enc'] ) ) : '';
-	$rep         = isset( $_GET['rep'] ) ? sanitize_key( wp_unslash( $_GET['rep'] ) ) : '';
-	$rpt         = isset( $_GET['rpt'] ) ? sanitize_key( wp_unslash( $_GET['rpt'] ) ) : '';
-	$opened      = isset( $_GET['reply'] ) ? absint( wp_unslash( $_GET['reply'] ) ) : 0;
-	$fresh       = isset( $_GET['invite'] ) && 'new' === sanitize_key( wp_unslash( $_GET['invite'] ) ) && 'ok' === $view['state'] && 'starter' === $view['role'];
+	$confirm      = isset( $_GET['confirm'] ) ? sanitize_key( wp_unslash( $_GET['confirm'] ) ) : '';
+	$left         = isset( $_GET['left'] );
+	$enc          = isset( $_GET['enc'] ) ? sanitize_key( wp_unslash( $_GET['enc'] ) ) : '';
+	$rep          = isset( $_GET['rep'] ) ? sanitize_key( wp_unslash( $_GET['rep'] ) ) : '';
+	$rpt          = isset( $_GET['rpt'] ) ? sanitize_key( wp_unslash( $_GET['rpt'] ) ) : '';
+	$opened       = isset( $_GET['reply'] ) ? absint( wp_unslash( $_GET['reply'] ) ) : 0;
+	$fresh        = isset( $_GET['invite'] ) && 'new' === sanitize_key( wp_unslash( $_GET['invite'] ) ) && 'ok' === $view['state'] && 'starter' === $view['role'];
 	$roster_open  = isset( $_GET['roster'] ) && '1' === sanitize_key( wp_unslash( $_GET['roster'] ) );
 	$roster_saved = $roster_open && isset( $_GET['roster_saved'] ) && '1' === sanitize_key( wp_unslash( $_GET['roster_saved'] ) ) && 'ok' === $view['state'];
 	// phpcs:enable WordPress.Security.NonceVerification.Recommended
