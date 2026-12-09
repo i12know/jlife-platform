@@ -34,6 +34,7 @@ return array(
 		'Tap again to listen.'                            => 'Bấm lần nữa để nghe.',
 		'Listen to %s'                                    => 'Nghe %s',
 		'Pause %s'                                        => 'Tạm dừng %s',
+		'Loading %s'                                      => 'Đang tải %s',
 		'Resume %s'                                       => 'Nghe tiếp %s',
 		'Audio reads the whole verse.'                    => 'Phần đọc nghe trọn cả câu.',
 		'Recording: %s'                                   => 'Bản ghi âm: %s',

@@ -62,6 +62,7 @@
 		let broken = false; // The current links failed: resuming needs new ones.
 		let buffering = false; // Playing, but no sound yet.
 		let stallTimer = null;
+		let mark = 0; // Where the reading was when the watch began, or after the last seek.
 		let tappedAt = 0; // The last tap that started something,
 		let heard = false; // and whether it has been heard.
 
@@ -82,7 +83,7 @@
 				button.classList.toggle( 'jls-playing', mine === 'playing' && ! waiting );
 				button.classList.toggle( 'jls-paused', mine === 'paused' );
 				button.setAttribute( 'aria-busy', String( waiting ) );
-				button.setAttribute( 'aria-label', button.dataset[ { idle: 'listen', paused: 'resume' }[ mine ] ?? 'pause' ] );
+				button.setAttribute( 'aria-label', button.dataset[ waiting ? 'loading' : { idle: 'listen', paused: 'resume' }[ mine ] ?? 'pause' ] );
 			} );
 			if ( 'mediaSession' in navigator && state !== 'idle' && window.MediaMetadata ) {
 				navigator.mediaSession.metadata = new window.MediaMetadata( {
@@ -96,15 +97,18 @@
 			endTimer = null;
 		}
 
-		// Some stalls send no event at all, so look whether the reading moves.
+		// Some stalls send no event at all, so look whether the reading moves. Only
+		// playing counts: a seek also moves the position (see 'seeked'), and until
+		// there is sound nothing has moved.
 		function watch() {
 			clearTimeout( stallTimer );
-			const [ from, url ] = [ audio.currentTime, loadedUrl ];
+			mark = audio.currentTime;
+			const url = loadedUrl;
 			stallTimer = setTimeout( () => {
 				if ( state !== 'playing' ) {
 					return;
 				}
-				if ( loadedUrl === url && pendingSeek === null && audio.currentTime > from ) {
+				if ( ! buffering && loadedUrl === url && pendingSeek === null && ! audio.seeking && audio.currentTime > mark ) {
 					watch();
 				} else {
 					trouble();
@@ -373,6 +377,7 @@
 			}
 		} );
 		audio.addEventListener( 'seeked', () => {
+			mark = audio.currentTime; // Arriving at a verse is not reading it.
 			if ( pendingSeek === null && ! audio.seeking ) {
 				audio.muted = false;
 				sounding();

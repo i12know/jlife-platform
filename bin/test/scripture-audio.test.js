@@ -44,7 +44,7 @@ function load(segments, passages = 3) {
 		statuses.push(status);
 		const passage = { querySelector: (sel) => (sel === '.jls-audio-status' ? status : { textContent: `P${i}` }) };
 		return {
-			dataset: { listen: `listen ${i}`, pause: `pause ${i}`, resume: `resume ${i}` },
+			dataset: { listen: `listen ${i}`, pause: `pause ${i}`, resume: `resume ${i}`, loading: `loading ${i}` },
 			classes: {},
 			classList: { toggle: (name, on) => { buttons[i].classes[name] = on; } },
 			attributes: {},
@@ -218,7 +218,7 @@ test('tapping again while it loads does not cancel; after five seconds it does, 
 	for (const wait of [200, 1500, 3000]) {
 		p.run(wait);
 		p.tap(0);
-		assert.deepStrictEqual([p.label(0), p.shows(0)], ['pause 0', 'waiting']);
+		assert.deepStrictEqual([p.label(0), p.shows(0)], ['loading 0', 'waiting']);
 	}
 	p.run(400);
 	p.tap(0);
@@ -273,6 +273,55 @@ test('one tap on another passage switches to it, silently until it is there', as
 		p.ready();
 		assert.deepStrictEqual([p.audio.muted, p.audio.paused, p.audio.currentTime, p.shows(1), p.fetches.length], [false, false, 50, 'playing', 1]);
 	}
+});
+
+test('a seek that lands but never plays is noticed within 15 seconds, and so is the retry', async () => {
+	const p = load([slice(0, A, 10, 60)]);
+	p.tap(0);
+	p.fetches[0].ok();
+	await settle();
+	// The file and the seek to verse 10 arrive; no sound ever follows.
+	p.audio.readyState = 1;
+	p.handlers.loadedmetadata();
+	p.audio.seeking = false;
+	p.handlers.seeked();
+	assert.deepStrictEqual([p.audio.currentTime, p.shows(0), p.label(0)], [10, 'waiting', 'loading 0']);
+	p.run(14900, { stalled: true });
+	assert.strictEqual(p.fetches.length, 1, 'not before 15 seconds');
+	p.run(200, { stalled: true });
+	assert.strictEqual(p.fetches.length, 2, 'fresh links at 15 seconds, not 30');
+	p.fetches[1].ok();
+	await settle();
+	p.audio.readyState = 1;
+	p.handlers.loadedmetadata();
+	p.audio.seeking = false;
+	p.handlers.seeked();
+	p.run(15100, { stalled: true });
+	assert.deepStrictEqual([p.fetches.length, p.audio.paused, p.shows(0), p.statuses[0].textContent], [2, true, 'paused', 'failed']);
+	assert.strictEqual(p.label(0), 'resume 0');
+});
+
+test('switching to a passage in the same file that then never plays is noticed within 15 seconds', async () => {
+	const p = load([slice(0, A, 10, 20), slice(1, A, 50, 60)]);
+	await p.begin();
+	p.run(3000);
+	p.tap(1);
+	p.audio.seeking = false;
+	p.handlers.seeked(); // Arrived at 50, but silent.
+	p.audio.readyState = 2;
+	p.run(15100, { stalled: true });
+	assert.strictEqual(p.fetches.length, 2);
+});
+
+test('steady reading, pause and resume never set the watchdog off', async () => {
+	const p = load([slice(0, A, 10, 100)]);
+	await p.begin();
+	p.run(40000);
+	p.tap(0);
+	p.run(60000);
+	p.tap(0);
+	p.run(40000);
+	assert.deepStrictEqual([p.fetches.length, p.audio.paused, p.shows(0)], [1, false, 'playing']);
 });
 
 test('a reading that stands still gets fresh links once, then says so and keeps the place', async () => {
@@ -401,7 +450,7 @@ test('choosing another passage of the same file while loadedmetadata is queued',
 	p.tap(1);
 	p.handlers.loadedmetadata();
 	assert.strictEqual(p.audio.currentTime, 50);
-	assert.strictEqual(p.label(1), 'pause 1');
+	assert.strictEqual(p.label(1), 'loading 1', 'the new place is not heard yet');
 });
 
 test('a media error delivered before the pause event does not restart playback', async () => {
@@ -540,7 +589,7 @@ test('pausing in the moment a range or file ends, then resuming, goes on to the 
 		p.tap(0);
 		p.tap(0);
 		assert.ok(p.audio.src.startsWith(B));
-		assert.strictEqual(p.label(1), 'pause 1');
+		assert.strictEqual(p.label(1), 'loading 1');
 	}
 });
 

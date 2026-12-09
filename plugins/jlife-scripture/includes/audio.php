@@ -467,10 +467,12 @@ function jlife_scripture_audio_heading( $heading, $label, $segments ) {
 	$pause = sprintf( __( 'Pause %s', 'jlife-scripture' ), $label );
 	/* translators: %s: Scripture reference. */
 	$resume = sprintf( __( 'Resume %s', 'jlife-scripture' ), $label );
+	/* translators: %s: Scripture reference. */
+	$loading = sprintf( __( 'Loading %s', 'jlife-scripture' ), $label );
 	$half   = ! is_wp_error( $segments ) && array_filter( $segments, static fn( $s ) => $s['verse_start_part'] || $s['verse_end_part'] );
 	return '<div class="jls-head">' . $heading
 		. '<button type="button" class="jls-listen" hidden aria-label="' . esc_attr( $listen ) . '" data-listen="' . esc_attr( $listen )
-		. '" data-pause="' . esc_attr( $pause ) . '" data-resume="' . esc_attr( $resume ) . '">' . $icons . '</button></div>'
+		. '" data-pause="' . esc_attr( $pause ) . '" data-resume="' . esc_attr( $resume ) . '" data-loading="' . esc_attr( $loading ) . '">' . $icons . '</button></div>'
 		. ( $half ? '<p class="jls-note jls-audio-half" hidden><small>' . esc_html__( 'Audio reads the whole verse.', 'jlife-scripture' ) . '</small></p>' : '' )
 		. '<p class="jls-note jls-audio-status" role="status"></p>';
 }

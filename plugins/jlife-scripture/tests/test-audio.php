@@ -266,6 +266,7 @@ class Test_Audio extends Jlife_Scripture_TestCase {
 		$html = jlife_scripture_render_day( $this->day16(), $id );
 		$this->assertStringContainsString( 'aria-label="Nghe Mác 1:15"', $html );
 		$this->assertStringContainsString( 'data-pause="Tạm dừng Mác 1:15"', $html );
+		$this->assertStringContainsString( 'data-loading="Đang tải Mác 1:15"', $html );
 		$this->assertStringContainsString( 'Phần đọc nghe trọn cả câu.', $html );
 		$this->assertStringContainsString( '<summary>Bản ghi âm: Vietnamese Old Version · <span>Bản quyền</span></summary><p>Vietnamese Old Version, bản đọc kịch hóa (Hosanna)</p>', $html );
 		$this->assertSame( 200, $this->ask( jlife_scripture_audio_payload( $id, 'kt1925', array( 'Mark 1:15' ) ) )->get_status() );
