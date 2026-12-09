@@ -249,13 +249,18 @@ function jlife_scripture_audio_test_connection() {
 	if ( '' === jlife_scripture_audio_key() ) {
 		return 'need_key';
 	}
-	$source = jlife_scripture_audio_source();
-	foreach ( (array) ( jlife_scripture_audio_config()['editions'] ?? array() ) as $e ) {
-		$edition = jlife_scripture_audio_edition( (string) ( $e['bible'] ?? '' ) );
-		if ( $source && $edition ) {
-			$notice = $source->copyright( $edition );
-			return is_string( $notice ) && '' !== trim( $notice ) ? 'test_ok' : 'test_failed';
+	try {
+		$source = jlife_scripture_audio_source();
+		foreach ( (array) ( jlife_scripture_audio_config()['editions'] ?? array() ) as $e ) {
+			$edition = jlife_scripture_audio_edition( (string) ( $e['bible'] ?? '' ) );
+			if ( $source && $edition ) {
+				$notice = $source->copyright( $edition );
+				return is_string( $notice ) && '' !== trim( $notice ) ? 'test_ok' : 'test_failed';
+			}
 		}
+	} catch ( Throwable $e ) {
+		// Dropped unread, as in jlife_scripture_audio_rest(): it could hold the request URL, which has the key.
+		return 'test_failed';
 	}
 	return 'test_failed';
 }

@@ -79,7 +79,7 @@ Only once the Bible Brain settings are deployed to QA. This needs the same owner
 1. HP: create `audio.json` (0600) with `"live": "admin"`, `"key": ""`, `"tester": 0` and `until`.
 2. **Bumble, signed in as a super admin:** open J-Life → Scripture, enter the key, choose the tester, tick "On for the testers below" and save. Then press Test connection.
 
-To turn it off, follow part 6 in order. A key still saved in WP-Admin when the temporary files are deleted would turn audio back on for its testers.
+To turn it off, follow part 6 in order.
 
 ## 5. Check real playback, QA still closed
 
@@ -97,14 +97,28 @@ Then open QA for the call only, with the mail restriction and sign-in steps in t
 
 ## 6. Turn off and clean up
 
-**Emergency: do steps 1 to 3.** Step 2 alone turns off audio, NLT text and the fixture's address.
+**Emergency: do steps 1 and 2 at once.** Step 2 stops new Bible Brain lookups, NLT text and the fixture's address, because `qa-audio-settings.php` then blocks Bible Brain. **Keep that file until step 4 passes:** without it, settings saved in WP-Admin or in the server configuration could turn audio back on. Do every step, however audio was turned on.
 
 1. Switch QA to `CLOSE`.
 2. Delete `audio.json`.
-3. **If the key was entered in WP-Admin, press Remove saved key on J-Life → Scripture first**, or run `wp option delete jlife_scripture_audio_settings`: the next deletion lifts the block. Delete `qa-audio-settings.php` **and `bible.php` together**. If `qa-audio-fixture.php` is still there, delete it too.
-4. Delete the private `qa-audio` folder and `wp-content/uploads/qa-audio/`. Check File Manager's Trash for copies.
-5. End the tester account's sessions.
-6. Run `installer.php verify`; it must pass. It checks managed code only, so check step 4 separately.
+3. Clear saved settings on every site. "Could not delete" is fine where none exist:
+
+   ```sh
+   for u in $(wp site list --field=url); do wp --url="$u" option delete jlife_scripture_audio_settings; done
+   ```
+
+4. Check who may still use audio. Each site must print one line ending in `testers: 0` or `no plugin`:
+
+   ```sh
+   for u in $(wp site list --field=url); do wp --url="$u" eval 'echo get_option( "home" ), " ", function_exists( "jlife_scripture_audio_users" ) ? "testers: " . count( jlife_scripture_audio_users() ) : "no plugin", "\n";'; done
+   ```
+
+   **Any other number, an error or a missing line: stop and keep the loader.** Something else, such as `JLIFE_SCRIPTURE_AUDIO_USERS` in the server configuration, still allows audio. Remove it, then check again.
+5. Delete `qa-audio-settings.php` **and `bible.php` together**. If `qa-audio-fixture.php` is still there, delete it too.
+6. Run the check in step 4 again. If it does not pass, put `qa-audio-settings.php` back and find the cause.
+7. Delete the private `qa-audio` folder and `wp-content/uploads/qa-audio/`. Check File Manager's Trash for copies.
+8. End the tester account's sessions.
+9. Run `installer.php verify`; it must pass. It checks managed code only, so check step 7 separately.
 
 While either plugin is installed, `verify` refuses ("Unexpected/modified installed code") and so does a QA deployment ("Installed code differs from the verified receipt; nothing changed.").
 

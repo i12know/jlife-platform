@@ -308,6 +308,30 @@ class Test_Audio_Admin extends Jlife_Scripture_TestCase {
 	}
 
 	/**
+	 * Something on the host that throws during the connection test, its message
+	 * holding the request URL, gives the plain failure and leaves no trace.
+	 */
+	public function test_connection_test_contains_exceptions() {
+		$this->submit( 'save', array( 'key' => self::KEY ) );
+		$thrown = '';
+		add_filter(
+			'pre_http_request',
+			static function ( $pre, $args, $url ) use ( &$thrown ) {
+				$thrown = $url;
+				throw new RuntimeException( 'Tracing failed for ' . $url ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- test.
+			},
+			1,
+			3
+		);
+		ob_start();
+		$code   = $this->submit( 'test' );
+		$output = (string) ob_get_clean();
+		$this->assertStringContainsString( self::KEY, $thrown, 'The exception did hold the key.' );
+		$this->assertSame( 'test_failed', $code );
+		$this->assertSame( '', $output . $this->logged() );
+	}
+
+	/**
 	 * A temporary file's filter wins, and the page says so without its key.
 	 */
 	public function test_temporary_file_wins() {
@@ -344,6 +368,60 @@ class Test_Audio_Admin extends Jlife_Scripture_TestCase {
 	}
 
 	/**
+	 * Stand in for the QA host, with the loader and an audio.json. Once per process.
+	 *
+	 * @param string $audio The audio.json fields besides "until".
+	 * @return string The private place.
+	 */
+	private function qa_host( $audio ) {
+		$base = get_temp_dir() . 'jls-admin-' . wp_generate_password( 12, false );
+		define( 'JLIFE_INSTALL_MAIL', $base . '/mail.json' );
+		define( 'JLIFE_INSTALL_STATE', $base . '/state' );
+		define( 'JLIFE_PHOTO_DIR', $base . '/photos' );
+		array_map( 'wp_mkdir_p', array( $base . '/state', $base . '/photos', $base . '/qa-audio' ) );
+		// phpcs:disable WordPress.WP.AlternativeFunctions -- private test files.
+		file_put_contents( $base . '/qa-audio/audio.json', '{"until":"' . gmdate( 'c', time() + 600 ) . '",' . $audio . '}' );
+		chmod( $base . '/qa-audio/audio.json', 0600 );
+		chmod( $base . '/qa-audio', 0700 );
+		copy( __DIR__ . '/qa-audio-settings.php', $base . '/qa-audio-settings.php' );
+		// phpcs:enable
+		add_filter( 'pre_option_home', static fn() => 'https://latoc-qa.vayhub.org' );
+		return $base;
+	}
+
+	/**
+	 * The shutdown steps (qa-audio/README.md, part 6): settings saved earlier
+	 * hide behind a key in audio.json. With that file gone and the loader still
+	 * installed, the tester list is already the one that would apply without
+	 * the loader, from saved settings or from the server configuration.
+	 *
+	 * @runInSeparateProcess
+	 * @preserveGlobalState disabled
+	 */
+	public function test_qa_shutdown_check_sees_what_the_loader_hides() {
+		$base    = $this->qa_host( '"tester":7,"key":"made-up-file-key","live":true' );
+		$request = static function ( $loader ) use ( $base ) {
+			foreach ( array( 'pre_http_request', 'jlife_scripture_audio_users', 'jlife_scripture_audio_key', 'jlife_scripture_audio_config' ) as $hook ) {
+				remove_all_filters( $hook );
+			}
+			if ( $loader ) {
+				require $base . '/qa-audio-settings.php';
+			}
+			return jlife_scripture_audio_users();
+		};
+		$this->turn_on();
+		$this->assertSame( array( 7 ), $request( true ), 'During the evaluation.' );
+		wp_delete_file( $base . '/qa-audio/audio.json' );
+		$this->assertSame( array( $this->tester ), $request( true ), 'The check finds the saved settings.' );
+		$this->assertTrue( is_wp_error( wp_remote_get( Jlife_Scripture_BibleBrain_Audio_Source::BASE . '/x' ) ), 'The loader still blocks Bible Brain.' );
+		delete_option( JLIFE_SCRIPTURE_AUDIO_OPTION );
+		$this->assertSame( array(), $request( true ), 'Before removing the loader.' );
+		$this->assertSame( array(), $request( false ), 'After removing it.' );
+		define( 'JLIFE_SCRIPTURE_AUDIO_USERS', array( 9 ) );
+		$this->assertSame( array( 9 ), $request( true ), 'The check finds a server override too.' );
+	}
+
+	/**
 	 * The QA loader's "live": "admin" (#391): Bible Brain opens only once a
 	 * real key is saved on the page and the fixture file is gone.
 	 *
@@ -351,17 +429,7 @@ class Test_Audio_Admin extends Jlife_Scripture_TestCase {
 	 * @preserveGlobalState disabled
 	 */
 	public function test_qa_loader_admin_mode() {
-		$base = get_temp_dir() . 'jls-admin-' . wp_generate_password( 12, false );
-		define( 'JLIFE_INSTALL_MAIL', $base . '/mail.json' );
-		define( 'JLIFE_INSTALL_STATE', $base . '/state' );
-		define( 'JLIFE_PHOTO_DIR', $base . '/photos' );
-		array_map( 'wp_mkdir_p', array( $base . '/state', $base . '/photos', $base . '/qa-audio' ) );
-		// phpcs:disable WordPress.WP.AlternativeFunctions -- private test files.
-		file_put_contents( $base . '/qa-audio/audio.json', '{"until":"' . gmdate( 'c', time() + 600 ) . '","tester":0,"key":"","live":"admin"}' );
-		chmod( $base . '/qa-audio/audio.json', 0600 );
-		chmod( $base . '/qa-audio', 0700 );
-		copy( __DIR__ . '/qa-audio-settings.php', $base . '/qa-audio-settings.php' );
-		add_filter( 'pre_option_home', static fn() => 'https://latoc-qa.vayhub.org' );
+		$base    = $this->qa_host( '"tester":0,"key":"","live":"admin"' );
 		$blocked = static fn() => is_wp_error( wp_remote_get( Jlife_Scripture_BibleBrain_Audio_Source::BASE . '/x?key=x' ) );
 
 		remove_all_filters( 'pre_http_request' );
@@ -378,8 +446,7 @@ class Test_Audio_Admin extends Jlife_Scripture_TestCase {
 		$this->assertTrue( $blocked(), 'Blocked again once the key is removed.' );
 
 		$this->turn_on();
-		touch( $base . '/qa-audio-fixture.php' ); // Stands for the installed fixture.
-		// phpcs:enable
+		touch( $base . '/qa-audio-fixture.php' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_touch -- stands for the installed fixture.
 		remove_all_filters( 'pre_http_request' );
 		require $base . '/qa-audio-settings.php';
 		$this->provider();
