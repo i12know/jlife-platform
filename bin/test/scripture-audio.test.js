@@ -25,7 +25,7 @@ const arriveSilently = (p) => {
 const A = 'https://cdn.test/a.mp3';
 const B = 'https://cdn.test/b.mp3';
 
-function load(segments, passages = 3, { safari = false } = {}) {
+function load(segments, passages = 3, { safari = false, quietSamePlace = false } = {}) {
 	let clock = 0;
 	let timers = [];
 	const fetches = [];
@@ -48,6 +48,7 @@ function load(segments, passages = 3, { safari = false } = {}) {
 		get currentTime() { return this.time; },
 		set currentTime(t) {
 			seeks.push(t);
+			if (quietSamePlace && t === this.time) { return; } // A no-op: no seeking, no seeked.
 			Object.assign(this, { time: t, seeking: true, ended: false });
 			if (!safari || this.begun) { this.audible = t; }
 		},
@@ -692,8 +693,9 @@ test('choosing another passage of the same file while loadedmetadata is queued',
 	p.tap(0);
 	p.tap(1);
 	p.handlers.loadedmetadata();
-	assert.strictEqual(p.audio.currentTime, 50);
 	assert.strictEqual(p.label(1), 'loading 1', 'the new place is not heard yet');
+	p.ready(); // Playback begins: the seek to the latest choice, then it lands.
+	assert.deepStrictEqual([p.seeks.at(-1), p.audio.currentTime, p.label(1)], [50, 50, 'pause 1']);
 });
 
 test('a media error delivered before the pause event does not restart playback', async () => {
@@ -991,3 +993,57 @@ test('Safari: the lock screen resuming a start that is not yet in place still se
 	assert.deepStrictEqual([p.audio.audible, p.audio.muted, p.shows(0)], [192.95, false, 'playing']);
 	assert.ok(Math.min(...p.heard) >= 192.95);
 });
+
+// PR #400 review (Codex, on 2217fa7): two cases the first Safari fixtures missed.
+
+test('Safari: a switch within the file after metadata but before playback begins still seeks after playing', async () => {
+	const p = load([slice(0, A, 10, 20), slice(1, A, 244.65, 250)], 2, { safari: true });
+	p.tap(0);
+	p.fetches[0].ok();
+	await settle();
+	p.audio.readyState = 4;
+	p.handlers.loadedmetadata(); // Ready; playback has not begun.
+	p.tap(1); // Rapid switch: the newest target must wait for 'playing'.
+	assert.deepStrictEqual([p.seeks.length, p.audio.muted], [0, true], 'no seek that Safari would report and not sound');
+	p.ready();
+	assert.deepStrictEqual([p.seeks, p.audio.audible, p.audio.muted, p.shows(1)], [[244.65], 244.65, false, 'playing']);
+	assert.ok(p.heard.length > 0 && Math.min(...p.heard) >= 244.65, 'never heard from the start of the chapter');
+});
+
+test('Safari: three quick switches before playback begins end at the last one', async () => {
+	const p = load([slice(0, A, 10, 20), slice(1, A, 100, 110), slice(2, A, 244.65, 250)], 3, { safari: true });
+	p.tap(0);
+	p.fetches[0].ok();
+	await settle();
+	p.audio.readyState = 4;
+	p.handlers.loadedmetadata();
+	p.tap(1);
+	p.tap(2);
+	p.ready();
+	assert.deepStrictEqual([p.seeks, p.audio.audible, p.audio.muted, p.shows(2)], [[244.65], 244.65, false, 'playing']);
+});
+
+// A browser that, asked to seek to where it already says it is, does nothing
+// and sends no 'seeked'. The source may be at the place (reported = heard) or
+// may only say so (the Safari failure), so the report cannot unmute it.
+for (const [what, audibleAtStart] of [['already at the place', 192.95], ['reporting the place but sounding from the start', 0]]) {
+	test(`Safari: a start seek that would be to the reported place still lands (${what})`, async () => {
+		const p = load([slice(0, A, 192.95, 244.65)], 1, { safari: true, quietSamePlace: true });
+		p.tap(0);
+		p.fetches[0].ok();
+		await settle();
+		p.audio.readyState = 4;
+		p.handlers.loadedmetadata();
+		Object.assign(p.audio, { time: 192.95, audible: audibleAtStart }); // The element already says verse 29.
+		p.audio.begun = true;
+		p.handlers.playing();
+		assert.strictEqual(p.audio.muted, true, 'the report alone does not unmute');
+		p.ready();
+		p.handlers.playing();
+		assert.deepStrictEqual([p.audio.muted, p.shows(0), p.fetches.length], [false, 'playing', 1]);
+		assert.ok(Math.abs(p.audio.audible - 192.95) < 0.01, `heard from ${p.audio.audible}`);
+		assert.strictEqual(p.seeks.length, 1, 'still one seek');
+		p.run(20000);
+		assert.deepStrictEqual([p.fetches.length, p.audio.paused, p.statuses[0].textContent], [1, false, ''], 'the watchdog never had to act');
+	});
+}

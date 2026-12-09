@@ -56,6 +56,7 @@
 		let loadedUrl = null; // The chapter file in the audio element; null while links are looked up.
 		let pendingSeek = null; // Where to read from, until the seek to it has been made and has landed.
 		let asked = false; // The one seek to pendingSeek has been made, after playing began.
+		let begun = false; // The file in the element has played. Before that Safari reports a seek without sounding it.
 		let endTimer = null;
 		let retried = false;
 		let intent = 0; // Grows with every choice: a tap, or pause and play from outside the page.
@@ -189,8 +190,9 @@
 			passage = slice.passage;
 			say( '' );
 			if ( loadedUrl === slice.url && ! audio.error ) {
-				if ( audio.readyState === 0 ) {
-					pendingSeek = time;
+				if ( audio.readyState === 0 || ! begun ) {
+					// Not playing yet: the newest place waits for the seek that follows 'playing'.
+					pendingSeek = time > 0 || audio.readyState === 0 ? time : null;
 					asked = false;
 					audio.muted = time > 0;
 				} else {
@@ -206,6 +208,7 @@
 				loadedUrl = slice.url;
 				pendingSeek = time;
 				asked = false;
+				begun = false;
 				audio.muted = time > 0; // Silent until the seek has happened.
 				seekBusy = false; // A new file drops any seek: no seeked will come.
 				// No #t= link: iPhone Safari then reports the wanted time while sounding from the start.
@@ -335,6 +338,7 @@
 				audio.muted = false;
 				seekBusy = false;
 				asked = false;
+				begun = false;
 				audio.src = silence();
 				audio.play().catch( () => {} );
 				fetchAndPlay( i, slice, at );
@@ -403,7 +407,10 @@
 				&& ! audio.paused && loadedUrl !== null && audio.readyState > 0 ) {
 				asked = true;
 				seekBusy = true;
-				audio.currentTime = pendingSeek;
+				// A seek to where the element already says it is may be dropped, with no
+				// 'seeked' to unmute on, or be only reported (the original Safari failure).
+				// A millisecond on makes it a real seek.
+				audio.currentTime = Math.abs( audio.currentTime - pendingSeek ) < 0.001 ? pendingSeek + 0.001 : pendingSeek;
 			}
 		}
 
@@ -459,6 +466,7 @@
 			if ( audio.paused ) {
 				return;
 			}
+			begun = begun || ( loadedUrl !== null && audio.readyState > 0 );
 			if ( state === 'idle' || ( state === 'paused' && loadedUrl === null ) ) {
 				audio.pause(); // A media key after the end must not read on past the passage.
 			} else if ( state === 'paused' ) {

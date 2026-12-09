@@ -555,7 +555,7 @@ function jlife_scripture_audio_info( $audio ) {
  * pages that print that handle print it too). Only called when audio is on.
  */
 function jlife_scripture_audio_enqueue() {
-	wp_enqueue_script( 'jlife-scripture-audio', plugins_url( 'assets/audio.js', JLIFE_SCRIPTURE_FILE ), array(), '0.1.4', true );
+	wp_enqueue_script( 'jlife-scripture-audio', plugins_url( 'assets/audio.js', JLIFE_SCRIPTURE_FILE ), array(), '0.1.5', true );
 	if ( ! wp_styles()->get_data( 'jlife-scripture', 'after' ) ) {
 		wp_add_inline_style( 'jlife-scripture', (string) file_get_contents( dirname( JLIFE_SCRIPTURE_FILE ) . '/assets/audio.css' ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- the plugin's own stylesheet.
 	}
