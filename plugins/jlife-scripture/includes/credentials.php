@@ -289,9 +289,12 @@ function jlife_scripture_credential_migrate() {
 	if ( $busy || get_option( JLIFE_SCRIPTURE_CREDENTIAL_MOVED ) ) {
 		return;
 	}
+	$old = jlife_scripture_audio_saved();
+	if ( 'none' === $old['state'] ) {
+		return; // Nothing to move, and nothing written on a page view.
+	}
 	$busy = true;
-	$old  = jlife_scripture_audio_saved();
-	$done = 'none' === $old['state'];
+	$done = false;
 	if ( 'ok' === $old['state'] ) {
 		$done = '' === $old['key'] || false !== get_option( jlife_scripture_credential_option( 'biblebrain' ), false )
 			|| jlife_scripture_credential_store( 'biblebrain', $old['key'] );
@@ -326,8 +329,8 @@ function jlife_scripture_credential_meta( $provider ) {
  * @param array  $changes  Fields to set.
  */
 function jlife_scripture_credential_note( $provider, array $changes ) {
-	$all = get_option( JLIFE_SCRIPTURE_CREDENTIAL_META, array() );
-	$all = is_array( $all ) ? $all : array();
+	$all              = get_option( JLIFE_SCRIPTURE_CREDENTIAL_META, array() );
+	$all              = is_array( $all ) ? $all : array();
 	$all[ $provider ] = array_merge( jlife_scripture_credential_meta( $provider ), $changes );
 	update_option( JLIFE_SCRIPTURE_CREDENTIAL_META, $all, false );
 }

@@ -67,6 +67,7 @@ class Test_Credentials extends Jlife_Scripture_TestCase {
 					'url'     => $url,
 					'headers' => (array) ( $args['headers'] ?? array() ),
 				);
+
 				$body = false !== strpos( $url, 'rest.api.bible' )
 					? '{"data":{"name":"Made-up Bible","abbreviation":"MUB","language":{"id":"eng"}}}'
 					: '{"copyright":{"copyright":"Notice"},"data":[]}';
@@ -137,7 +138,8 @@ class Test_Credentials extends Jlife_Scripture_TestCase {
 	 */
 	private function assert_no_key( $text, $why ) {
 		foreach ( $this->keys as $key ) {
-			for ( $i = 0; $i + 8 <= strlen( $key ); $i++ ) {
+			$last = strlen( $key ) - 8;
+			for ( $i = 0; $i <= $last; $i++ ) {
 				$this->assertStringNotContainsString( substr( $key, $i, 8 ), $text, $why );
 			}
 		}
@@ -333,6 +335,7 @@ class Test_Credentials extends Jlife_Scripture_TestCase {
 			}
 			$this->assertSame( 3, substr_count( jlife_scripture_credentials_admin_section( '' ), 'cannot be read here' ), $why );
 		};
+
 		$address = static fn() => 'https://copy.example.test';
 		add_filter( 'pre_option_home', $address );
 		$unusable( 'address' );
