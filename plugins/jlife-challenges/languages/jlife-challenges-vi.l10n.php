@@ -843,6 +843,7 @@ return array(
 		'Remove my visibility in this group' => 'Ẩn tên tôi khỏi danh sách nhóm này',
 		'Remove my visibility in all my groups on this site' => 'Ẩn tên tôi khỏi danh sách tất cả các nhóm của tôi trên trang này',
 		'More roster visibility choices' => 'Thêm lựa chọn hiển thị tên trong danh sách nhóm',
+		'Could not read the groups for this campaign.' => 'Không thể đọc danh sách nhóm của chiến dịch này.',
 		'Roster visibility updated.' => 'Đã cập nhật cách hiển thị tên trong danh sách nhóm.',
 		// My Group jump links (#323 item 2). Wording approved by the owner.
 		'Join with an invitation code' => 'Tham gia bằng mã tự mời nhóm',

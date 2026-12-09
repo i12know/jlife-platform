@@ -32,30 +32,36 @@ function jlife_challenges_roster_option_key() {
 }
 
 /**
- * Update one preference record without replacing a concurrent stored change.
+ * Serialize roster preference writes, including the first write to usermeta.
  *
  * @param int      $user_id Participant.
  * @param callable $change Update to apply to the latest record.
  * @return bool
  */
 function jlife_challenges_update_roster_preferences( $user_id, callable $change ) {
-	$key = jlife_challenges_roster_option_key();
-	for ( $attempt = 0; $attempt < 3; ++$attempt ) {
+	global $wpdb;
+	$key  = jlife_challenges_roster_option_key();
+	$lock = hash( 'sha256', DB_NAME . ':' . $wpdb->usermeta . ':' . $key . ':' . $user_id );
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- serialize this preference record across requests on the database server.
+	if ( '1' !== (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 2)', $lock ) ) ) {
+		return false;
+	}
+	try {
+		// A request may have cached an absent or older record before obtaining the lock.
+		wp_cache_delete( $user_id, 'user_meta' );
 		$raw  = get_user_meta( $user_id, $key, true );
 		$old  = jlife_challenges_roster_preferences( $raw );
 		$next = $change( $old );
 		if ( $next === $old ) {
 			return true;
 		}
-		$saved = metadata_exists( 'user', $user_id, $key )
+		return (bool) ( metadata_exists( 'user', $user_id, $key )
 			? update_user_meta( $user_id, $key, $next, $raw )
-			: add_user_meta( $user_id, $key, $next, true );
-		if ( $saved ) {
-			return true;
-		}
-		wp_cache_delete( $user_id, 'user_meta' );
+			: add_user_meta( $user_id, $key, $next, true ) );
+	} finally {
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- release the lock on the same database connection.
+		$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock ) );
 	}
-	return false;
 }
 
 /**
@@ -126,22 +132,43 @@ function jlife_challenges_roster_source_group( $campaign_id, $group_id ) {
 }
 
 /**
+ * Find active destination members whose enrollment was joined to this exact
+ * group by rollover. The audit records survive later source-group changes.
+ *
+ * @param int $campaign_id Destination campaign.
+ * @param int $group_id Destination group.
+ * @return int[]|WP_Error Carried participant IDs, or a failed lookup.
+ */
+function jlife_challenges_roster_carried_users( $campaign_id, $group_id ) {
+	global $wpdb;
+	$a = jlife_challenges_table( 'audit_log' );
+	$m = jlife_challenges_table( 'group_members' );
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- site-local tables; destination identifiers are prepared.
+	$rows = $wpdb->get_results( $wpdb->prepare( "SELECT m.user_id, a.detail FROM {$m} m JOIN {$a} a ON a.object_id = m.enrollment_id AND a.campaign_id = m.campaign_id AND a.object_type = 'enrollment' AND a.action = 'group_joined' WHERE m.campaign_id = %d AND m.group_id = %d AND m.status = 'active'", $campaign_id, $group_id ), ARRAY_A );
+	if ( '' !== $wpdb->last_error ) {
+		return jlife_challenges_denied();
+	}
+	$users = array();
+	foreach ( (array) $rows as $row ) {
+		$detail = json_decode( (string) $row['detail'], true );
+		if ( 'rollover' === ( $detail['source'] ?? '' ) && (int) ( $detail['group_id'] ?? 0 ) === $group_id ) {
+			$users[] = (int) $row['user_id'];
+		}
+	}
+	return $users;
+}
+
+/**
  * Determine roster eligibility after the caller verifies active group membership.
  *
  * @param int $user_id Participant.
  * @param int $group_id Current group.
- * @param int $source_group Mapped Practice group, if any.
+ * @param int $source_group Practice group for a verified carried member, or zero.
  * @return string 'explicit', 'participation', or '' when names are withheld.
  */
 function jlife_challenges_roster_eligible( $user_id, $group_id, $source_group ) {
-	$prefs = jlife_challenges_roster_preferences( get_user_meta( $user_id, jlife_challenges_roster_option_key(), true ) );
-	$group = $prefs['groups'][ $group_id ] ?? '';
-	$prior = $source_group && ( isset( $prefs['groups'][ $source_group ] ) || isset( $prefs['participated'][ $source_group ] ) )
-		? jlife_challenges_get_membership( $source_group, $user_id )
-		: null;
-	if ( ! $prior || 'active' !== $prior['status'] ) {
-		$source_group = 0;
-	}
+	$prefs  = jlife_challenges_roster_preferences( get_user_meta( $user_id, jlife_challenges_roster_option_key(), true ) );
+	$group  = $prefs['groups'][ $group_id ] ?? '';
 	$choice = '' !== $group ? $group : ( $prefs['groups'][ $source_group ] ?? $prefs['site'] );
 	if ( 'withdraw' === $choice || JLIFE_CHALLENGES_ROSTER_VERSION === $choice ) {
 		return 'withdraw' === $choice ? '' : 'explicit';

@@ -368,6 +368,40 @@ class Test_Rollover_Groups extends JLife_Challenges_TestCase {
 	}
 
 	/**
+	 * Roster inheritance follows actual carried joins, not Practice membership.
+	 */
+	public function test_roster_uses_the_actual_rollover_join_for_inheritance() {
+		$actor   = $this->u['organizer'];
+		$source  = (int) $this->pg['friday']['id'];
+		$carried = $this->p['starter'];
+		$omitted = $this->p['multi'];
+		$v       = JLIFE_CHALLENGES_ROSTER_VERSION;
+		update_user_meta( $carried, 'first_name', 'Carried Cedar' );
+		update_user_meta( $omitted, 'first_name', 'Omitted Fern' );
+		$this->assertTrue( jlife_challenges_set_roster_choice( $carried, $source, 'agree_site', $v ) );
+		$this->assertTrue( jlife_challenges_set_roster_choice( $carried, $source, 'remove_group', '' ) );
+		$this->assertTrue( jlife_challenges_set_roster_choice( $omitted, $source, 'agree_group', $v ) );
+		$this->assertTrue( jlife_challenges_record_roster_participation( $omitted, $source ) );
+		$this->write_plan();
+		$key = $this->key_of( 'friday' );
+		$this->replace_rows( array_values( array_filter( $this->plan_rows(), static fn( $r ) => $r['group_key'] !== $key || (int) $r['user_id'] !== $omitted ) ) );
+		$result = jlife_challenges_rollover_groups_execute( $actor, $this->pilot, $this->official, $this->plan );
+		$this->assertIsArray( $result );
+		$this->assertSame( 0, $result['membership_errors'] );
+		$dest = $this->official_groups()['Friday Friends'];
+		$this->assertIsInt( jlife_challenges_join_with_code( $omitted, $this->pg['friday']['invite_code'], 'adult' ) );
+		$this->assertSame( 'active', jlife_challenges_get_membership( $source, $omitted )['status'] );
+		$this->assertNotContains( $omitted, jlife_challenges_roster_carried_users( $this->official, $dest ) );
+		$this->assertSame( array(), jlife_challenges_group_roster( $omitted, $this->official, $dest )['roster'] );
+
+		$this->assertTrue( jlife_challenges_remove_member( $actor, $this->pilot, $carried ) );
+		$this->assertContains( $carried, jlife_challenges_roster_carried_users( $this->official, $dest ) );
+		$this->assertSame( '', jlife_challenges_roster_eligible( $carried, $dest, $source ) );
+		$this->assertTrue( jlife_challenges_set_roster_choice( $omitted, $dest, 'agree_group', $v ) );
+		$this->assertSame( array( 'Omitted Fern' ), array_column( jlife_challenges_group_roster( $omitted, $this->official, $dest )['roster'], 'name' ) );
+	}
+
+	/**
 	 * A second execute with the same plan adds nothing and issues no new code.
 	 */
 	public function test_rerun_adds_nothing() {
