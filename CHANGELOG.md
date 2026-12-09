@@ -9,6 +9,7 @@ The format follows the spirit of [Keep a Changelog](https://keepachangelog.com/e
 ## Unreleased
 
 ### Changed
+- **Scripture audio: iPhone Safari starts a verse range at the verse, not the chapter** (#399, follow-up to #289). Safari reported the wanted place from a start-time link while the sound began at the chapter start; pause and resume corrected it. The player no longer uses the link: once playback has begun it makes one explicit seek to the range, silent, and unmutes when that seek has landed. First tap, passage switching, progression, lock screen and the 15-second stall watch are unchanged. Fixtures model the observed Safari behavior; a real iPhone check is still required.
 - **Invitations and reminder choices continue into the Marathon** (#183, owner decision of 2026-12-07; replaces "new codes" in #182 and "ask again" in #181). No schema change. Design doc §3d; the runbook has one short changeover window.
   - **Invitations:** `rollover-groups --execute` gives each Marathon group its practice group's valid code, so links already sent keep working and members can still share them. Revoked and early-expired codes stay dead, a later reset wins, and an old code never opens the practice group. Execute now needs the practice closed.
   - **Reminders:** `campaign rollover --execute` carries each choice with its original dates, language and wording version; an opt-in without clear recorded consent is asked again. An unsubscribe link in an old practice email also stops Marathon reminders.
