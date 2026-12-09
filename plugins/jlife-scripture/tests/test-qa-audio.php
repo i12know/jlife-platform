@@ -190,8 +190,7 @@ class Test_Qa_Audio extends Jlife_Scripture_TestCase {
 		$cases = array(
 			'good'      => array( $live, 0600, false, array( 5 ) ),
 			'marker'    => array( array( 'key' => 'MARKER-x' ) + $live, 0600, false, array() ),
-			'padded'    => array( array( 'key' => " 	" . self::MADEUP . "
-" ) + $live, 0600, false, array( 5 ) ),
+			'padded'    => array( array( 'key' => " \t" . self::MADEUP . "\r\n" ) + $live, 0600, false, array( 5 ) ),
 			'not live'  => array( array( 'live' => false ) + $live, 0600, false, array() ),
 			'past'      => array( array( 'until' => gmdate( 'c', time() - 5 ) ) + $live, 0600, false, array() ),
 			'readable'  => array( $live, 0644, false, array() ),
@@ -213,9 +212,7 @@ class Test_Qa_Audio extends Jlife_Scripture_TestCase {
 	 * even for a caller that brings its own key.
 	 */
 	public function test_live_needs_a_real_key() {
-		foreach ( array( '', ' ', "	
-", " ", ' MARKER-x', "
-MARKER-x ", " MARKER-x", 'marker-x', 'two words' ) as $key ) {
+		foreach ( array( '', ' ', "\t\r\n", "\u{00A0}", ' MARKER-x', "\nMARKER-x ", "\u{00A0}MARKER-x", 'marker-x', 'two words' ) as $key ) {
 			remove_all_filters( 'jlife_scripture_audio_users' );
 			remove_all_filters( 'jlife_scripture_audio_key' );
 			remove_all_filters( 'pre_http_request' );

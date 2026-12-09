@@ -10,11 +10,11 @@
  * - bible.php   a temporary copy of the API.Bible key file, for the NLT text
  *
  * Audio is on for the one tester in two cases only: the synthetic fixture is
- * active, or the fixture is gone, "live" is true and the key is a real one. "live" needs the owner's
- * separate GO. It offers two recordings: NLT her.BIBLE, and for Kinh Thánh 1925
- * the Vietnamese Old Version, which the owner chose for this evaluation on
- * 2026-12-08 and which stays off in data/audio-editions.json. Otherwise Bible
- * Brain is blocked.
+ * active, or the fixture is gone, "live" is true and the key is a real one (not
+ * blank, not a marker). "live" needs the owner's separate GO. It offers two
+ * recordings: NLT her.BIBLE, and for Kinh Thánh 1925 the Vietnamese Old Version,
+ * which the owner chose for this evaluation on 2026-12-08 and which stays off in
+ * data/audio-editions.json. Otherwise Bible Brain is blocked.
  *
  * @package jlife-scripture
  */
