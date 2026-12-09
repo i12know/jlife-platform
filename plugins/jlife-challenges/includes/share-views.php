@@ -240,17 +240,18 @@ function jlife_challenges_group_view( $user_id, $group_id = 0 ) {
 		$role = $g['selected'] ? $g['role'] : $role;
 	}
 	return array(
-		'state'      => 'ok',
-		'campaign'   => $campaign,
-		'groups'     => $groups,
-		'group_id'   => $chosen,
-		'group_name' => $group ? (string) $group['name'] : '',
-		'role'       => $role,
-		'user_id'    => (int) $user_id, // The starter's invite section reads with this viewer (#330 PR 2).
-		'can_start'  => jlife_challenges_can_start_group( $user_id ),
-		'start_note' => jlife_challenges_start_note( $user_id ),
-		'posts'      => $feed,
-	) + jlife_challenges_group_roster( (int) $user_id, (int) $campaign['id'], $chosen );
+		'state'        => 'ok',
+		'campaign'     => $campaign,
+		'groups'       => $groups,
+		'group_id'     => $chosen,
+		'group_name'   => $group ? (string) $group['name'] : '',
+		'role'         => $role,
+		'user_id'      => (int) $user_id, // The starter's invite section reads with this viewer (#330 PR 2).
+		'can_start'    => jlife_challenges_can_start_group( $user_id ),
+		'start_note'   => jlife_challenges_start_note( $user_id ),
+		'posts'        => $feed,
+		'member_count' => jlife_challenges_active_member_count( $chosen ),
+	);
 }
 
 /**

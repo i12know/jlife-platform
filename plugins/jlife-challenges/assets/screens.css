@@ -15,18 +15,20 @@ h1{font-size:1.5rem;margin:.5rem 0}h2{font-size:1.25rem;margin:.25rem 0 .5rem}h3
 /* Keep name, roster count and invitation on one line when there is room. */
 .jl-group-head{display:grid;grid-template-columns:minmax(0,max-content) auto;justify-content:start;align-items:start;column-gap:.5rem;margin:.5rem 0 0;color:var(--muted)}
 .jl-group-roster{min-width:0}
-.jl-group-roster>summary{display:grid;grid-template-columns:minmax(0,max-content) auto auto;align-items:center;gap:0 .35rem;min-height:2.75rem;padding:.6rem 0;list-style:none;cursor:pointer}
+.jl-group-roster>summary{display:grid;grid-template-columns:minmax(0,max-content) auto;align-items:center;gap:0 .35rem;min-height:2.75rem;padding:.6rem 0;list-style:none;cursor:pointer}
 .jl-group-roster>summary::-webkit-details-marker{display:none}
 .jl-group-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.jl-group-roster[open]>summary{display:flex;flex-wrap:wrap}
 .jl-group-roster[open] .jl-group-name{white-space:normal;overflow-wrap:anywhere}
 .jl-group-head .jl-member-count{white-space:normal}
-.jl-roster-chevron{width:.4em;height:.4em;border:solid currentColor;border-width:0 2px 2px 0;transform:translateY(-.1em) rotate(45deg)}
-.jl-group-roster[open] .jl-roster-chevron{transform:translateY(.1em) rotate(225deg)}
+.jl-group-roster[open] .jl-member-count{flex:none;max-width:100%}
+.jl-member-count::after{content:"";display:inline-block;width:.4em;height:.4em;margin-inline-start:.55em;border:solid currentColor;border-width:0 2px 2px 0;transform:translateY(-.1em) rotate(45deg)}
+.jl-group-roster[open] .jl-member-count::after{transform:translateY(.1em) rotate(225deg)}
 .jl-roster-list{contain:inline-size;overflow-wrap:anywhere;color:var(--ink)}
 .jl-roster-list ul{margin:.15rem 0 .5rem;padding-inline-start:1.4rem}
 .jl-roster-list p{margin:.15rem 0 .5rem;color:var(--muted)}
 .jl-roster-agreement{display:block;margin:.75rem 0}
-@media (max-width:16em){.jl-group-head{grid-template-columns:minmax(0,1fr)}.jl-group-roster>summary{grid-template-columns:minmax(0,1fr) auto auto}}
+@media (max-width:16em){.jl-group-head{grid-template-columns:minmax(0,1fr)}.jl-group-roster>summary{grid-template-columns:minmax(0,1fr) auto}}
 .jl-invite-icon{flex:none;display:inline-flex;align-items:center;justify-content:center;width:2.75rem;height:2.75rem;border:1px solid var(--line);border-radius:.6rem;background:var(--soft);color:var(--accent)}
 .jl-invite-icon svg{width:1.5rem;height:1.5rem}
 .jl-group-roster>summary:focus-visible,.jl-invite-icon:focus-visible{outline:3px solid var(--accent);outline-offset:2px}

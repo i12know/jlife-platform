@@ -477,8 +477,11 @@ function jlife_challenges_group_head_html( $view, $has_invite ) {
 	$name = (string) $view['group_name'];
 	return '<div class="jl-group-head"><details class="jl-group-roster"><summary><span class="jl-group-name" title="' . esc_attr( $name ) . '">' . esc_html( $name ) . '</span>'
 		. jlife_challenges_member_count_html( (int) $view['member_count'] )
-		. '<span class="jl-roster-chevron" aria-hidden="true"></span></summary>'
-		. jlife_challenges_group_roster_html( $view ) . '</details>' . $icon . '</div>';
+		. '</summary>'
+		. '<div class="jl-roster-list" data-roster-url="' . esc_url( add_query_arg( '_locale', 'user', rest_url( 'jlife/v1/group/roster' ) ) ) . '" data-roster-nonce="' . esc_attr( wp_create_nonce( 'wp_rest' ) ) . '" data-roster-campaign="' . (int) $view['campaign']['id'] . '" data-roster-group="' . (int) $view['group_id'] . '">'
+		. '<p data-roster-loading role="status" hidden>' . esc_html__( 'Loading group members…', 'jlife-challenges' ) . '</p>'
+		. '<p data-roster-status role="status">' . esc_html__( 'Group member names are unavailable. Close and reopen the list to try again.', 'jlife-challenges' ) . '</p><div data-roster-names></div></div>'
+		. '</details>' . $icon . '</div>';
 }
 
 /**
@@ -502,7 +505,7 @@ function jlife_challenges_group_roster_html( $view ) {
 		/* translators: %d: Count of group members whose names are not displayed. */
 		$html .= '<p>' . esc_html( sprintf( _n( '%d additional member not displayed', '%d additional members not displayed', $missing, 'jlife-challenges' ), $missing ) ) . '</p>';
 	}
-	return '<div class="jl-roster-list">' . $html . '</div>';
+	return $html;
 }
 
 /**
@@ -779,9 +782,18 @@ function jlife_challenges_group_body( $view, $error = '', $joined = '', $more = 
  * @return string Escaped HTML, with its leading space.
  */
 function jlife_challenges_member_count_html( $count ) {
+	return ' <span class="jl-member-count">' . esc_html( jlife_challenges_member_count_label( $count ) ) . '</span>';
+}
+
+/**
+ * Localized count shared by the page and the fresh roster response.
+ *
+ * @param int $count Active members, the viewer included.
+ * @return string Plain text.
+ */
+function jlife_challenges_member_count_label( $count ) {
 	/* translators: %d: number of people in the group. */
-	$label = sprintf( _n( '(%d member)', '(%d members)', $count, 'jlife-challenges' ), $count );
-	return ' <span class="jl-member-count">' . esc_html( $label ) . '</span>';
+	return sprintf( _n( '(%d member)', '(%d members)', $count, 'jlife-challenges' ), $count );
 }
 
 /**
@@ -1056,7 +1068,7 @@ function jlife_challenges_screen_group() {
 		'done'        => ( 'ok' === $rpt ? jlife_challenges_report_notice( $rpt ) : '' ) . ( $fresh ? __( 'New invitation code made. Links and codes you sent before no longer work.', 'jlife-challenges' ) : '' ),
 		'start_name'  => $managed['start_name'],
 	);
-	jlife_challenges_send_page( __( 'My Group', 'jlife-challenges' ), jlife_challenges_group_body( $view, $error, $joined, $more ), 'group' );
+	jlife_challenges_send_page( __( 'My Group', 'jlife-challenges' ), jlife_challenges_group_body( $view, $error, $joined, $more ), 'group', 'ok' === $view['state'] ? 'roster' : '' );
 }
 
 /**

@@ -239,7 +239,7 @@ Unknown campaign, group or entry → **denied, indistinguishable from "not found
 
 ### 4.1 My Group roster and agreement (#394)
 
-The [owner-approved policy](https://github.com/i12know/jlife-platform/issues/394#issuecomment-7535150308) permits a named roster for the selected group. The member count is the total active membership. The roster shows the authorized subset of that same set, with a neutral count of entries withheld. The roster is closed by default, and the server applies every rule before including names in HTML. My Group is private and sent with no-store headers.
+The [owner-approved policy](https://github.com/i12know/jlife-platform/issues/394#issuecomment-7535150308) permits a named roster for the selected group. The member count is the total active membership. The roster shows the authorized subset of that same set, with a neutral count of entries withheld. My Group is private and sent with no-store headers. The page contains the count and a closed disclosure without any roster names. Opening it makes a same-origin, nonce-checked POST to `/jlife/v1/group/roster` for the selected group and campaign. This read-only route applies the existing membership gate and current name permissions and sends a private, no-store response. The disclosure removes names synchronously on page hide, tab hide, close, or loss of connectivity. Restoring an open disclosure from browser history requires a fresh authorized response. Without JavaScript or a successful fresh response, the count and the rest of My Group are available and names stay hidden.
 
 | Actor or subject | Roster rule |
 |---|---|
@@ -252,6 +252,8 @@ The [owner-approved policy](https://github.com/i12know/jlife-platform/issues/394
 The roster has its own versioned EN/VI agreement, scoped to group memberships on this site. The invitation and start confirmations present it before joining or starting a group. Existing members can give it from My Group without reopening participation consent or blocking their access to reading and private journals. Organizer-assisted and carried memberships never create agreement. D19 continues to govern reflection sharing separately. The roster never explains why an entry is withheld and does not show age, account identifiers, contact information, progress, or activity.
 
 Where the deployment requires guardian consent, the existing guardian record must be present and the site's user option `jlife_roster_guardian_<campaign_id>` must match the roster wording version. An authorized site operator with documented permission can maintain that option with the existing WP-CLI user option commands on the campaign site (no global option). Delete the option if permission is withdrawn. The existing reflection-sharing record alone never activates roster disclosure, and a different campaign's roster permission does not carry over.
+
+The participant agreement form records acceptance. A self-service withdrawal control has not been approved. Guardian withdrawal still prevents the next disclosure of that name. Update the already-published privacy notices in both languages before enabling the roster. Follow the [owner's privacy notice checklist](latoc-roster-privacy-notice.md).
 
 ### 4a. Share on save (#98, per group since #112): one checkbox per group
 

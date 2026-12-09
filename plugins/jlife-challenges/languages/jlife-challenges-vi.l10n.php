@@ -397,6 +397,8 @@ return array(
 		"%d additional member not displayed\0%d additional members not displayed" => 'Không hiển thị tên của %d thành viên khác',
 		'Your name in the group roster' => 'Tên của bạn trong danh sách nhóm',
 		'Save roster agreement' => 'Lưu đồng ý hiển thị tên',
+		'Loading group members…' => 'Đang tải danh sách thành viên…',
+		'Group member names are unavailable. Close and reopen the list to try again.' => 'Chưa thể hiển thị tên thành viên. Hãy đóng rồi mở lại danh sách để thử lại.',
 		'Please read and tick the group roster agreement to continue.' => 'Vui lòng đọc và đánh dấu vào ô đồng ý hiển thị tên để tiếp tục.',
 		'I agree that members of the groups I belong to on this site can see my first name and, if I started the group, my role as group starter, even if I have not shared a reflection. My reflections stay private unless I choose to share them.' => 'Tôi đồng ý cho các thành viên trong những nhóm tôi tham gia trên trang này thấy tên gọi của tôi và vai trò người lập nhóm (nếu tôi lập nhóm đó), ngay cả khi tôi chưa chia sẻ bài suy ngẫm. Các bài suy ngẫm của tôi vẫn riêng tư trừ khi tôi chọn chia sẻ.',
 		"%d day\0%d days" => '%d ngày',

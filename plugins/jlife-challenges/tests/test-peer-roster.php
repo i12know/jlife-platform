@@ -11,6 +11,37 @@
 class Test_Peer_Roster extends Jlife_Challenges_TestCase {
 
 	/**
+	 * Request the actual roster route with a nonce tied to the synthetic viewer.
+	 *
+	 * @param int  $viewer   Participant ID.
+	 * @param int  $group    Group ID.
+	 * @param int  $campaign Optional campaign override.
+	 * @param bool $nonce    Send a current nonce.
+	 * @return WP_REST_Response
+	 */
+	private function request_roster( $viewer, $group, $campaign = 0, $nonce = true ) {
+		$previous = get_current_user_id();
+		wp_set_current_user( $viewer );
+		try {
+			$request = new WP_REST_Request( 'POST', '/jlife/v1/group/roster' );
+			$request->set_body_params(
+				array(
+					'campaign_id' => $campaign ?: $this->campaign,
+					'group_id'    => $group,
+				)
+			);
+			if ( $nonce ) {
+				$request->set_header( 'X-WP-Nonce', wp_create_nonce( 'wp_rest' ) );
+			}
+			$server   = rest_get_server();
+			$response = $server->dispatch( $request );
+			return apply_filters( 'rest_post_dispatch', $response, $server, $request );
+		} finally {
+			wp_set_current_user( $previous );
+		}
+	}
+
+	/**
 	 * Legacy reflection consent does not disclose a name, even in collapsed markup.
 	 */
 	public function test_only_current_agreement_discloses_names_to_active_peers() {
@@ -24,22 +55,37 @@ class Test_Peer_Roster extends Jlife_Challenges_TestCase {
 
 		$view = jlife_challenges_group_view( $b, $group );
 		$this->assertSame( 2, $view['member_count'] );
-		$this->assertSame( array( 'Roster Ada' ), array_column( $view['roster'], 'name' ) );
-		$this->assertSame( array( false ), array_column( $view['roster'], 'starter' ) );
 		$html = jlife_challenges_group_body( $view );
 		$this->assertStringContainsString( '<details class="jl-group-roster">', $html );
-		$this->assertStringContainsString( '1 additional member not displayed', $html );
+		$this->assertStringNotContainsString( 'Roster Ada', $html, 'even already authorized names are absent from page HTML' );
 		$this->assertStringNotContainsString( 'Roster Beau', $html );
+		$fresh = $this->request_roster( $b, $group );
+		$this->assertSame( 200, $fresh->get_status() );
+		$this->assertSame( JLIFE_CHALLENGES_GROUP_CACHE_CONTROL, $fresh->get_headers()['Cache-Control'] );
+		$this->assertStringContainsString( '1 additional member not displayed', $fresh->get_data()['html'] );
+		$this->assertStringContainsString( 'Roster Ada', $fresh->get_data()['html'] );
+		$this->assertStringNotContainsString( 'Roster Beau', $fresh->get_data()['html'] );
 		$this->assertFalse( jlife_challenges_record_roster_agreement( $b, 'older-wording' ) );
 		$this->assertTrue( jlife_challenges_record_roster_agreement( $b, JLIFE_CHALLENGES_ROSTER_VERSION ) );
-		$this->assertSame( array( 'Roster Ada', 'Roster Beau' ), array_column( jlife_challenges_group_view( $a, $group )['roster'], 'name' ) );
+		$this->assertStringContainsString( 'Roster Beau', $this->request_roster( $a, $group )->get_data()['html'] );
 
 		foreach ( array( 0, $this->u['c'], $this->u['organizer'] ) as $viewer ) {
-			$this->assertArrayNotHasKey( 'roster', jlife_challenges_group_view( $viewer, $group ) );
+			$this->assert_roster_denied( $this->request_roster( $viewer, $group ) );
 		}
 		$this->assertTrue( jlife_challenges_leave_group( $b, $group ) );
-		$this->assertArrayNotHasKey( 'roster', jlife_challenges_group_view( $b, $group ) );
-		$this->assertSame( array( 'Roster Ada' ), array_column( jlife_challenges_group_view( $a, $group )['roster'], 'name' ) );
+		$this->assert_roster_denied( $this->request_roster( $b, $group ) );
+		$this->assertSame( '<ul><li>Roster Ada</li></ul>', $this->request_roster( $a, $group )->get_data()['html'] );
+	}
+
+	/**
+	 * Refused fragment requests cannot return name or role markup.
+	 *
+	 * @param WP_REST_Response $response Response to inspect.
+	 */
+	private function assert_roster_denied( WP_REST_Response $response ) {
+		$this->assertContains( $response->get_status(), array( 401, 403 ) );
+		$this->assertArrayNotHasKey( 'html', $response->get_data() );
+		$this->assertSame( JLIFE_CHALLENGES_GROUP_CACHE_CONTROL, $response->get_headers()['Cache-Control'] );
 	}
 
 	/**
@@ -51,16 +97,17 @@ class Test_Peer_Roster extends Jlife_Challenges_TestCase {
 		$actor = $this->u['organizer'];
 		$this->assertIsInt( jlife_challenges_enroll( $actor, $teen, $group, 'minor' ) );
 		$this->assertTrue( jlife_challenges_record_roster_agreement( $teen, JLIFE_CHALLENGES_ROSTER_VERSION ) );
-		$names = fn() => array_column( jlife_challenges_group_view( $this->u['a'], $group )['roster'], 'name' );
-		$this->assertContains( 'Roster Teen', $names(), 'D19 default relies on existing church consent' );
+		$names = fn() => $this->request_roster( $this->u['a'], $group )->get_data()['html'];
+		$this->assertStringContainsString( 'Roster Teen', $names(), 'D19 default relies on existing church consent' );
 		update_option( 'jlife_challenges_require_guardian_consent', '1' );
-		$this->assertNotContains( 'Roster Teen', $names() );
+		$this->assertStringNotContainsString( 'Roster Teen', $names() );
 		$this->assertTrue( jlife_challenges_record_guardian_consent( $actor, $this->campaign, $teen ) );
-		$this->assertNotContains( 'Roster Teen', $names(), 'reflection-sharing permission does not cover the roster' );
+		update_user_option( $teen, 'jlife_roster_guardian_' . ( $this->campaign + 1 ), JLIFE_CHALLENGES_ROSTER_VERSION );
+		$this->assertStringNotContainsString( 'Roster Teen', $names(), 'reflection-sharing permission and another campaign do not cover this roster' );
 		update_user_option( $teen, 'jlife_roster_guardian_' . $this->campaign, JLIFE_CHALLENGES_ROSTER_VERSION );
-		$this->assertContains( 'Roster Teen', $names() );
+		$this->assertStringContainsString( 'Roster Teen', $names() );
 		delete_user_option( $teen, 'jlife_roster_guardian_' . $this->campaign );
-		$this->assertNotContains( 'Roster Teen', $names() );
+		$this->assertStringNotContainsString( 'Roster Teen', $names() );
 		$this->assertSame( 3, jlife_challenges_group_view( $this->u['a'], $group )['member_count'] );
 	}
 
@@ -79,13 +126,94 @@ class Test_Peer_Roster extends Jlife_Challenges_TestCase {
 		jlife_challenges_record_roster_agreement( $member, JLIFE_CHALLENGES_ROSTER_VERSION );
 
 		$id   = (int) $group['id'];
-		$view = jlife_challenges_group_view( $member, $id );
-		$this->assertSame( jlife_challenges_group_view( $starter, $id )['roster'], $view['roster'] );
-		$this->assertSame( array( 'Roster Starter' ), array_column( $view['roster'], 'name' ) );
-		$this->assertSame( array( true ), array_column( $view['roster'], 'starter' ) );
-		$html = jlife_challenges_group_body( $view );
+		$html = $this->request_roster( $member, $id )->get_data()['html'];
+		$this->assertSame( $this->request_roster( $starter, $id )->get_data()['html'], $html );
 		$this->assertStringContainsString( 'Roster Starter <span>(Group starter)</span>', $html );
 		$this->assertStringNotContainsString( 'hidden@example.test', $html );
+	}
+
+	/**
+	 * Site-local agreement, selected group, and current enrollment determine what reaches the fragment.
+	 */
+	public function test_switching_groups_and_wrong_scope_never_reuse_names() {
+		global $wpdb;
+		$a = $this->u['a'];
+		$b = $this->u['b'];
+		$c = $this->u['c'];
+		$this->assertIsInt( jlife_challenges_enroll( $this->u['organizer'], $a, $this->g['g2'] ) );
+		jlife_challenges_record_roster_agreement( $c, JLIFE_CHALLENGES_ROSTER_VERSION );
+		update_user_meta( $b, 'jlife_roster_agreement', JLIFE_CHALLENGES_ROSTER_VERSION );
+		update_user_meta( $b, $wpdb->base_prefix . '999_jlife_roster_agreement', JLIFE_CHALLENGES_ROSTER_VERSION );
+		$this->assertStringNotContainsString( 'Bname', $this->request_roster( $a, $this->g['g1'] )->get_data()['html'] );
+		update_user_option( $b, 'jlife_roster_agreement', 'obsolete' );
+		$this->assertStringNotContainsString( 'Bname', $this->request_roster( $a, $this->g['g1'] )->get_data()['html'] );
+		jlife_challenges_record_roster_agreement( $b, JLIFE_CHALLENGES_ROSTER_VERSION );
+
+		$one = $this->request_roster( $a, $this->g['g1'] )->get_data()['html'];
+		$two = $this->request_roster( $a, $this->g['g2'] )->get_data()['html'];
+		$this->assertStringContainsString( 'Bname', $one );
+		$this->assertStringNotContainsString( 'Cname', $one );
+		$this->assertStringContainsString( 'Cname', $two );
+		$this->assertStringNotContainsString( 'Bname', $two );
+		$this->assert_roster_denied( $this->request_roster( $a, $this->g['g1'], $this->campaign + 1 ) );
+		$this->assert_roster_denied( $this->request_roster( $a, $this->g['g1'], 0, false ) );
+
+		$wpdb->update( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- inactive enrollment fixture.
+			jlife_challenges_table( 'enrollments' ),
+			array( 'status' => 'removed' ),
+			array(
+				'user_id'     => $b,
+				'campaign_id' => $this->campaign,
+			)
+		);
+		$this->assertStringNotContainsString( 'Bname', $this->request_roster( $a, $this->g['g1'] )->get_data()['html'] );
+		$this->assert_roster_denied( $this->request_roster( $b, $this->g['g1'] ) );
+		$this->assertNotWPError( jlife_challenges_disable_group( $this->u['organizer'], $this->g['g2'] ) );
+		$this->assert_roster_denied( $this->request_roster( $a, $this->g['g2'] ) );
+		$denied_page = jlife_challenges_group_body( jlife_challenges_group_view( $a, $this->g['g2'] ) );
+		$this->assertStringNotContainsString( 'Cname', $denied_page );
+		$this->assertStringNotContainsString( 'Group starter', $denied_page );
+		$this->assertStringNotContainsString( 'data-roster-url', $denied_page );
+	}
+
+	/**
+	 * The actual WordPress My Group request reaches the no-store header hook.
+	 */
+	public function test_my_group_route_sends_private_no_store() {
+		$observed = array();
+		$capture  = static function ( $headers ) use ( &$observed ) {
+			$observed = $headers;
+			return $headers;
+		};
+		add_filter( 'wp_headers', $capture, PHP_INT_MAX );
+		try {
+			$this->go_to( home_url( '/?jlife_screen=group' ) );
+			$this->assertSame( 'group', get_query_var( 'jlife_screen' ) );
+			$this->assertSame( JLIFE_CHALLENGES_GROUP_CACHE_CONTROL, $observed['Cache-Control'] );
+		} finally {
+			remove_filter( 'wp_headers', $capture, PHP_INT_MAX );
+		}
+	}
+
+	/**
+	 * Exercise a real alternate blog on the WordPress multisite runner.
+	 */
+	public function test_multisite_roster_agreement_does_not_follow_the_user_to_another_blog() {
+		if ( ! is_multisite() ) {
+			$this->markTestSkipped( 'Covered by the multisite roster CI step.' );
+		}
+		$subject = $this->u['b'];
+		$blog    = self::factory()->blog->create();
+		switch_to_blog( $blog );
+		try {
+			$this->assertTrue( jlife_challenges_record_roster_agreement( $subject, JLIFE_CHALLENGES_ROSTER_VERSION ) );
+		} finally {
+			restore_current_blog();
+		}
+		update_user_meta( $subject, 'jlife_roster_agreement', JLIFE_CHALLENGES_ROSTER_VERSION );
+		$html = $this->request_roster( $this->u['a'], $this->g['g1'] )->get_data()['html'];
+		$this->assertStringNotContainsString( 'Bname', $html );
+		$this->assertStringContainsString( '2 additional members not displayed', $html );
 	}
 
 	/**
@@ -106,6 +234,14 @@ class Test_Peer_Roster extends Jlife_Challenges_TestCase {
 			$this->assertNotSame( '', jlife_challenges_handle_manage_post( $user )['error'] );
 			$this->assertFalse( jlife_challenges_has_roster_agreement( $user ) );
 			$_POST['jl_group_id'] = (string) $this->g['g1'];
+			unset( $_POST['jl_roster_agree'] );
+			$this->assertNotSame( '', jlife_challenges_handle_manage_post( $user )['error'] );
+			$this->assertFalse( jlife_challenges_has_roster_agreement( $user ) );
+			$this->assertSame( $user, jlife_challenges_require_participant() );
+			$draft = jlife_challenges_save_draft( $user, $this->campaign, 'd001', 'Private journal despite no roster agreement' );
+			$this->assertIsInt( $draft );
+			$this->assertNotWPError( jlife_challenges_get_entry( $user, $draft ) );
+			$_POST['jl_roster_agree'] = JLIFE_CHALLENGES_ROSTER_VERSION;
 			$this->assertNotSame( '', jlife_challenges_handle_manage_post( $user )['redirect'] );
 			$this->assertTrue( jlife_challenges_has_roster_agreement( $user ) );
 		} finally {
