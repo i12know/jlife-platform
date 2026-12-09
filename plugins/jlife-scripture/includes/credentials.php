@@ -373,7 +373,7 @@ function jlife_scripture_credential_forget_apibible_holds() {
 	if ( ! function_exists( 'jlife_challenges_apibible_hold_key' ) ) {
 		return;
 	}
-	foreach ( jlife_scripture_registry()['versions'] ?? array() as $v ) {
+	foreach ( jlife_scripture_registry()['versions'] as $v ) {
 		if ( 'apibible' === ( $v['source'] ?? '' ) && '' !== (string) ( $v['source_id'] ?? '' ) ) {
 			delete_site_transient( jlife_challenges_apibible_hold_key( (string) $v['source_id'] ) );
 		}
@@ -453,7 +453,7 @@ function jlife_scripture_credential_test_apibible() {
 		return 'test_failed';
 	}
 	$pick = null;
-	foreach ( jlife_scripture_registry()['versions'] ?? array() as $v ) {
+	foreach ( jlife_scripture_registry()['versions'] as $v ) {
 		if ( 'apibible' === ( $v['source'] ?? '' ) && '' !== (string) ( $v['source_id'] ?? '' ) && ( null === $pick || ( ! empty( $v['enabled'] ) && empty( $pick['enabled'] ) ) ) ) {
 			$pick = $v;
 		}
