@@ -12,24 +12,46 @@ const vm = require('node:vm');
 
 const SOURCE = process.env.JLS_AUDIO_JS || path.join(__dirname, '..', '..', 'plugins', 'jlife-scripture', 'assets', 'audio.js');
 const settle = () => new Promise((resolve) => setImmediate(resolve));
+// The file is there and playback has begun, so the player has made its start
+// seek, and that has landed; but no sound ever follows.
+const arriveSilently = (p) => {
+	p.audio.readyState = 1;
+	p.handlers.loadedmetadata();
+	p.handlers.playing();
+	p.audio.seeking = false;
+	p.handlers.seeked();
+};
 
 const A = 'https://cdn.test/a.mp3';
 const B = 'https://cdn.test/b.mp3';
 
-function load(segments, passages = 3) {
+function load(segments, passages = 3, { safari = false, quietSamePlace = false } = {}) {
 	let clock = 0;
 	let timers = [];
 	const fetches = [];
 	const seeks = [];
+	const heard = [];
 	const plays = [];
 	const handlers = {};
 	const audio = {
 		readyState: 0, paused: true, ended: false, error: null, seeking: false, muted: false, time: 0, source: '',
+		// Where the sound really comes from, which only iPhone Safari (`safari`) can
+		// make differ from `time`: a #t= link reports its place without moving the
+		// sound, and a seek made before playback has begun is reported, not heard.
+		audible: 0, begun: false, fragment: null,
 		addEventListener(type, fn) { handlers[type] = fn; },
 		get src() { return this.source; },
-		set src(url) { Object.assign(this, { source: url, readyState: 0, time: 0, ended: false, error: null, seeking: false }); },
+		set src(url) {
+			const at = /#t=([\d.]+)$/.exec(url);
+			Object.assign(this, { source: url, readyState: 0, time: 0, audible: 0, begun: false, fragment: at ? Number(at[1]) : null, ended: false, error: null, seeking: false });
+		},
 		get currentTime() { return this.time; },
-		set currentTime(t) { seeks.push(t); Object.assign(this, { time: t, seeking: true, ended: false }); },
+		set currentTime(t) {
+			seeks.push(t);
+			if (quietSamePlace && t === this.time) { return; } // A no-op: no seeking, no seeked.
+			Object.assign(this, { time: t, seeking: true, ended: false });
+			if (!safari || this.begun) { this.audible = t; }
+		},
 		play() {
 			this.paused = false;
 			return new Promise((resolve, reject) => plays.push(reject));
@@ -82,17 +104,33 @@ function load(segments, passages = 3) {
 		tap: (i) => buttons[i].click(),
 		age: (ms) => { clock += ms; },
 		label: (i) => buttons[i].attributes['aria-label'],
-		// The browser has the file (or the seek) ready.
+		// The browser has the file (or the seek) ready: metadata, then playback
+		// begins (which is when the player makes its start seek), then the seek
+		// lands, and Safari sends 'playing' again after a seek.
 		ready() {
 			if (audio.readyState === 0) {
 				audio.readyState = 4;
+				if (safari && audio.fragment !== null) { audio.time = audio.fragment; } // Reported, not heard.
 				handlers.loadedmetadata();
+				page.hear();
+			}
+			if (!audio.paused) {
+				audio.begun = true;
+				handlers.playing();
+				page.hear();
 			}
 			if (audio.seeking) {
 				audio.seeking = false;
 				handlers.seeked();
+				page.hear();
+				if (!audio.paused) { handlers.playing(); }
 			}
-			if (!audio.paused) { handlers.playing(); }
+			page.hear();
+		},
+		// Every place the sound has come from while it could be heard.
+		heard,
+		hear() {
+			if (!audio.muted && !audio.paused && audio.begun && !audio.seeking) { heard.push(audio.audible); }
 		},
 		// Wall time passes; the reading moves with it unless stalled or paused.
 		run(ms, { stalled = false } = {}) {
@@ -100,6 +138,7 @@ function load(segments, passages = 3) {
 				clock += 10;
 				if (!stalled && !audio.paused && !audio.seeking && audio.readyState > 0) {
 					audio.time = Math.round((audio.time + 0.01) * 1000) / 1000;
+					if (audio.begun) { audio.audible = Math.round((audio.audible + 0.01) * 1000) / 1000; }
 				}
 				const due = timers.filter((t) => t.at <= clock);
 				timers = timers.filter((t) => t.at > clock);
@@ -281,10 +320,7 @@ test('a seek that lands but never plays is noticed within 15 seconds, and so is 
 	p.fetches[0].ok();
 	await settle();
 	// The file and the seek to verse 10 arrive; no sound ever follows.
-	p.audio.readyState = 1;
-	p.handlers.loadedmetadata();
-	p.audio.seeking = false;
-	p.handlers.seeked();
+	arriveSilently(p);
 	assert.deepStrictEqual([p.audio.currentTime, p.shows(0), p.label(0)], [10, 'waiting', 'loading 0']);
 	p.run(14900, { stalled: true });
 	assert.strictEqual(p.fetches.length, 1, 'not before 15 seconds');
@@ -292,10 +328,7 @@ test('a seek that lands but never plays is noticed within 15 seconds, and so is 
 	assert.strictEqual(p.fetches.length, 2, 'fresh links at 15 seconds, not 30');
 	p.fetches[1].ok();
 	await settle();
-	p.audio.readyState = 1;
-	p.handlers.loadedmetadata();
-	p.audio.seeking = false;
-	p.handlers.seeked();
+	arriveSilently(p);
 	p.run(15100, { stalled: true });
 	assert.deepStrictEqual([p.fetches.length, p.audio.paused, p.shows(0), p.statuses[0].textContent], [2, true, 'paused', 'failed']);
 	assert.strictEqual(p.label(0), 'resume 0');
@@ -351,7 +384,8 @@ test('Codex fixture: a silent start whose seek completes at 12 s still recovers 
 	p.fetches[0].ok();
 	await settle();
 	p.audio.readyState = 1;
-	p.handlers.loadedmetadata(); // Seeks to verse 10.
+	p.handlers.loadedmetadata();
+	p.handlers.playing(); // Seeks to verse 10.
 	p.run(12000, { stalled: true });
 	landed(p); // timeupdate at 10 s, then seeked; no sound follows.
 	p.run(2900, { stalled: true });
@@ -362,18 +396,19 @@ test('Codex fixture: a silent start whose seek completes at 12 s still recovers 
 	await settle();
 	p.audio.readyState = 1;
 	p.handlers.loadedmetadata();
+	p.handlers.playing();
 	p.run(12000, { stalled: true });
 	landed(p);
 	p.run(3100, { stalled: true });
 	assert.deepStrictEqual([p.fetches.length, p.audio.paused, p.statuses[0].textContent], [2, true, 'failed'], 'the retry is held to 15 s too');
 });
 
-test('a start-time link: the browser seeks by itself, seeking first, and that is not reading', async () => {
+test('a seek the browser makes by itself while loading: seeking first, and that is not reading', async () => {
 	const p = load([slice(0, A, 10, 60)]);
 	p.tap(0);
 	p.fetches[0].ok();
 	await settle();
-	// The #t= link: the browser moves to 10 itself, after loadedmetadata.
+	// The browser moves to 10 itself, after loadedmetadata (as a start-time link did).
 	Object.assign(p.audio, { readyState: 1, time: 10, seeking: true });
 	p.handlers.loadedmetadata();
 	p.handlers.seeking();
@@ -658,8 +693,9 @@ test('choosing another passage of the same file while loadedmetadata is queued',
 	p.tap(0);
 	p.tap(1);
 	p.handlers.loadedmetadata();
-	assert.strictEqual(p.audio.currentTime, 50);
 	assert.strictEqual(p.label(1), 'loading 1', 'the new place is not heard yet');
+	p.ready(); // Playback begins: the seek to the latest choice, then it lands.
+	assert.deepStrictEqual([p.seeks.at(-1), p.audio.currentTime, p.label(1)], [50, 50, 'pause 1']);
 });
 
 test('a media error delivered before the pause event does not restart playback', async () => {
@@ -817,3 +853,197 @@ test('with links too old: resume keeps the place, another passage starts at its 
 		assert.deepStrictEqual([p.audio.currentTime, p.label(0)], [want === 'place' ? at : want, choice ? 'listen 0' : 'pause 0']);
 	}
 });
+
+// iPhone Safari, first play of a verse range (#289; hosted QA, Day 11, John
+// 1:29-34): the recording began at verse 1, while currentTime said verse 29.
+// Pause and resume put it right. The fixtures below give the fake element
+// Safari's two observed habits (see `safari` in load()): a #t= link reports
+// its place without moving the sound, and a seek made before playback has begun
+// is reported, not heard. Position numbers alone cannot show this, so they
+// also check where the sound really comes from (`audible`) and that it was
+// never heard from anywhere else.
+const RANGES = { English: [192.95, 244.65], Vietnamese: [187.34, 238.85] };
+
+for (const [language, [start, end]] of Object.entries(RANGES)) {
+	test(`Safari, ${language}: the first tap plays from the start of the range, never from the start of the chapter`, async () => {
+		const p = load([slice(0, A, start, end)], 1, { safari: true });
+		p.tap(0);
+		p.fetches[0].ok();
+		await settle();
+		assert.ok(!p.audio.src.includes('#'), 'no start-time link: Safari would report it and ignore it');
+		// The file is there; nothing may be heard yet, and no seek has been made.
+		p.audio.readyState = 4;
+		p.handlers.loadedmetadata();
+		assert.deepStrictEqual([p.audio.muted, p.seeks.length], [true, 0]);
+		// Playback begins, silently, from the start of the file: now the seek.
+		p.audio.begun = true;
+		p.handlers.playing();
+		assert.deepStrictEqual([p.seeks, p.audio.muted, p.audio.seeking, p.shows(0)], [[start], true, true, 'waiting']);
+		// The seek lands: only now is there sound.
+		p.audio.seeking = false;
+		p.handlers.seeked();
+		p.handlers.playing(); // Safari sends it again after a seek.
+		p.hear();
+		assert.deepStrictEqual([p.audio.muted, p.shows(0), p.label(0), p.audio.audible], [false, 'playing', 'pause 0', start]);
+		assert.strictEqual(p.seeks.length, 1, 'one seek, and no loop');
+		p.run(2000);
+		assert.ok(p.heard.length > 0 && Math.min(...p.heard) >= start, 'the sound was never heard from before the range');
+		assert.ok(p.audio.audible > start + 1.9 && p.audio.audible < start + 2.1);
+	});
+}
+
+test('Safari: the whole first tap through ready() is heard only from the range', async () => {
+	const p = load([slice(0, A, 192.95, 244.65), slice(1, B, 5, 8)], 2, { safari: true });
+	await p.begin();
+	assert.deepStrictEqual([p.audio.audible, p.audio.muted, p.shows(0)], [192.95, false, 'playing']);
+	assert.ok(Math.min(...p.heard) >= 192.95);
+});
+
+test('Safari: pausing before the start seek has been made keeps the place, and resuming gets there', async () => {
+	const p = load([slice(0, A, 192.95, 244.65)], 1, { safari: true });
+	p.tap(0);
+	p.fetches[0].ok();
+	await settle();
+	p.audio.readyState = 4;
+	p.handlers.loadedmetadata(); // Ready, but playback has not begun.
+	p.run(5100, { stalled: true });
+	p.tap(0);
+	assert.deepStrictEqual([p.audio.paused, p.label(0), p.audio.muted], [true, 'resume 0', true]);
+	p.run(5000);
+	p.tap(0);
+	p.ready();
+	assert.deepStrictEqual([p.audio.audible, p.audio.muted, p.shows(0), p.fetches.length], [192.95, false, 'playing', 1]);
+	assert.ok(p.heard.length > 0 && Math.min(...p.heard) >= 192.95);
+});
+
+test('Safari: playing again after the seek does not seek again', async () => {
+	const p = load([slice(0, A, 192.95, 244.65)], 1, { safari: true });
+	await p.begin();
+	for (let i = 0; i < 5; i++) { p.handlers.playing(); p.run(250); }
+	assert.deepStrictEqual(p.seeks, [192.95]);
+});
+
+test('Safari: a passage from the start of a file needs no seek', async () => {
+	const p = load([slice(0, A, 0, 20)], 1, { safari: true });
+	await p.begin();
+	assert.deepStrictEqual([p.seeks.length, p.audio.audible, p.audio.muted, p.shows(0)], [0, 0, false, 'playing']);
+});
+
+test('Safari: switching to another passage and moving on by itself both start at the range', async () => {
+	const p = load([slice(0, A, 10, 12), slice(1, B, 187.34, 238.85), slice(2, A, 300, 310)], 3, { safari: true });
+	await p.begin(0);
+	p.run(1000);
+	p.tap(1); // Another file: silent until it is there.
+	assert.strictEqual(p.audio.muted, true);
+	p.ready();
+	assert.deepStrictEqual([p.audio.audible, p.audio.muted, p.shows(1), p.fetches.length], [187.34, false, 'playing', 1]);
+	p.run(1000);
+	p.tap(2); // Back to the first file, a later place.
+	p.ready();
+	assert.deepStrictEqual([p.audio.audible, p.audio.muted, p.shows(2)], [300, false, 'playing']);
+	assert.ok(p.heard.every((at) => at >= 10), 'never from the start of a chapter');
+	assert.ok(![...p.heard].some((at) => at < 10));
+});
+
+test('Safari: automatic progression into a later file starts at its range', async () => {
+	const p = load([slice(0, A, 10, 12), slice(1, B, 187.34, 238.85)], 2, { safari: true });
+	await p.begin();
+	p.run(2100);
+	assert.strictEqual(p.audio.src, B);
+	assert.strictEqual(p.audio.muted, true);
+	p.ready();
+	assert.deepStrictEqual([p.audio.audible, p.audio.muted, p.shows(1)], [187.34, false, 'playing']);
+});
+
+test('Safari: a start that never plays is still noticed at 15 seconds, with one retry', async () => {
+	const p = load([slice(0, A, 192.95, 244.65)], 1, { safari: true });
+	p.tap(0);
+	p.fetches[0].ok();
+	await settle();
+	p.audio.readyState = 4;
+	p.handlers.loadedmetadata(); // Metadata, but playback never begins.
+	p.run(14900, { stalled: true });
+	assert.strictEqual(p.fetches.length, 1);
+	p.run(200, { stalled: true });
+	assert.strictEqual(p.fetches.length, 2);
+	p.fetches[1].ok();
+	await settle();
+	p.audio.readyState = 4;
+	p.handlers.loadedmetadata();
+	p.run(15100, { stalled: true });
+	assert.deepStrictEqual([p.fetches.length, p.audio.paused, p.statuses[0].textContent], [2, true, 'failed']);
+	p.run(60000, { stalled: true });
+	assert.strictEqual(p.fetches.length, 2, 'bounded');
+	assert.deepStrictEqual(p.seeks, [], 'no seek was made to a file that never played');
+});
+
+test('Safari: the lock screen resuming a start that is not yet in place still seeks to it', async () => {
+	const p = load([slice(0, A, 192.95, 244.65)], 1, { safari: true });
+	p.tap(0);
+	p.fetches[0].ok();
+	await settle();
+	p.audio.readyState = 4;
+	p.handlers.loadedmetadata();
+	p.run(5100, { stalled: true });
+	p.tap(0); // Paused before playback began.
+	p.audio.paused = false; // The lock screen plays it.
+	p.audio.begun = true;
+	p.handlers.playing();
+	p.ready();
+	assert.deepStrictEqual([p.audio.audible, p.audio.muted, p.shows(0)], [192.95, false, 'playing']);
+	assert.ok(Math.min(...p.heard) >= 192.95);
+});
+
+// PR #400 review (Codex, on 2217fa7): two cases the first Safari fixtures missed.
+
+test('Safari: a switch within the file after metadata but before playback begins still seeks after playing', async () => {
+	const p = load([slice(0, A, 10, 20), slice(1, A, 244.65, 250)], 2, { safari: true });
+	p.tap(0);
+	p.fetches[0].ok();
+	await settle();
+	p.audio.readyState = 4;
+	p.handlers.loadedmetadata(); // Ready; playback has not begun.
+	p.tap(1); // Rapid switch: the newest target must wait for 'playing'.
+	assert.deepStrictEqual([p.seeks.length, p.audio.muted], [0, true], 'no seek that Safari would report and not sound');
+	p.ready();
+	assert.deepStrictEqual([p.seeks, p.audio.audible, p.audio.muted, p.shows(1)], [[244.65], 244.65, false, 'playing']);
+	assert.ok(p.heard.length > 0 && Math.min(...p.heard) >= 244.65, 'never heard from the start of the chapter');
+});
+
+test('Safari: three quick switches before playback begins end at the last one', async () => {
+	const p = load([slice(0, A, 10, 20), slice(1, A, 100, 110), slice(2, A, 244.65, 250)], 3, { safari: true });
+	p.tap(0);
+	p.fetches[0].ok();
+	await settle();
+	p.audio.readyState = 4;
+	p.handlers.loadedmetadata();
+	p.tap(1);
+	p.tap(2);
+	p.ready();
+	assert.deepStrictEqual([p.seeks, p.audio.audible, p.audio.muted, p.shows(2)], [[244.65], 244.65, false, 'playing']);
+});
+
+// A browser that, asked to seek to where it already says it is, does nothing
+// and sends no 'seeked'. The source may be at the place (reported = heard) or
+// may only say so (the Safari failure), so the report cannot unmute it.
+for (const [what, audibleAtStart] of [['already at the place', 192.95], ['reporting the place but sounding from the start', 0]]) {
+	test(`Safari: a start seek that would be to the reported place still lands (${what})`, async () => {
+		const p = load([slice(0, A, 192.95, 244.65)], 1, { safari: true, quietSamePlace: true });
+		p.tap(0);
+		p.fetches[0].ok();
+		await settle();
+		p.audio.readyState = 4;
+		p.handlers.loadedmetadata();
+		Object.assign(p.audio, { time: 192.95, audible: audibleAtStart }); // The element already says verse 29.
+		p.audio.begun = true;
+		p.handlers.playing();
+		assert.strictEqual(p.audio.muted, true, 'the report alone does not unmute');
+		p.ready();
+		p.handlers.playing();
+		assert.deepStrictEqual([p.audio.muted, p.shows(0), p.fetches.length], [false, 'playing', 1]);
+		assert.ok(Math.abs(p.audio.audible - 192.95) < 0.01, `heard from ${p.audio.audible}`);
+		assert.strictEqual(p.seeks.length, 1, 'still one seek');
+		p.run(20000);
+		assert.deepStrictEqual([p.fetches.length, p.audio.paused, p.statuses[0].textContent], [1, false, ''], 'the watchdog never had to act');
+	});
+}
