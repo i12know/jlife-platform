@@ -10,7 +10,7 @@
  * - bible.php   a temporary copy of the API.Bible key file, for the NLT text
  *
  * Audio is on for the one tester in two cases only: the synthetic fixture is
- * active, or the fixture is gone and "live" is true. "live" needs the owner's
+ * active, or the fixture is gone, "live" is true and the key is a real one. "live" needs the owner's
  * separate GO. It offers two recordings: NLT her.BIBLE, and for Kinh Thánh 1925
  * the Vietnamese Old Version, which the owner chose for this evaluation on
  * 2026-12-08 and which stays off in data/audio-editions.json. Otherwise Bible
@@ -58,7 +58,9 @@ defined( 'ABSPATH' ) || exit;
 		require_once $folder . '/bible.php';
 	}
 
-	$live = true === ( $audio['live'] ?? false ) && 0 !== strpos( $audio['key'], 'MARKER-' ) && ! file_exists( __DIR__ . '/qa-audio-fixture.php' );
+	// Cleaned once, as the app's client would, so what is checked is what is sent.
+	$key  = trim( $audio['key'] );
+	$live = true === ( $audio['live'] ?? false ) && preg_match( '/^(?!MARKER-)[!-~]+$/iD', $key ) && ! file_exists( __DIR__ . '/qa-audio-fixture.php' );
 	if ( $live ) {
 		add_filter(
 			'jlife_scripture_audio_config',
@@ -81,6 +83,6 @@ defined( 'ABSPATH' ) || exit;
 	}
 	if ( $live || apply_filters( 'jls_qa_audio_fixture', false ) ) {
 		add_filter( 'jlife_scripture_audio_users', static fn() => array( $audio['tester'] ), PHP_INT_MAX );
-		add_filter( 'jlife_scripture_audio_key', static fn() => $audio['key'], PHP_INT_MAX );
+		add_filter( 'jlife_scripture_audio_key', static fn() => $key, PHP_INT_MAX );
 	}
 } )();

@@ -190,6 +190,8 @@ class Test_Qa_Audio extends Jlife_Scripture_TestCase {
 		$cases = array(
 			'good'      => array( $live, 0600, false, array( 5 ) ),
 			'marker'    => array( array( 'key' => 'MARKER-x' ) + $live, 0600, false, array() ),
+			'padded'    => array( array( 'key' => " 	" . self::MADEUP . "
+" ) + $live, 0600, false, array( 5 ) ),
 			'not live'  => array( array( 'live' => false ) + $live, 0600, false, array() ),
 			'past'      => array( array( 'until' => gmdate( 'c', time() - 5 ) ) + $live, 0600, false, array() ),
 			'readable'  => array( $live, 0644, false, array() ),
@@ -202,6 +204,32 @@ class Test_Qa_Audio extends Jlife_Scripture_TestCase {
 			require $this->qa_host( $audio, $mode, $backup ) . '/qa-audio-settings.php';
 			$this->assertSame( $users, jlife_scripture_audio_users(), $name );
 			$this->assertSame( $users ? self::MADEUP : '', jlife_scripture_audio_key(), $name );
+		}
+		$this->assertSame( array(), $this->sent );
+	}
+
+	/**
+	 * "live" with a blank key or a padded marker leaves Bible Brain blocked,
+	 * even for a caller that brings its own key.
+	 */
+	public function test_live_needs_a_real_key() {
+		foreach ( array( '', ' ', "	
+", " ", ' MARKER-x', "
+MARKER-x ", " MARKER-x", 'marker-x', 'two words' ) as $key ) {
+			remove_all_filters( 'jlife_scripture_audio_users' );
+			remove_all_filters( 'jlife_scripture_audio_key' );
+			remove_all_filters( 'pre_http_request' );
+			require $this->qa_host(
+				array(
+					'tester' => 5,
+					'key'    => $key,
+					'live'   => true,
+				)
+			) . '/qa-audio-settings.php';
+			$this->catch_requests(); // After the block, as a real request would be.
+			$this->assertSame( array(), jlife_scripture_audio_users(), rawurlencode( $key ) );
+			$this->assertSame( '', jlife_scripture_audio_key() );
+			$this->assertSame( 'jls_qa_audio_blocked', $this->call( '/bibles/filesets/ENGNLHN1DA/copyright?key=x' ), rawurlencode( $key ) );
 		}
 		$this->assertSame( array(), $this->sent );
 	}
