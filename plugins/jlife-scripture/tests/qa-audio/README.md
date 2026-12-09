@@ -77,7 +77,7 @@ The fixture must be gone: while its file is installed, `live` does nothing. Real
 Only once the Bible Brain settings are deployed to QA. This needs the same owner's GO and replaces steps 2 to 4 above; those steps stay the fallback. Use this version of `qa-audio-settings.php`.
 
 1. HP: create `audio.json` (0600) with `"live": "admin"`, `"key": ""`, `"tester": 0` and `until`.
-2. **Bumble, signed in as a super admin:** open J-Life → Scripture, enter the key, choose the tester, tick "On for the testers below" and save. Then press Test connection.
+2. **Bumble, signed in as a super admin:** open J-Life → Scripture, enter the key, choose "Selected testers only" and the tester, or "All enrolled participants (beta)", and save. Then press Test connection. In this mode the page decides who may listen; with the key in `audio.json` instead, only that file's tester may, whatever the page says.
 
 To turn it off, follow part 6 in order.
 
@@ -107,10 +107,10 @@ Then open QA for the call only, with the mail restriction and sign-in steps in t
    for u in $(wp site list --field=url); do wp --url="$u" option delete jlife_scripture_audio_settings; done
    ```
 
-4. Check who may still use audio. Each site must print one line ending in `testers: 0` or `no plugin`:
+4. Check who may still use audio. Each site must print one line ending in `off, testers: 0` or `no plugin`:
 
    ```sh
-   for u in $(wp site list --field=url); do wp --url="$u" eval 'echo get_option( "home" ), " ", function_exists( "jlife_scripture_audio_users" ) ? "testers: " . count( jlife_scripture_audio_users() ) : "no plugin", "\n";'; done
+   for u in $(wp site list --field=url); do wp --url="$u" eval 'echo get_option( "home" ), " ", function_exists( "jlife_scripture_audio_users" ) ? jlife_scripture_audio_mode() . ", testers: " . count( jlife_scripture_audio_users() ) : "no plugin", "\n";'; done
    ```
 
    **Any other number, an error or a missing line: stop and keep the loader.** Something else, such as `JLIFE_SCRIPTURE_AUDIO_USERS` in the server configuration, still allows audio. Remove it, then check again.

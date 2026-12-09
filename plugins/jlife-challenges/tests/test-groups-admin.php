@@ -1384,4 +1384,26 @@ class Test_Groups_Admin extends Jlife_Challenges_TestCase {
 		$this->assertSame( 'Participant #' . $this->u['e'], $people[ $this->u['e'] ] );
 		$this->assertArrayNotHasKey( $this->u['editor'], $people );
 	}
+
+	/**
+	 * The audio beta (#289) counts an active enrollment in a campaign that is
+	 * not a draft and not closed, and nothing else.
+	 */
+	public function test_scripture_audio_eligible() {
+		global $wpdb;
+		$eligible = fn( $user ) => (bool) apply_filters( 'jlife_scripture_audio_eligible', false, $user );
+		$this->assertTrue( $eligible( $this->u['d'] ) );
+		$this->assertFalse( $eligible( $this->u['editor'] ), 'Not enrolled.' );
+		$this->assertFalse( $eligible( 0 ) );
+		foreach ( array(
+			'draft'  => false,
+			'closed' => false,
+			'active' => true,
+		) as $status => $want ) {
+			$wpdb->update( jlife_challenges_table( 'campaigns' ), array( 'status' => $status ), array( 'id' => $this->campaign ) );
+			$this->assertSame( $want, $eligible( $this->u['d'] ), $status );
+		}
+		$wpdb->update( jlife_challenges_table( 'enrollments' ), array( 'status' => 'left' ), array( 'user_id' => $this->u['d'] ) );
+		$this->assertFalse( $eligible( $this->u['d'] ), 'Left the campaign.' );
+	}
 }

@@ -3,8 +3,9 @@
  * Listening to the day's passages in the on-page reader (#289), a preview for
  * named testers.
  *
- * Off unless J-Life → Scripture turns it on for chosen testers
- * (audio-admin.php), or the host's private config lists user IDs, which wins:
+ * Off unless J-Life → Scripture turns it on (audio-admin.php) for chosen
+ * testers or, as a beta, for every enrolled participant; or the host's private
+ * config lists user IDs, which wins and means testers only:
  *   define( 'JLIFE_SCRIPTURE_AUDIO_USERS', array( 12, 34 ) );
  * Off means no buttons, no script, no style and no provider call.
  *
@@ -37,13 +38,44 @@ function jlife_scripture_audio_users() {
 }
 
 /**
- * May this person use audio?
+ * Who may listen: off, testers (the list above) or all (every enrolled
+ * participant, and the testers). A host list means testers.
+ *
+ * @return string off|testers|all
+ */
+function jlife_scripture_audio_mode() {
+	$mode = defined( 'JLIFE_SCRIPTURE_AUDIO_USERS' ) ? 'testers' : jlife_scripture_audio_saved()['mode'];
+	/**
+	 * Filters who may listen. The QA loader's own tester keeps it to testers.
+	 *
+	 * @param string $mode off|testers|all.
+	 */
+	$mode = apply_filters( 'jlife_scripture_audio_mode', $mode );
+	return in_array( $mode, array( 'off', 'testers', 'all' ), true ) ? $mode : 'off';
+}
+
+/**
+ * May this person use audio? Checked for the reader and again by the endpoint.
  *
  * @param int $user_id User.
  * @return bool
  */
 function jlife_scripture_audio_allowed( $user_id ) {
-	return (int) $user_id > 0 && in_array( (int) $user_id, jlife_scripture_audio_users(), true );
+	$user_id = (int) $user_id;
+	if ( $user_id < 1 ) {
+		return false;
+	}
+	if ( in_array( $user_id, jlife_scripture_audio_users(), true ) ) {
+		return true;
+	}
+	/**
+	 * Is this person an enrolled participant? jlife-challenges answers: an
+	 * active enrollment in a campaign that is not closed. Nobody without it.
+	 *
+	 * @param bool $eligible Default false.
+	 * @param int  $user_id  User.
+	 */
+	return 'all' === jlife_scripture_audio_mode() && true === apply_filters( 'jlife_scripture_audio_eligible', false, $user_id );
 }
 
 /**

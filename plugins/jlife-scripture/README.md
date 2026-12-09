@@ -44,7 +44,7 @@ Wired in: **Today and `/soap`** (`jlife_challenges_render_reader()` in `jlife-ch
 
 A speaker button beside each passage of the signed-in reader plays the day from that passage to the end, then stops. Tap any button to pause. **Off by default.** It follows the reader's first Bible, never another edition, and shows no button when that Bible has no enabled recording or any passage of the day cannot be played. Not on the public `/reading/` pages. Listening writes nothing: no entries, points or analytics.
 
-Turn it on at **J-Life → Scripture → Bible Brain** (super admins on multisite, administrators on a single site): enter the key, choose testers from the active participants, tick the box, save. The page shows whether a key is set and where it comes from, never the key.
+Turn it on at **J-Life → Scripture → Bible Brain** (super admins on multisite, administrators on a single site): enter the key, choose who may listen, save. **Off** (the default), **Selected testers only** (chosen from the active participants), or **All enrolled participants (beta)**: everyone signed in with an active enrollment in a campaign that is not a draft or closed, including people who join later, plus the listed testers. The tester list is kept whichever is chosen. The reader and the endpoint use the same check (`jlife_scripture_audio_allowed()`); enrollment comes from `jlife-challenges` (filter `jlife_scripture_audio_eligible`, nobody without it). Settings saved before the modes existed keep their meaning: on is testers, off is off. The page shows whether a key is set and where it comes from, never the key.
 
 - **Storage:** one option (`jlife_scripture_audio_settings`, not autoloaded) holds the key, the switch and the testers, encrypted. The encryption key is derived from the host's `SECURE_AUTH_KEY` and `SECURE_AUTH_SALT` constants, not from `JLIFE_INVITE_KEY`: LATOC installer sites (hosted QA) have no invitation key, and rotating it must not stop audio. Without proper salts in the configuration, or without sodium, nothing can be saved.
 - **Bound to one installation:** site address, site ID, database name and table prefix. A database copied elsewhere, a LATOC installer restore (it makes new salts), a changed address or a salt rotation leaves the saved value unreadable: audio is off and the page asks for the key again. There is no re-encryption command. Rotating `JLIFE_INVITE_KEY` has no effect.
@@ -53,7 +53,7 @@ Turn it on at **J-Life → Scripture → Bible Brain** (super admins on multisit
 The host's private config (never the repository) can set either part instead, and wins when defined, even when empty:
 
 ```php
-define( 'JLIFE_SCRIPTURE_AUDIO_USERS', array( 12, 34 ) ); // WordPress user IDs of the testers.
+define( 'JLIFE_SCRIPTURE_AUDIO_USERS', array( 12, 34 ) ); // WordPress user IDs of the testers; means testers only, never the beta.
 define( 'JLIFE_BIBLEBRAIN_KEY', '…' );                    // This site's own Bible Brain key.
 ```
 

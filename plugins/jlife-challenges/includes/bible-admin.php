@@ -16,6 +16,7 @@ const JLIFE_CHALLENGES_SCRIPTURE_PAGE = 'jlife-scripture';
 
 add_action( 'admin_menu', 'jlife_challenges_scripture_admin_menu', 11 );
 add_filter( 'jlife_scripture_audio_people', 'jlife_challenges_scripture_people' );
+add_filter( 'jlife_scripture_audio_eligible', 'jlife_challenges_scripture_audio_eligible', 10, 2 );
 
 /**
  * Add J-Life → Scripture (site admins only), after J-Life → Reminders.
@@ -83,6 +84,29 @@ function jlife_challenges_scripture_people() {
 	}
 	uasort( $out, 'strcasecmp' );
 	return $out;
+}
+
+/**
+ * May this person hear Scripture audio when it is on for all enrolled
+ * participants (#289 beta)? An active enrollment in a campaign that is open,
+ * upcoming or past its last day but not closed. Drafts and closed campaigns do
+ * not count.
+ *
+ * @param bool $eligible Answer so far.
+ * @param int  $user_id  User.
+ * @return bool
+ */
+function jlife_challenges_scripture_audio_eligible( $eligible, $user_id ) {
+	if ( true === $eligible ) {
+		return true;
+	}
+	foreach ( (int) $user_id > 0 ? jlife_challenges_user_enrollments( (int) $user_id ) : array() as $enrollment ) {
+		$campaign = jlife_challenges_get_campaign( (int) $enrollment['campaign_id'] );
+		if ( $campaign && in_array( jlife_challenges_campaign_phase( $campaign ), array( 'upcoming', 'running', 'ended' ), true ) ) {
+			return true;
+		}
+	}
+	return false;
 }
 
 /**
