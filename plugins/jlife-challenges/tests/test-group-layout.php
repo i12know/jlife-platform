@@ -110,11 +110,12 @@ class Test_Group_Layout extends Jlife_Challenges_TestCase {
 	public function test_group_name_line_css() {
 		$css = (string) file_get_contents( dirname( __DIR__ ) . '/assets/screens.css' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- own stylesheet.
 		foreach ( array(
-			'.jl-group-head{display:flex;flex-wrap:wrap;',
-			'.jl-group-name{flex:1 1 6rem;min-width:0;max-width:max-content}',
+			'.jl-group-head{display:grid;grid-template-columns:minmax(0,max-content) auto;',
+			'.jl-group-name{min-width:0;overflow:hidden;',
 			'text-overflow:ellipsis;white-space:nowrap;',
-			'.jl-group-name[open]>summary{overflow:visible;white-space:normal;overflow-wrap:anywhere}',
-			'.jl-group-head .jl-member-count{flex:none}',
+			'.jl-group-roster[open] .jl-group-name{white-space:normal;overflow-wrap:anywhere}',
+			'.jl-group-roster>summary:focus-visible',
+			'@media (max-width:16em){.jl-group-head{grid-template-columns:minmax(0,1fr)}',
 			'.jl-invite-icon{flex:none;display:inline-flex;align-items:center;justify-content:center;width:2.75rem;height:2.75rem;',
 			'.jl-invite [data-share-url][hidden]{display:none}',
 		) as $rule ) {

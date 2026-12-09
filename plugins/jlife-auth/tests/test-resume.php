@@ -125,7 +125,9 @@ class Test_Resume extends WP_UnitTestCase {
 			if ( false !== strpos( $form, 'name="step" value="' . $step . '"' ) ) {
 				preg_match_all( '/<input(?: id="[^"]*")? type="(?:hidden|text)"(?: id="[^"]*")? name="([^"]+)" value="([^"]*)"/', $form, $m );
 				preg_match_all( '/<input type="radio" name="([^"]+)" value="([^"]*)" checked/', $form, $radio );
-				return $this->request( $path, array(), $typed + array_map( 'html_entity_decode', array_combine( $m[1], $m[2] ) + array_combine( $radio[1], $radio[2] ) ) );
+				preg_match( '/name="jl_roster_agree" value="([^"]+)"/', $form, $roster );
+				$agreement = $roster ? array( 'jl_roster_agree' => $roster[1] ) : array();
+				return $this->request( $path, array(), $typed + $agreement + array_map( 'html_entity_decode', array_combine( $m[1], $m[2] ) + array_combine( $radio[1], $radio[2] ) ) );
 			}
 		}
 		$this->fail( "no {$step} form on the page" );
@@ -304,8 +306,12 @@ class Test_Resume extends WP_UnitTestCase {
 		$page = $this->request( 'consent' );
 		$this->assertStringContainsString( '<strong>Grace Beta</strong>', $page );
 		$this->assertStringContainsString( 'Please tick the box', $this->send_form( 'consent', $page, array(), 'agree' ) );
+		$this->assertStringContainsString( 'name="jl_roster_agree" value="' . JLIFE_CHALLENGES_ROSTER_VERSION . '" required', $page );
+		$this->assertStringContainsString( 'group roster agreement', $this->send_form( 'consent', $page, array( 'agree' => '1', 'jl_roster_agree' => 'legacy' ), 'agree' ) );
+		$this->assertFalse( jlife_challenges_has_roster_agreement( $me ) );
 		$this->assertSame( array(), $this->groups_of( $me ) );
 		$this->assertSame( $this->my_group( 'Grace Beta' ), $this->send_form( 'consent', $page, array( 'agree' => '1' ), 'agree' ) );
+		$this->assertTrue( jlife_challenges_has_roster_agreement( $me ) );
 		$this->assertSame( array( 'Grace Beta' ), $this->groups_of( $me ) );
 		$e = jlife_challenges_get_enrollment( $this->campaign, $me );
 		$this->assertSame( 'minor', $e['age_band'] );

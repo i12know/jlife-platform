@@ -85,6 +85,7 @@ class Test_Group_Screens extends Jlife_Challenges_TestCase {
 				'jl_group_action' => 'start',
 				'jl_group_name'   => 'Sunday friends',
 				'jl_start_token'  => 'tok1',
+				'jl_roster_agree' => JLIFE_CHALLENGES_ROSTER_VERSION,
 			),
 			'jlife_group_manage',
 			'_jlife_group'
@@ -122,6 +123,7 @@ class Test_Group_Screens extends Jlife_Challenges_TestCase {
 				'jl_group_action' => 'start',
 				'jl_group_name'   => str_repeat( 'x', 61 ),
 				'jl_start_token'  => 'tok2',
+				'jl_roster_agree' => JLIFE_CHALLENGES_ROSTER_VERSION,
 			),
 			'jlife_group_manage',
 			'_jlife_group'
@@ -154,6 +156,7 @@ class Test_Group_Screens extends Jlife_Challenges_TestCase {
 				'jl_group_action' => 'start',
 				'jl_group_name'   => 'Forged',
 				'jl_start_token'  => 'tok3',
+				'jl_roster_agree' => JLIFE_CHALLENGES_ROSTER_VERSION,
 			),
 			'jlife_group_manage',
 			'_jlife_group'
