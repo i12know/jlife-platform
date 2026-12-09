@@ -838,6 +838,12 @@ return array(
 		'This server cannot use the libsodium XChaCha20-Poly1305 cipher.' => 'Máy chủ này không dùng được thuật toán mã hóa libsodium XChaCha20-Poly1305.',
 		'J-Life: group invitations are in one-time mode.' => 'J-Life: lời mời vào nhóm đang ở chế độ chỉ hiển thị một lần.',
 		'Starters see a new invitation code only once and cannot share it again later. Set the key as described in the invitation-key runbook, then check with: wp jlife invite-key status' => 'Người lập nhóm chỉ thấy mã tự mời mới một lần và không thể chia sẻ lại sau đó. Hãy đặt khóa theo hướng dẫn vận hành khóa lời mời, rồi kiểm tra bằng: wp jlife invite-key status',
+		'Agree to visibility in this group' => 'Đồng ý hiển thị tên trong nhóm này',
+		'Agree to visibility in all my groups on this site' => 'Đồng ý hiển thị tên trong tất cả các nhóm của tôi trên trang này',
+		'Remove my visibility in this group' => 'Ẩn tên tôi khỏi danh sách nhóm này',
+		'Remove my visibility in all my groups on this site' => 'Ẩn tên tôi khỏi danh sách tất cả các nhóm của tôi trên trang này',
+		'More roster visibility choices' => 'Thêm lựa chọn hiển thị tên trong danh sách nhóm',
+		'Roster visibility updated.' => 'Đã cập nhật cách hiển thị tên trong danh sách nhóm.',
 		// My Group jump links (#323 item 2). Wording approved by the owner.
 		'Join with an invitation code' => 'Tham gia bằng mã tự mời nhóm',
 		// Group members can share the invitation (#372). DRAFT for native-speaker review.

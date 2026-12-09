@@ -309,16 +309,18 @@ function jlife_challenges_group_roster( $viewer, $campaign_id, $group_id ) {
 		array( (int) $campaign_id ) !== array_values( array_unique( array_map( 'intval', array_column( $members, 'campaign_id' ) ) ) ) ) {
 		return $empty;
 	}
-	if ( ! jlife_challenges_has_roster_agreement( $viewer ) ) {
+	update_meta_cache( 'user', array_map( 'intval', array_column( $members, 'user_id' ) ) );
+	$source_group = jlife_challenges_roster_source_group( $campaign_id, $group_id );
+	if ( ! jlife_challenges_roster_eligible( $viewer, $group_id, $source_group ) ) {
 		$empty['member_count'] = count( $members );
 		return $empty;
 	}
-	update_meta_cache( 'user', array_map( 'intval', array_column( $members, 'user_id' ) ) );
 	$roster   = array();
 	$guardian = jlife_challenges_guardian_consent_required();
 	foreach ( $members as $member ) {
-		$user = (int) $member['user_id'];
-		if ( ! jlife_challenges_has_roster_agreement( $user ) ) {
+		$user   = (int) $member['user_id'];
+		$access = jlife_challenges_roster_eligible( $user, $group_id, $source_group );
+		if ( '' === $access ) {
 			continue;
 		}
 		if ( ! in_array( $member['age_band'], array( 'adult', 'minor' ), true ) ) {
@@ -335,7 +337,7 @@ function jlife_challenges_group_roster( $viewer, $campaign_id, $group_id ) {
 		}
 		$roster[] = array(
 			'name'    => $name,
-			'starter' => 'starter' === $member['role'],
+			'starter' => 'explicit' === $access && 'starter' === $member['role'],
 		);
 	}
 	return array(
@@ -356,7 +358,8 @@ const JLIFE_CHALLENGES_ROSTER_VERSION = '2026-12-08';
  * @return bool
  */
 function jlife_challenges_has_roster_agreement( $user_id ) {
-	return jlife_challenges_roster_permission_current( 'jlife_roster_agreement', $user_id );
+	$prefs = jlife_challenges_roster_preferences( get_user_meta( $user_id, jlife_challenges_roster_option_key(), true ) );
+	return JLIFE_CHALLENGES_ROSTER_VERSION === $prefs['site'];
 }
 
 /**
@@ -382,8 +385,16 @@ function jlife_challenges_record_roster_agreement( $user_id, $version ) {
 	if ( $user_id < 1 || JLIFE_CHALLENGES_ROSTER_VERSION !== $version ) {
 		return false;
 	}
-	update_user_option( $user_id, 'jlife_roster_agreement', JLIFE_CHALLENGES_ROSTER_VERSION );
-	return jlife_challenges_has_roster_agreement( $user_id );
+	// A join or start confirmation cannot undo a saved site withdrawal or clear group choices.
+	return jlife_challenges_update_roster_preferences(
+		$user_id,
+		static function ( $prefs ) {
+			if ( 'withdraw' !== $prefs['site'] ) {
+				$prefs['site'] = JLIFE_CHALLENGES_ROSTER_VERSION;
+			}
+			return $prefs;
+		}
+	);
 }
 
 /**

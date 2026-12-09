@@ -86,7 +86,8 @@ class Test_Peer_Roster extends Jlife_Challenges_TestCase {
 		$this->assertSame( $this->request_roster( $a, $group )->get_data(), $this->request_roster( $b, $group )->get_data() );
 		$opened = jlife_challenges_group_body( jlife_challenges_group_view( $b, $group ), '', '', array( 'roster_open' => true ) );
 		$this->assertStringContainsString( '<details class="jl-group-roster" open>', $opened );
-		$this->assertStringNotContainsString( 'name="jl_group_action" value="roster_agree"', $opened );
+		$this->assertStringContainsString( 'value="remove_group"', $opened );
+		$this->assertStringContainsString( 'value="remove_site"', $opened );
 		$this->assertStringNotContainsString( 'Roster Ada', $opened );
 
 		foreach ( array( 0, $this->u['c'], $this->u['organizer'] ) as $viewer ) {
@@ -95,6 +96,68 @@ class Test_Peer_Roster extends Jlife_Challenges_TestCase {
 		$this->assertTrue( jlife_challenges_leave_group( $b, $group ) );
 		$this->assert_roster_denied( $this->request_roster( $b, $group ) );
 		$this->assertSame( '<ul><li>Roster Ada</li></ul>', $this->request_roster( $a, $group )->get_data()['html'] );
+	}
+
+	/**
+	 * Named sharing and replying establish eligibility without explicit consent.
+	 */
+	public function test_named_contributions_establish_persistent_group_eligibility() {
+		$a     = $this->u['a'];
+		$b     = $this->u['b'];
+		$group = $this->g['g1'];
+		$other = $this->g['g2'];
+		$entry = jlife_challenges_submit( $a, $this->campaign, null, $this->soap( 'private at first' ) );
+		$this->assertIsArray( $entry );
+		$this->assertSame( '', jlife_challenges_roster_eligible( $a, $group, 0 ) );
+		$share = jlife_challenges_share( $a, (int) $entry['entry_id'], $group );
+		$this->assertIsInt( $share );
+		update_option( JLIFE_CHALLENGES_REPLIES_OPTION, '1' );
+		$reply = jlife_challenges_post_reply( $b, $share, 1, 'A named reply', jlife_challenges_new_reply_key() );
+		$this->assertIsInt( $reply );
+		$this->assertStringContainsString( 'Bname', $this->request_roster( $a, $group )->get_data()['html'] );
+		$this->assertStringContainsString( 'Aname', $this->request_roster( $b, $group )->get_data()['html'] );
+		$this->assertFalse( jlife_challenges_has_roster_agreement( $a ) );
+		$this->assertSame( '', jlife_challenges_roster_eligible( $a, $other, 0 ) );
+
+		// Simulate two already-visible contributions when the release command first runs.
+		delete_user_meta( $a, jlife_challenges_roster_option_key() );
+		delete_user_meta( $b, jlife_challenges_roster_option_key() );
+		$this->assertTrue( jlife_challenges_seed_roster_participation( $group ) );
+		$this->assertStringContainsString( 'Aname', $this->request_roster( $b, $group )->get_data()['html'] );
+		$this->assertTrue( jlife_challenges_delete_reply( $b, $reply ) );
+		$this->assertTrue( jlife_challenges_unshare( $a, $share ) );
+		$this->assertStringContainsString( 'Aname', $this->request_roster( $b, $group )->get_data()['html'] );
+		$this->assertTrue( jlife_challenges_set_roster_choice( $a, $group, 'remove_group', '' ) );
+		$this->assertIsInt( jlife_challenges_share( $a, (int) $entry['entry_id'], $group ) );
+		$this->assertNotEmpty( jlife_challenges_group_feed( $b, $group ) );
+		$this->assertStringNotContainsString( 'Aname', $this->request_roster( $b, $group )->get_data()['html'] );
+		$this->assertSame( '<p>2 additional members not displayed</p>', $this->request_roster( $a, $group )->get_data()['html'] );
+	}
+
+	/**
+	 * Group overrides, clearing by site actions and mapped rollover precedence.
+	 */
+	public function test_scope_and_rollover_precedence() {
+		$user = $this->u['a'];
+		$old  = $this->g['g1'];
+		$new  = $this->g['g2'];
+		$v    = JLIFE_CHALLENGES_ROSTER_VERSION;
+		$this->assertTrue( jlife_challenges_record_roster_participation( $user, $old ) );
+		$this->assertSame( '', jlife_challenges_roster_eligible( $user, $new, 0 ) );
+		$this->assertNotSame( '', jlife_challenges_roster_eligible( $user, $new, $old ) );
+		$this->assertTrue( jlife_challenges_set_roster_choice( $user, $old, 'remove_group', '' ) );
+		$this->assertSame( '', jlife_challenges_roster_eligible( $user, $new, $old ) );
+		$this->assertTrue( jlife_challenges_set_roster_choice( $user, $new, 'agree_group', $v ) );
+		$this->assertNotSame( '', jlife_challenges_roster_eligible( $user, $new, $old ) );
+		$this->assertTrue( jlife_challenges_set_roster_choice( $user, $new, 'remove_site', '' ) );
+		$this->assertSame( '', jlife_challenges_roster_eligible( $user, $new, $old ) );
+		$this->assertSame( '', jlife_challenges_roster_eligible( $user, $old, 0 ) );
+		$this->assertTrue( jlife_challenges_set_roster_choice( $user, $old, 'agree_group', $v ) );
+		$this->assertNotSame( '', jlife_challenges_roster_eligible( $user, $old, 0 ) );
+		$this->assertSame( '', jlife_challenges_roster_eligible( $user, $new, 0 ) );
+		$this->assertTrue( jlife_challenges_set_roster_choice( $user, $new, 'agree_site', $v ) );
+		$this->assertSame( array(), jlife_challenges_roster_preferences( get_user_meta( $user, jlife_challenges_roster_option_key(), true ) )['groups'] );
+		$this->assertNotSame( '', jlife_challenges_roster_eligible( $user, $new, 0 ) );
 	}
 
 	/**
@@ -247,10 +310,11 @@ class Test_Peer_Roster extends Jlife_Challenges_TestCase {
 		$user = $this->u['a'];
 		wp_set_current_user( $user );
 		$post = array(
-			'jl_group_action' => 'roster_agree',
-			'jl_group_id'     => (string) $this->g['g2'],
-			'jl_roster_agree' => JLIFE_CHALLENGES_ROSTER_VERSION,
-			'_jlife_group'    => wp_create_nonce( 'jlife_group_manage' ),
+			'jl_group_action'  => 'roster_agree',
+			'jl_roster_choice' => 'agree_group',
+			'jl_group_id'      => (string) $this->g['g2'],
+			'jl_roster_agree'  => JLIFE_CHALLENGES_ROSTER_VERSION,
+			'_jlife_group'     => wp_create_nonce( 'jlife_group_manage' ),
 		);
 		try {
 			$_POST    = $post;
@@ -266,8 +330,9 @@ class Test_Peer_Roster extends Jlife_Challenges_TestCase {
 			$this->assertIsInt( $draft );
 			$this->assertNotWPError( jlife_challenges_get_entry( $user, $draft ) );
 			$_POST['jl_roster_agree'] = JLIFE_CHALLENGES_ROSTER_VERSION;
-			$this->assertSame( home_url( '/group/?g=' . $this->g['g1'] . '&roster=1' ), jlife_challenges_handle_manage_post( $user )['redirect'] );
-			$this->assertTrue( jlife_challenges_has_roster_agreement( $user ) );
+			$this->assertSame( home_url( '/group/?g=' . $this->g['g1'] . '&roster=1&roster_saved=1' ), jlife_challenges_handle_manage_post( $user )['redirect'] );
+			$this->assertNotSame( '', jlife_challenges_roster_eligible( $user, $this->g['g1'], 0 ) );
+			$this->assertFalse( jlife_challenges_has_roster_agreement( $user ) );
 		} finally {
 			$_POST    = array();
 			$_REQUEST = array();

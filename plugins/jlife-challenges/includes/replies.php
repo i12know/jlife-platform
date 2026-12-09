@@ -178,8 +178,12 @@ function jlife_challenges_post_reply( $user_id, $share_id, $incarnation, $body, 
 			(int) $incarnation
 		)
 	);
-	$row = $wpdb->get_row( $wpdb->prepare( "SELECT id, share_id FROM {$t} WHERE user_id = %d AND client_key = %s", $user_id, $key ), ARRAY_A );
+	$inserted = $wpdb->rows_affected;
+	$row      = $wpdb->get_row( $wpdb->prepare( "SELECT id, share_id FROM {$t} WHERE user_id = %d AND client_key = %s", $user_id, $key ), ARRAY_A );
 	// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+	if ( $inserted && $row && (int) $row['share_id'] === (int) $share_id ) {
+		jlife_challenges_record_roster_participation( (int) $user_id, (int) $group['id'] );
+	}
 	if ( ! $row ) {
 		return new WP_Error( 'jlife_reply_stale', __( 'That post was changed or removed, so your reply was not posted. Please look again.', 'jlife-challenges' ) );
 	}
