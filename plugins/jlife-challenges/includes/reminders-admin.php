@@ -57,30 +57,25 @@ function jlife_challenges_reminders_admin_url() {
 /**
  * Emails a day this site is expected to send. 0 means no limit is assumed.
  *
- * The Brevo free-plan figure applies only to the legacy Brevo route. With FluentSMTP
- * the provider's own quota is unknown, so no limit is assumed unless the site defines
- * JLIFE_REMINDER_DAILY_LIMIT.
+ * The Brevo free-plan figure applies only to the legacy Brevo route; with FluentSMTP
+ * the provider's own quota is unknown, so none is assumed.
  *
  * @return int
  */
 function jlife_challenges_reminders_daily_limit() {
-	if ( defined( 'JLIFE_REMINDER_DAILY_LIMIT' ) ) {
-		$limit = (int) JLIFE_REMINDER_DAILY_LIMIT;
-	} else {
-		$limit = function_exists( 'jlife_mail_transport' ) && 'fluentsmtp' === jlife_mail_transport() ? 0 : JLIFE_CHALLENGES_REMINDER_DAILY_LIMIT;
-	}
+	$limit = function_exists( 'jlife_mail_transport' ) && 'fluentsmtp' === jlife_mail_transport() ? 0 : JLIFE_CHALLENGES_REMINDER_DAILY_LIMIT;
 	return max( 0, (int) apply_filters( 'jlife_challenges_reminder_daily_limit', $limit ) );
 }
 
 /**
- * Whether the mail route has been verified for reminders going Live: the legacy Brevo
- * route (it keeps the one-click List-Unsubscribe header intact, #129), or FluentSMTP
- * once an administrator confirmed a real end-to-end test. The name is historical.
+ * Whether the selected mail route is set up for reminders going Live: the legacy Brevo
+ * route (it keeps the one-click List-Unsubscribe header intact, #129), or a ready
+ * FluentSMTP route. The name is historical.
  *
  * @return bool
  */
 function jlife_challenges_reminders_brevo_enabled() {
-	$on = function_exists( 'jlife_mail_live_ready' ) ? jlife_mail_live_ready() : ( function_exists( 'jlife_mail_is_enabled' ) && jlife_mail_is_enabled() );
+	$on = function_exists( 'jlife_mail_delivery_ready' ) ? jlife_mail_delivery_ready() : ( function_exists( 'jlife_mail_is_enabled' ) && jlife_mail_is_enabled() );
 	return (bool) apply_filters( 'jlife_challenges_reminder_brevo_enabled', $on );
 }
 
@@ -252,7 +247,7 @@ function jlife_challenges_reminders_warning_text( $code, array $o ) {
 		case 'mail_unconfigured':
 			return __( 'The email route is not ready (its settings are incomplete or blocked), so reminders cannot be sent. See Settings, J-Life email.', 'jlife-challenges' );
 		case 'brevo_disabled':
-			return __( 'Email delivery has not been verified for reminders. Use Brevo through the existing route, or select FluentSMTP and confirm a real test on Settings, J-Life email, so the one-click unsubscribe is known to work. Do not go live yet.', 'jlife-challenges' );
+			return __( 'Email delivery is not set up for reminders. Use Brevo through the existing route, or select FluentSMTP and make it ready under Settings, J-Life email, so the one-click unsubscribe header is kept. Do not go live yet.', 'jlife-challenges' );
 		case 'test_no_addresses':
 			return __( 'Test mode is selected but no test addresses are set up (JLIFE_REMINDER_TEST_RECIPIENTS is empty), so nobody will be emailed.', 'jlife-challenges' );
 		case 'over_daily_limit':
@@ -546,7 +541,7 @@ function jlife_challenges_reminders_admin_notice( $code ) {
 	$errors = array(
 		'bad_mode'       => __( 'That mode is not available.', 'jlife-challenges' ),
 		'mail_not_ok'    => __( 'Live was not turned on: the mail settings are not ready. Fix the warning on this page first.', 'jlife-challenges' ),
-		'brevo_off'      => __( 'Live was not turned on: email delivery has not been verified for reminders.', 'jlife-challenges' ),
+		'brevo_off'      => __( 'Live was not turned on: email delivery is not set up for reminders.', 'jlife-challenges' ),
 		'confirm_needed' => __( 'Live was not turned on: tick the box to confirm first.', 'jlife-challenges' ),
 	);
 	return isset( $errors[ $code ] ) ? '<div class="notice notice-error"><p>' . esc_html( $errors[ $code ] ) . '</p></div>' : '';

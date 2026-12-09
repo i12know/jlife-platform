@@ -1,24 +1,38 @@
 <?php
 /**
- * Provider-neutral transport selection and fail-closed FluentSMTP readiness (#200).
+ * Optional FluentSMTP route: selection is respected, nothing silently goes elsewhere (#200).
  *
  * No network and no real credentials. FluentSMTP is not installed here: its
- * presence is simulated with the same constants and stored-settings shape the
+ * presence is simulated with the constants and the stored-settings shape the
  * integration reads, and WordPress's mock mailer stands in for "something was
- * sent" (a blocked message returns false and leaves the mock empty).
+ * handed to a transport" (a refused message returns false and leaves it empty).
  *
  * @package jlife-auth
  */
 
 // phpcs:disable WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- assertions against PHPMailer's upstream API.
-// phpcs:disable Generic.Files.OneObjectStructurePerFile.MultipleFound -- the pure and process-isolated classes are colocated deliberately.
+// phpcs:disable Generic.Files.OneObjectStructurePerFile.MultipleFound -- fixtures and the pure and process-isolated classes are colocated deliberately.
 
 /**
- * Pure readiness decisions: no process isolation needed.
+ * A provider that answers "not sent" without throwing.
+ */
+class Jlife_Transport_Failing_Mailer extends MockPHPMailer {
+	/**
+	 * Report failure.
+	 *
+	 * @return bool
+	 */
+	public function postSend() {
+		return false;
+	}
+}
+
+/**
+ * Pure routing decisions: no process isolation needed.
  */
 class Test_Mail_Transport_Assess extends WP_UnitTestCase {
 	/**
-	 * A complete, acceptable FluentSMTP settings blob (credentials are placeholders).
+	 * A FluentSMTP settings blob with one connection.
 	 *
 	 * @param array $connection Replacements for the connection's provider settings.
 	 * @param array $extra      Replacements for the top-level settings.
@@ -27,21 +41,7 @@ class Test_Mail_Transport_Assess extends WP_UnitTestCase {
 	private function settings( array $connection = array(), array $extra = array() ) {
 		return array_merge(
 			array(
-				'use_encrypt' => 'yes',
-				'connections' => array(
-					'k1' => array(
-						'provider_settings' => array_merge(
-							array(
-								'provider'         => 'sendinblue',
-								'sender_email'     => 'latoc@example.test',
-								'force_from_email' => 'yes',
-								'api_key'          => 'ciphertext-placeholder',
-								'key_store'        => 'db',
-							),
-							$connection
-						),
-					),
-				),
+				'connections' => array( 'k1' => array( 'provider_settings' => array_merge( array( 'provider' => 'sendinblue' ), $connection ) ) ),
 				'mappings'    => array( 'latoc@example.test' => 'k1' ),
 				'misc'        => array(),
 			),
@@ -59,13 +59,9 @@ class Test_Mail_Transport_Assess extends WP_UnitTestCase {
 		return array_merge(
 			array(
 				'active'       => true,
-				'version'      => JLIFE_MAIL_FLUENTSMTP_VERSION,
 				'owns_wp_mail' => true,
-				'network'      => false,
 				'competing'    => array(),
 				'log_off'      => true,
-				'own_keys'     => true,
-				'approved'     => true,
 				'settings'     => $this->settings(),
 			),
 			$over
@@ -73,43 +69,23 @@ class Test_Mail_Transport_Assess extends WP_UnitTestCase {
 	}
 
 	/**
-	 * The documented happy paths are ready; every single failure blocks, with its own reason.
+	 * Each routing failure blocks with its own reason; both supported connection types pass.
 	 */
 	public function test_assess_matrix() {
 		$this->assertSame( 'ready', jlife_mail_fluentsmtp_assess( $this->facts() ) );
-		$smtp = $this->settings(
-			array(
-				'provider'   => 'smtp',
-				'host'       => 'smtp.example.test',
-				'port'       => 587,
-				'username'   => 'user',
-				'password'   => 'ciphertext-placeholder',
-				'auth'       => 'yes',
-				'encryption' => 'tls',
-			)
-		);
-		$this->assertSame( 'ready', jlife_mail_fluentsmtp_assess( $this->facts( array( 'settings' => $smtp ) ) ), 'authenticated SMTP over TLS is supported' );
+		$this->assertSame( 'ready', jlife_mail_fluentsmtp_assess( $this->facts( array( 'settings' => $this->settings( array( 'provider' => 'smtp' ) ) ) ) ), 'authenticated SMTP' );
+		$this->assertSame( 'ready', jlife_mail_fluentsmtp_assess( $this->facts( array( 'settings' => $this->settings( array( 'api_key' => '' ) ) ) ) ), 'credential validity is the concern of FluentSMTP' );
 		$cases = array(
-			'plugin_inactive'         => array( 'active' => false ),
-			'version_mismatch'        => array( 'version' => '2.5.1' ),
-			'wp_mail_not_owned'       => array( 'owns_wp_mail' => false ),
-			'network_active'          => array( 'network' => true ),
-			'conflicting_transport'   => array( 'competing' => array( 'legacy_brevo' ) ),
-			'log_not_off'             => array( 'log_off' => false ),
-			'keys_missing'            => array( 'own_keys' => false ),
-			'not_approved'            => array( 'approved' => false ),
-			'not_configured'          => array( 'settings' => false ),
-			'credentials_missing'     => array( 'settings' => $this->settings( array( 'api_key' => '' ) ) ),
-			'provider_unsupported'    => array( 'settings' => $this->settings( array( 'provider' => 'default' ) ) ),
-			'sender_invalid'          => array( 'settings' => $this->settings( array( 'sender_email' => 'not-an-address' ) ) ),
-			'credentials_unprotected' => array( 'settings' => $this->settings( array( 'key_store' => 'wp_config' ) ) ),
+			'plugin_inactive'       => array( 'active' => false ),
+			'wp_mail_not_owned'     => array( 'owns_wp_mail' => false ),
+			'conflicting_transport' => array( 'competing' => array( 'legacy_brevo' ) ),
+			'log_not_off'           => array( 'log_off' => false ),
+			'not_configured'        => array( 'settings' => false ),
+			'php_mail'              => array( 'settings' => $this->settings( array( 'provider' => 'default' ) ) ),
 		);
 		foreach ( $cases as $reason => $over ) {
 			$this->assertSame( $reason, jlife_mail_fluentsmtp_assess( $this->facts( $over ) ), $reason );
 		}
-		$this->assertSame( 'sender_invalid', jlife_mail_fluentsmtp_assess( $this->facts( array( 'settings' => $this->settings( array( 'force_from_email' => 'no' ) ) ) ) ) );
-		$this->assertSame( 'credentials_unprotected', jlife_mail_fluentsmtp_assess( $this->facts( array( 'settings' => $this->settings( array( 'disable_encryption' => 'yes' ) ) ) ) ) );
-		$this->assertSame( 'credentials_unprotected', jlife_mail_fluentsmtp_assess( $this->facts( array( 'settings' => $this->settings( array(), array( 'use_encrypt' => '' ) ) ) ) ) );
 	}
 
 	/**
@@ -125,31 +101,11 @@ class Test_Mail_Transport_Assess extends WP_UnitTestCase {
 	}
 
 	/**
-	 * SMTP must authenticate and encrypt; PHP mail is never an accepted connection type.
-	 */
-	public function test_smtp_must_be_authenticated_and_encrypted() {
-		$base = array(
-			'provider'   => 'smtp',
-			'host'       => 'smtp.example.test',
-			'port'       => 587,
-			'username'   => 'user',
-			'password'   => 'ciphertext-placeholder',
-			'auth'       => 'yes',
-			'encryption' => 'tls',
-		);
-		$this->assertSame( 'insecure_smtp', jlife_mail_fluentsmtp_connection_problem( $this->settings( array_merge( $base, array( 'encryption' => 'none' ) ) ) ) );
-		$this->assertSame( 'credentials_missing', jlife_mail_fluentsmtp_connection_problem( $this->settings( array_merge( $base, array( 'auth' => 'no' ) ) ) ) );
-		$this->assertSame( 'credentials_missing', jlife_mail_fluentsmtp_connection_problem( $this->settings( array_merge( $base, array( 'password' => '' ) ) ) ) );
-		$this->assertSame( 'provider_unsupported', jlife_mail_fluentsmtp_connection_problem( $this->settings( array( 'provider' => 'default' ) ) ) );
-	}
-
-	/**
-	 * Every reason the assessment can return has a stored-safe label (and nothing else is storable).
+	 * Every blocking code has a label, and only a labelled reason is ever stored.
 	 */
 	public function test_reasons_cover_every_blocking_code() {
-		$reasons = jlife_mail_reasons();
-		foreach ( array( 'transport_invalid', 'switched_context', 'plugin_inactive', 'version_mismatch', 'wp_mail_not_owned', 'network_active', 'conflicting_transport', 'log_not_off', 'keys_missing', 'not_approved', 'not_configured', 'multiple_connections', 'simulated', 'provider_unsupported', 'sender_invalid', 'credentials_unprotected', 'credentials_missing', 'insecure_smtp' ) as $code ) {
-			$this->assertArrayHasKey( $code, $reasons, $code );
+		foreach ( array( 'switched_context', 'plugin_inactive', 'wp_mail_not_owned', 'conflicting_transport', 'log_not_off', 'not_configured', 'multiple_connections', 'simulated', 'php_mail' ) as $code ) {
+			$this->assertArrayHasKey( $code, jlife_mail_reasons(), $code );
 		}
 		jlife_mail_record_result( 'blocked', 'recipient@example.test' );
 		$this->assertFalse( get_option( 'jlife_mail_health' ), 'an unlisted reason is never stored' );
@@ -184,8 +140,7 @@ class Test_Mail_Transport_Guard extends WP_UnitTestCase {
 		parent::set_up();
 		$this->log_file = wp_tempnam( 'jlife-mail-transport-test' );
 		ini_set( 'error_log', $this->log_file ); // phpcs:ignore WordPress.PHP.IniSet.Risky -- keep expected operational logs out of the test output.
-		$this->mailer         = new MockPHPMailer( true );
-		$GLOBALS['phpmailer'] = $this->mailer;
+		$this->use_mailer( new MockPHPMailer( true ) );
 		add_filter( 'wp_mail_from', static fn() => 'wordpress@example.test' );
 	}
 
@@ -198,19 +153,28 @@ class Test_Mail_Transport_Guard extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Simulate FluentSMTP being installed, owning wp_mail(), and configured. Selects it.
+	 * Install a mailer as WordPress's global.
+	 *
+	 * @param MockPHPMailer $mailer Mailer.
+	 * @return void
+	 */
+	private function use_mailer( $mailer ) {
+		$this->mailer         = $mailer;
+		$GLOBALS['phpmailer'] = $mailer;
+	}
+
+	/**
+	 * Simulate FluentSMTP being installed, owning wp_mail(), and configured; select it.
 	 *
 	 * @param array $connection Replacements for the connection's provider settings.
-	 * @param array $skip       Constants to leave undefined.
+	 * @param array $skip       Constants/functions to leave undefined.
 	 * @return void
 	 */
 	private function install_fluentsmtp( array $connection = array(), array $skip = array() ) {
 		$constants = array(
-			'FLUENTMAIL_PLUGIN_VERSION' => JLIFE_MAIL_FLUENTSMTP_VERSION,
+			'FLUENTMAIL_PLUGIN_VERSION' => '2.5.0',
 			'FLUENTMAIL_PLUGIN_FILE'    => ( new ReflectionFunction( 'wp_mail' ) )->getFileName(),
 			'FLUENTMAIL_LOG_OFF'        => true,
-			'FLUENTMAIL_ENCRYPT_KEY'    => 'test-key-not-real',
-			'FLUENTMAIL_ENCRYPT_SALT'   => 'test-salt-not-real',
 		);
 		foreach ( $constants as $name => $value ) {
 			if ( ! in_array( $name, $skip, true ) ) {
@@ -223,26 +187,12 @@ class Test_Mail_Transport_Guard extends WP_UnitTestCase {
 		update_option(
 			'fluentmail-settings',
 			array(
-				'use_encrypt' => 'yes',
-				'connections' => array(
-					'k1' => array(
-						'provider_settings' => array_merge(
-							array(
-								'provider'         => 'sendinblue',
-								'sender_email'     => 'latoc@example.test',
-								'force_from_email' => 'yes',
-								'api_key'          => 'ciphertext-placeholder',
-								'key_store'        => 'db',
-							),
-							$connection
-						),
-					),
-				),
+				'connections' => array( 'k1' => array( 'provider_settings' => array_merge( array( 'provider' => 'sendinblue' ), $connection ) ) ),
 				'mappings'    => array( 'latoc@example.test' => 'k1' ),
 				'misc'        => array(),
 			)
 		);
-		$this->assertSame( 'saved', jlife_mail_save_selection( 'fluentsmtp', false ) );
+		$this->assertSame( 'saved', jlife_mail_save_selection( 'fluentsmtp' ) );
 	}
 
 	/**
@@ -264,9 +214,9 @@ class Test_Mail_Transport_Guard extends WP_UnitTestCase {
 	}
 
 	/**
-	 * A ready route sends, and only a status and time are recorded.
+	 * A ready route sends once, and only a status and time are recorded.
 	 */
-	public function test_ready_route_sends_and_records_status_only() {
+	public function test_ready_route_sends_once_and_records_status_only() {
 		$this->install_fluentsmtp();
 		$this->assertSame( 'ready', jlife_mail_verdict() );
 		$this->assertTrue( $this->send() );
@@ -274,24 +224,21 @@ class Test_Mail_Transport_Guard extends WP_UnitTestCase {
 		$this->assertSame( 'accepted', $health['result'] );
 		$this->assertSame( array( 'result', 'at' ), array_keys( $health ) );
 		$this->assertCount( 1, $this->mailer->mock_sent );
+		$this->assertTrue( jlife_mail_delivery_ready() );
 	}
 
 	/**
-	 * Provider errors can hold recipients or fragments of the message: none is stored.
+	 * The recorded result is wp_mail()'s real result, not a success hook that can fire anyway.
 	 */
-	public function test_failure_records_no_error_text() {
+	public function test_failure_is_recorded_from_the_real_result() {
 		$this->install_fluentsmtp();
-		$log = wp_tempnam( 'jlife-mail-test' );
-		$old = ini_get( 'error_log' );
-		ini_set( 'error_log', $log ); // phpcs:ignore WordPress.PHP.IniSet.Risky -- restored below; inspect operational redaction.
-		do_action( 'wp_mail_failed', new WP_Error( 'wp_mail_failed', 'rejected recipient@example.test body 482913 key fake-secret-key' ) );
-		$logged = (string) file_get_contents( $log ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- test-owned temporary log.
-		ini_set( 'error_log', $old ); // phpcs:ignore WordPress.PHP.IniSet.Risky -- restore the original test-process setting.
-		wp_delete_file( $log );
-		$this->assertSame( 'send_failed', get_option( 'jlife_mail_health' )['result'] );
-		foreach ( array( 'recipient@example.test', '482913', 'fake-secret-key', 'placeholder' ) as $private ) {
-			$this->assertStringNotContainsString( $private, wp_json_encode( get_option( 'jlife_mail_health' ) ) . $logged );
-		}
+		$this->use_mailer( new Jlife_Transport_Failing_Mailer( true ) );
+		$this->assertFalse( $this->send() );
+		do_action( 'wp_mail_succeeded', array() ); // FluentSMTP can fire this even though the provider did not accept the message.
+		$health = get_option( 'jlife_mail_health' );
+		$this->assertSame( 'send_failed', $health['result'] );
+		$this->assertStringNotContainsString( 'recipient@example.test', wp_json_encode( $health ) );
+		$this->assertStringNotContainsString( '482913', wp_json_encode( $health ) );
 	}
 
 	/**
@@ -300,7 +247,7 @@ class Test_Mail_Transport_Guard extends WP_UnitTestCase {
 	 * @dataProvider unready_provider
 	 *
 	 * @param string $reason Expected reason code.
-	 * @param array  $skip   Constants to leave undefined.
+	 * @param array  $skip   Constants/functions to leave undefined.
 	 * @param array  $conn   Connection replacements.
 	 */
 	public function test_unready_selection_fails_closed( $reason, array $skip, array $conn ) {
@@ -310,6 +257,8 @@ class Test_Mail_Transport_Guard extends WP_UnitTestCase {
 		$this->assertSame( 'blocked', $health['result'] );
 		$this->assertSame( $reason, $health['reason'] );
 		$this->assertSame( array(), $this->mailer->mock_sent, 'no transport, including PHP mail, was used' );
+		$this->assertFalse( jlife_mail_delivery_ready() );
+		$this->assertTrue( jlife_mail_transport_unready() );
 	}
 
 	/**
@@ -319,24 +268,11 @@ class Test_Mail_Transport_Guard extends WP_UnitTestCase {
 	 */
 	public static function unready_provider() {
 		return array(
-			'plugin inactive'    => array( 'plugin_inactive', array( 'FLUENTMAIL_PLUGIN_VERSION', 'fluentMailSend' ), array() ),
-			'wp_mail not owned'  => array( 'wp_mail_not_owned', array( 'FLUENTMAIL_PLUGIN_FILE' ), array() ),
-			'log not off'        => array( 'log_not_off', array( 'FLUENTMAIL_LOG_OFF' ), array() ),
-			'keys missing'       => array( 'keys_missing', array( 'FLUENTMAIL_ENCRYPT_KEY' ), array() ),
-			'missing credential' => array( 'credentials_missing', array(), array( 'api_key' => '' ) ),
-			'unsupported type'   => array( 'provider_unsupported', array(), array( 'provider' => 'default' ) ),
+			'plugin inactive'   => array( 'plugin_inactive', array( 'FLUENTMAIL_PLUGIN_VERSION', 'fluentMailSend' ), array() ),
+			'wp_mail not owned' => array( 'wp_mail_not_owned', array( 'FLUENTMAIL_PLUGIN_FILE' ), array() ),
+			'log not off'       => array( 'log_not_off', array( 'FLUENTMAIL_LOG_OFF' ), array() ),
+			'php mail'          => array( 'php_mail', array(), array( 'provider' => 'default' ) ),
 		);
-	}
-
-	/**
-	 * A copied database holds the selection but not this installation's approval.
-	 */
-	public function test_cloned_database_must_be_reapproved() {
-		$this->install_fluentsmtp();
-		update_option( 'jlife_mail_transport_binding', hash( 'sha256', 'another installation' ) );
-		$this->assertFalse( $this->send() );
-		$this->assertSame( 'not_approved', get_option( 'jlife_mail_health' )['reason'] );
-		$this->assertSame( array(), $this->mailer->mock_sent );
 	}
 
 	/**
@@ -361,10 +297,32 @@ class Test_Mail_Transport_Guard extends WP_UnitTestCase {
 	}
 
 	/**
+	 * The legacy route re-enters wp_mail(); if FluentSMTP owns it, FluentSMTP would
+	 * carry the message instead of the chosen route, so that is refused, not sent.
+	 */
+	public function test_legacy_route_is_not_silently_carried_by_fluentsmtp() {
+		define( 'JLIFE_MAIL_ENABLED', true );
+		define( 'FLUENTMAIL_PLUGIN_FILE', ( new ReflectionFunction( 'wp_mail' ) )->getFileName() );
+		$this->assertSame( 'legacy', jlife_mail_transport() );
+		$this->assertSame( 'conflicting_transport', jlife_mail_verdict() );
+		$this->assertFalse( $this->send() );
+		$this->assertSame( array(), $this->mailer->mock_sent );
+	}
+
+	/**
+	 * With the legacy route not in use, an installed FluentSMTP is left alone.
+	 */
+	public function test_installed_fluentsmtp_without_selection_is_untouched() {
+		define( 'FLUENTMAIL_PLUGIN_FILE', ( new ReflectionFunction( 'wp_mail' ) )->getFileName() );
+		$this->assertSame( 'legacy', jlife_mail_verdict() );
+		$this->assertTrue( $this->send() );
+	}
+
+	/**
 	 * A later pre_wp_mail callback that resets the result to null cannot revive a refused send.
 	 */
 	public function test_later_callback_cannot_clear_the_refusal() {
-		$this->install_fluentsmtp( array( 'api_key' => '' ) );
+		$this->install_fluentsmtp( array( 'provider' => 'default' ) );
 		add_filter( 'pre_wp_mail', '__return_null', 20 );
 		add_filter( 'pre_wp_mail', '__return_null', PHP_INT_MAX - 1 );
 		$this->assertFalse( $this->send() );
@@ -404,17 +362,6 @@ class Test_Mail_Transport_Guard extends WP_UnitTestCase {
 	}
 
 	/**
-	 * A locked or mistyped constant is honoured, never guessed.
-	 */
-	public function test_constant_locks_selection_and_invalid_value_fails_closed() {
-		define( 'JLIFE_MAIL_TRANSPORT', 'fluentsmtp ' );
-		$this->assertSame( 'invalid', jlife_mail_transport() );
-		$this->assertFalse( $this->send() );
-		$this->assertSame( 'transport_invalid', get_option( 'jlife_mail_health' )['reason'] );
-		$this->assertSame( 'locked', jlife_mail_save_selection( 'legacy', false ) );
-	}
-
-	/**
 	 * Installer blocked and capture modes still decide; an installer SMTP mode conflicts.
 	 */
 	public function test_installer_modes_are_preserved() {
@@ -422,7 +369,6 @@ class Test_Mail_Transport_Guard extends WP_UnitTestCase {
 		eval( 'function latoc_operator_mail_policy() { return array( "mode" => $GLOBALS["jlife_test_installer_mode"] ); }' ); // phpcs:ignore Squiz.PHP.Eval.Discouraged -- stands in for the installer runtime in this isolated process.
 		$this->install_fluentsmtp();
 		$this->assertSame( 'installer_managed', jlife_mail_verdict() );
-
 		$this->assertFalse( $this->send(), 'blocked, and nobody answered: refused, not sent' );
 		$this->assertSame( array(), $this->mailer->mock_sent );
 
@@ -442,29 +388,58 @@ class Test_Mail_Transport_Guard extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Sign-in mail needs only readiness; reminders also need a confirmed real test, tied to the connection.
+	 * The route does not touch Reply-To, unsubscribe headers or the plain-text alternative.
 	 */
-	public function test_live_requires_confirmation_tied_to_the_connection() {
+	public function test_standard_headers_and_plain_text_pass_through() {
 		$this->install_fluentsmtp();
-		$this->assertSame( 'ready', jlife_mail_verdict(), 'sign-in mail is ready without any reminder step' );
-		$this->assertFalse( jlife_mail_live_ready() );
-		$this->assertSame( 'saved', jlife_mail_save_selection( 'fluentsmtp', true ) );
-		$this->assertTrue( jlife_mail_live_ready() );
-		$settings = get_option( 'fluentmail-settings' );
-		$settings['connections']['k1']['provider_settings']['sender_email'] = 'other@example.test';
-		update_option( 'fluentmail-settings', $settings );
-		$this->assertFalse( jlife_mail_live_ready(), 'a different sender needs a new confirmation' );
-		$this->assertSame( 'saved', jlife_mail_save_selection( 'legacy', false ) );
-		$this->assertSame( 'legacy', jlife_mail_transport() );
-		$this->assertFalse( get_option( 'jlife_mail_live_verified' ) );
+		$headers = array(
+			'Reply-To: support@example.test',
+			'List-Unsubscribe: <https://example.test/unsubscribe/abc>',
+			'List-Unsubscribe-Post: List-Unsubscribe=One-Click',
+		);
+		$this->assertTrue( wp_mail( 'recipient@example.test', 'Reminder', 'Synthetic body', $headers ) );
+		$this->assertContains( array( 'support@example.test', '' ), $this->mailer->getReplyToAddresses() );
+		$custom = wp_json_encode( $this->mailer->getCustomHeaders() );
+		$this->assertStringContainsString( 'List-Unsubscribe', $custom );
+		$this->assertStringContainsString( 'One-Click', $custom );
+
+		$this->use_mailer( new MockPHPMailer( true ) );
+		$this->assertTrue(
+			jlife_auth_send_code_mail(
+				'recipient@example.test',
+				array(
+					'subject' => 'Your code',
+					'html'    => '<p>Code 482913</p>',
+					'text'    => 'Code 482913 (plain text)',
+				)
+			)
+		);
+		$this->assertSame( 'Code 482913 (plain text)', $this->mailer->AltBody );
 	}
 
 	/**
-	 * Reminder mail state reports an unready selected route but not the legacy default.
+	 * WP-CLI status names the selected route and never reports Brevo facts for FluentSMTP.
 	 */
-	public function test_unready_helper_matches_selection() {
-		$this->assertFalse( jlife_mail_transport_unready() );
-		$this->install_fluentsmtp( array( 'api_key' => '' ) );
-		$this->assertTrue( jlife_mail_transport_unready() );
+	public function test_cli_status_matches_the_selected_route() {
+		eval( 'class WP_CLI { public static $out = array(); public static function line( $s ) { self::$out[] = $s; } public static function error( $s ) { throw new RuntimeException( $s ); } public static function success( $s ) { self::$out[] = $s; } }' ); // phpcs:ignore Squiz.PHP.Eval.Discouraged -- WP-CLI is not loaded under PHPUnit.
+		require_once dirname( __DIR__ ) . '/includes/class-jlife-mail-command.php';
+		$command = new Jlife_Mail_Command();
+
+		$command->status();
+		$legacy = json_decode( WP_CLI::$out[0], true );
+		$this->assertSame( 'legacy', $legacy['transport'] );
+		$this->assertArrayHasKey( 'configured', $legacy );
+
+		$this->install_fluentsmtp( array( 'provider' => 'default' ) );
+		$command->status();
+		$fluent = json_decode( WP_CLI::$out[1], true );
+		$this->assertSame( 'fluentsmtp', $fluent['transport'] );
+		$this->assertFalse( $fluent['ready'] );
+		$this->assertSame( 'php_mail', $fluent['state'] );
+		$this->assertArrayNotHasKey( 'configured', $fluent );
+		$this->assertArrayNotHasKey( 'provider', $fluent );
+
+		$this->expectException( RuntimeException::class );
+		$command->probe();
 	}
 }

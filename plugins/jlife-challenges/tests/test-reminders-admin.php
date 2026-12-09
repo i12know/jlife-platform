@@ -463,7 +463,7 @@ class Test_Reminders_Admin extends Jlife_Challenges_TestCase {
 		$html = jlife_challenges_reminders_admin_html( jlife_challenges_reminders_admin_overview() );
 		$this->assertStringContainsString( 'email route is not ready', $html );
 		$this->assertStringContainsString( 'JLIFE_REMINDER_TEST_RECIPIENTS is empty', $html );
-		$this->assertStringContainsString( 'Email delivery has not been verified for reminders', $html );
+		$this->assertStringContainsString( 'Email delivery is not set up for reminders', $html );
 		$this->assertStringNotContainsString( 'No problems found', $html );
 	}
 

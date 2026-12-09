@@ -1,27 +1,22 @@
 <?php
 /**
- * Provider-neutral mail transport selection and fail-closed readiness (#200).
+ * Optional FluentSMTP route for wp_mail() (#200). Deliberately small.
  *
- * J-Life keeps calling wp_mail(). This file only decides whether the legacy
- * jlife-auth Brevo transport (mail.php) or an external FluentSMTP plugin
- * carries a message, and refuses to send when the chosen route is not ready.
- * Credentials stay in FluentSMTP's own encrypted settings; nothing here reads,
- * copies, stores or logs a credential, recipient, message body or provider
+ * J-Life keeps calling wp_mail(). FluentSMTP owns everything about delivery:
+ * connections, credential validation and encryption, provider communication,
+ * Reply-To, unsubscribe and plain-text handling, its Email Test. This file only
+ * (1) respects which route an administrator selected, (2) refuses to send when
+ * that route would silently go somewhere else, and (3) records the real
+ * result of each send. It reads no credential, message, recipient or provider
  * response.
  *
  * Existing installations keep the legacy route unless an administrator selects
- * FluentSMTP (admin page) or the site defines JLIFE_MAIL_TRANSPORT.
+ * FluentSMTP (Settings, J-Life email).
  *
  * @package jlife-auth
  */
 
 defined( 'ABSPATH' ) || exit;
-
-/** The only FluentSMTP release this integration was reviewed against. */
-const JLIFE_MAIL_FLUENTSMTP_VERSION = '2.5.0';
-
-/** FluentSMTP connection types this integration accepts: Brevo API and authenticated SMTP. */
-const JLIFE_MAIL_FLUENTSMTP_PROVIDERS = array( 'sendinblue', 'smtp' );
 
 /**
  * The site that owns the mail configuration, even while another site is switched in.
@@ -39,7 +34,7 @@ function jlife_mail_origin_blog_id() {
 /**
  * Read an option from the site that owns the mail configuration.
  *
- * @param string $name    Option name.
+ * @param string $name     Option name.
  * @param mixed  $fallback Value when unset.
  * @return mixed
  */
@@ -49,39 +44,18 @@ function jlife_mail_origin_option( $name, $fallback = false ) {
 }
 
 /**
- * The selected route: 'legacy', 'fluentsmtp', or 'invalid' (never guessed).
- *
- * JLIFE_MAIL_TRANSPORT, when defined, locks the choice. Otherwise an
- * administrator's saved choice applies; nothing saved means the legacy route.
+ * The selected route: 'fluentsmtp', or 'legacy' (the default and anything else).
  *
  * @return string
  */
 function jlife_mail_transport() {
-	$value = defined( 'JLIFE_MAIL_TRANSPORT' ) ? JLIFE_MAIL_TRANSPORT : jlife_mail_origin_option( 'jlife_mail_transport', '' );
-	if ( '' === $value || false === $value || 'legacy' === $value ) {
-		return 'legacy';
-	}
-	return 'fluentsmtp' === $value ? 'fluentsmtp' : 'invalid';
-}
-
-/**
- * Value proving the FluentSMTP choice was made on this installation and site.
- *
- * A cloned database carries the saved choice but not this value, because it is
- * keyed to this installation's address, site IDs and secret salt.
- *
- * @param string $purpose Distinct purpose label.
- * @return string
- */
-function jlife_mail_binding_value( $purpose = 'transport' ) {
-	$origin = jlife_mail_origin_blog_id();
-	return hash_hmac( 'sha256', $purpose . '|' . untrailingslashit( (string) get_home_url( $origin ) ) . '|' . $origin . '|' . get_current_network_id(), wp_salt( 'auth' ) );
+	return 'fluentsmtp' === jlife_mail_origin_option( 'jlife_mail_transport', '' ) ? 'fluentsmtp' : 'legacy';
 }
 
 /**
  * Installer-managed mail mode, when the installer's runtime policy is loaded.
  *
- * @return string '' when absent, else blocked|capture|smtp|other.
+ * @return string '' when absent, else blocked|capture|smtp.
  */
 function jlife_mail_installer_mode() {
 	if ( ! function_exists( 'latoc_operator_mail_policy' ) ) {
@@ -96,7 +70,8 @@ function jlife_mail_installer_mode() {
  * Whether FluentSMTP is the plugin that actually defines wp_mail().
  *
  * If anything else owns wp_mail(), FluentSMTP never runs and WordPress would
- * fall back to the host's PHP mail.
+ * fall back to the host's PHP mail. If FluentSMTP owns it, any other J-Life
+ * transport that re-enters wp_mail() would be carried by FluentSMTP instead.
  *
  * @return bool
  */
@@ -113,7 +88,7 @@ function jlife_mail_fluentsmtp_owns_wp_mail() {
 }
 
 /**
- * Names of other transports that could carry or alter the same message.
+ * Other transports that could carry or alter the same message.
  *
  * @return string[] legacy_brevo|installer_smtp|wp_mail_smtp.
  */
@@ -132,33 +107,26 @@ function jlife_mail_competing_transports() {
 }
 
 /**
- * Gather the facts the readiness decision needs. Reads FluentSMTP's stored
- * settings without decrypting anything.
+ * Gather the facts the decision needs. FluentSMTP's stored settings are read
+ * as stored; nothing is decrypted.
  *
  * @return array
  */
 function jlife_mail_fluentsmtp_facts() {
-	$stored   = jlife_mail_origin_option( 'jlife_mail_transport_binding', '' );
-	$sitewide = (array) get_site_option( 'active_sitewide_plugins', array() );
 	return array(
 		'active'       => defined( 'FLUENTMAIL_PLUGIN_VERSION' ) && function_exists( 'fluentMailSend' ),
-		'version'      => defined( 'FLUENTMAIL_PLUGIN_VERSION' ) ? (string) FLUENTMAIL_PLUGIN_VERSION : '',
 		'owns_wp_mail' => jlife_mail_fluentsmtp_owns_wp_mail(),
-		'network'      => defined( 'FLUENTMAIL_PLUGIN_FILE' ) && isset( $sitewide[ plugin_basename( (string) FLUENTMAIL_PLUGIN_FILE ) ] ),
 		'competing'    => jlife_mail_competing_transports(),
 		'log_off'      => defined( 'FLUENTMAIL_LOG_OFF' ) && true === FLUENTMAIL_LOG_OFF,
-		'own_keys'     => defined( 'FLUENTMAIL_ENCRYPT_KEY' ) && is_string( FLUENTMAIL_ENCRYPT_KEY ) && '' !== FLUENTMAIL_ENCRYPT_KEY
-			&& defined( 'FLUENTMAIL_ENCRYPT_SALT' ) && is_string( FLUENTMAIL_ENCRYPT_SALT ) && '' !== FLUENTMAIL_ENCRYPT_SALT,
-		'approved'     => is_string( $stored ) && '' !== $stored && hash_equals( jlife_mail_binding_value(), $stored ),
 		'settings'     => jlife_mail_origin_option( 'fluentmail-settings', false ),
 	);
 }
 
 /**
- * Check FluentSMTP's stored connection against the supported shape.
+ * Would FluentSMTP's stored settings send somewhere other than the one chosen connection?
  *
- * Exactly one connection, Brevo API or authenticated TLS SMTP, a valid sender,
- * encrypted database-stored credentials, and no fallback or simulation.
+ * Only routing is checked. Whether the connection's credentials are valid, and
+ * whether it can send, is FluentSMTP's own business (use its Email Test).
  *
  * @param mixed $settings The raw fluentmail-settings option.
  * @return string '' when acceptable, otherwise a reason code.
@@ -181,30 +149,8 @@ function jlife_mail_fluentsmtp_connection_problem( $settings ) {
 	if ( isset( $misc['simulate_emails'] ) && 'yes' === $misc['simulate_emails'] ) {
 		return 'simulated';
 	}
-	$ps       = isset( $connections[ $key ]['provider_settings'] ) && is_array( $connections[ $key ]['provider_settings'] ) ? $connections[ $key ]['provider_settings'] : array();
-	$provider = isset( $ps['provider'] ) && is_string( $ps['provider'] ) ? $ps['provider'] : '';
-	if ( ! in_array( $provider, JLIFE_MAIL_FLUENTSMTP_PROVIDERS, true ) ) {
-		return 'provider_unsupported';
-	}
-	$sender = isset( $ps['sender_email'] ) && is_string( $ps['sender_email'] ) ? $ps['sender_email'] : '';
-	if ( false === is_email( $sender ) || ( isset( $ps['force_from_email'] ) && 'no' === $ps['force_from_email'] ) ) {
-		return 'sender_invalid';
-	}
-	if ( empty( $settings['use_encrypt'] ) || ( isset( $ps['disable_encryption'] ) && 'yes' === $ps['disable_encryption'] ) || ( isset( $ps['key_store'] ) && 'db' !== $ps['key_store'] ) ) {
-		return 'credentials_unprotected';
-	}
-	if ( 'sendinblue' === $provider ) {
-		return empty( $ps['api_key'] ) ? 'credentials_missing' : '';
-	}
-	foreach ( array( 'host', 'port', 'username', 'password' ) as $field ) {
-		if ( empty( $ps[ $field ] ) ) {
-			return 'credentials_missing';
-		}
-	}
-	if ( isset( $ps['auth'] ) && 'no' === $ps['auth'] ) {
-		return 'credentials_missing';
-	}
-	return isset( $ps['encryption'] ) && in_array( $ps['encryption'], array( 'ssl', 'tls' ), true ) ? '' : 'insecure_smtp';
+	$provider = $connections[ $key ]['provider_settings']['provider'] ?? '';
+	return 'default' === $provider ? 'php_mail' : '';
 }
 
 /**
@@ -217,26 +163,14 @@ function jlife_mail_fluentsmtp_assess( array $facts ) {
 	if ( empty( $facts['active'] ) ) {
 		return 'plugin_inactive';
 	}
-	if ( JLIFE_MAIL_FLUENTSMTP_VERSION !== ( $facts['version'] ?? '' ) ) {
-		return 'version_mismatch';
-	}
 	if ( empty( $facts['owns_wp_mail'] ) ) {
 		return 'wp_mail_not_owned';
-	}
-	if ( ! empty( $facts['network'] ) ) {
-		return 'network_active';
 	}
 	if ( ! empty( $facts['competing'] ) ) {
 		return 'conflicting_transport';
 	}
 	if ( empty( $facts['log_off'] ) ) {
 		return 'log_not_off';
-	}
-	if ( empty( $facts['own_keys'] ) ) {
-		return 'keys_missing';
-	}
-	if ( empty( $facts['approved'] ) ) {
-		return 'not_approved';
 	}
 	$problem = jlife_mail_fluentsmtp_connection_problem( $facts['settings'] ?? false );
 	return '' === $problem ? 'ready' : $problem;
@@ -245,16 +179,14 @@ function jlife_mail_fluentsmtp_assess( array $facts ) {
 /**
  * What should happen to a message right now.
  *
- * @return string legacy | ready | installer_managed | a blocking reason code
- *                (transport_invalid, switched_context, or a readiness reason).
+ * @return string legacy | ready | installer_managed | a blocking reason code.
  */
 function jlife_mail_verdict() {
-	$transport = jlife_mail_transport();
-	if ( 'legacy' === $transport ) {
-		return 'legacy';
-	}
-	if ( 'invalid' === $transport ) {
-		return 'transport_invalid';
+	if ( 'legacy' === jlife_mail_transport() ) {
+		// The legacy route re-enters wp_mail(); if FluentSMTP owns it, FluentSMTP
+		// would silently carry the message instead of the route that was chosen.
+		$legacy = array_intersect( jlife_mail_competing_transports(), array( 'legacy_brevo', 'installer_smtp' ) );
+		return $legacy && jlife_mail_fluentsmtp_owns_wp_mail() ? 'conflicting_transport' : 'legacy';
 	}
 	if ( is_multisite() && ms_is_switched() ) {
 		return 'switched_context';
@@ -276,7 +208,7 @@ function jlife_mail_verdict_blocks( $verdict ) {
 }
 
 /**
- * Refuse to send when the selected route is not ready (earliest hook).
+ * Refuse to send when the chosen route cannot be honoured (earliest hook).
  *
  * @param null|bool $pre Earlier short-circuit result.
  * @return null|bool
@@ -292,85 +224,55 @@ function jlife_mail_guard_early( $pre ) {
 add_filter( 'pre_wp_mail', 'jlife_mail_guard_early', 0, 1 );
 
 /**
- * Reassert the decision after every other pre_wp_mail callback ran, so a later
- * callback cannot clear the refusal or let an installer-managed message fall
- * through to FluentSMTP.
+ * Last word, after every other pre_wp_mail callback.
  *
- * @param null|bool $pre Result so far.
+ * A later callback cannot clear a refusal or let an installer-managed message
+ * fall through. When the FluentSMTP route is ready and nobody preempted, the
+ * message is sent here so the real result of wp_mail() is known: FluentSMTP
+ * fires wp_mail_succeeded even when the provider call did not succeed, so that
+ * hook is not trusted.
+ *
+ * @param null|bool $pre  Result so far.
+ * @param array     $atts wp_mail() arguments.
  * @return null|bool
  */
-function jlife_mail_guard_final( $pre ) {
+function jlife_mail_guard_final( $pre, $atts = array() ) {
 	$verdict = jlife_mail_verdict();
 	if ( jlife_mail_verdict_blocks( $verdict ) || ( 'installer_managed' === $verdict && null === $pre ) ) {
 		return false;
 	}
-	return $pre;
-}
-add_filter( 'pre_wp_mail', 'jlife_mail_guard_final', PHP_INT_MAX, 1 );
-
-/**
- * Record that FluentSMTP accepted a message (status only; no message data).
- *
- * @return void
- */
-function jlife_mail_fluentsmtp_succeeded() {
-	if ( 'ready' === jlife_mail_verdict() ) {
-		jlife_mail_record_result( 'accepted' );
+	if ( 'ready' !== $verdict || null !== $pre ) {
+		return $pre;
 	}
-}
-add_action( 'wp_mail_succeeded', 'jlife_mail_fluentsmtp_succeeded' );
-
-/**
- * Record a FluentSMTP failure. The error object is ignored on purpose: provider
- * errors can contain recipients, message fragments or credentials.
- *
- * @return void
- */
-function jlife_mail_fluentsmtp_failed() {
-	if ( 'ready' === jlife_mail_verdict() ) {
-		jlife_mail_record_result( 'send_failed' );
+	remove_filter( 'pre_wp_mail', 'jlife_mail_guard_early', 0 );
+	remove_filter( 'pre_wp_mail', 'jlife_mail_guard_final', PHP_INT_MAX );
+	try {
+		$sent = (bool) wp_mail( $atts['to'] ?? '', $atts['subject'] ?? '', $atts['message'] ?? '', $atts['headers'] ?? '', $atts['attachments'] ?? array(), $atts['embeds'] ?? array() );
+	} catch ( Throwable $error ) {
+		// Never log the exception: provider diagnostics can hold credentials or the body.
+		$sent = false;
+	} finally {
+		add_filter( 'pre_wp_mail', 'jlife_mail_guard_early', 0, 1 );
+		add_filter( 'pre_wp_mail', 'jlife_mail_guard_final', PHP_INT_MAX, 2 );
 	}
+	jlife_mail_record_result( $sent ? 'accepted' : 'send_failed' );
+	return $sent;
 }
-add_action( 'wp_mail_failed', 'jlife_mail_fluentsmtp_failed' );
+add_filter( 'pre_wp_mail', 'jlife_mail_guard_final', PHP_INT_MAX, 2 );
 
 /**
- * Fingerprint of the connection an administrator verified for reminders.
- *
- * Built from non-secret fields only, so changing provider or sender invalidates it.
- *
- * @return string '' when FluentSMTP is not the ready route.
- */
-function jlife_mail_live_fingerprint() {
-	if ( 'ready' !== jlife_mail_verdict() ) {
-		return '';
-	}
-	$settings = jlife_mail_origin_option( 'fluentmail-settings', array() );
-	$ps       = (array) reset( $settings['connections'] );
-	$ps       = isset( $ps['provider_settings'] ) ? (array) $ps['provider_settings'] : array();
-	return hash_hmac( 'sha256', ( $ps['provider'] ?? '' ) . '|' . ( $ps['sender_email'] ?? '' ) . '|' . jlife_mail_binding_value( 'live' ), wp_salt( 'auth' ) );
-}
-
-/**
- * Whether reminders may go Live on the selected route. Separate from sign-in
- * readiness: sign-in needs only 'ready'; Live also needs an administrator's
- * confirmation of a real end-to-end test (inbox receipt, one-click unsubscribe).
+ * Whether mail can go out on the selected route (what reminders and sign-in rely on).
  *
  * @return bool
  */
-function jlife_mail_live_ready() {
-	$transport = jlife_mail_transport();
-	if ( 'legacy' === $transport ) {
-		return jlife_mail_is_enabled();
-	}
-	$expected = jlife_mail_live_fingerprint();
-	$stored   = jlife_mail_origin_option( 'jlife_mail_live_verified', '' );
-	return 'fluentsmtp' === $transport && '' !== $expected && is_string( $stored ) && hash_equals( $expected, $stored );
+function jlife_mail_delivery_ready() {
+	return 'fluentsmtp' === jlife_mail_transport() ? 'ready' === jlife_mail_verdict() : jlife_mail_is_enabled();
 }
 
 /**
- * Whether the selected route is blocked for a configuration reason.
+ * Whether FluentSMTP is selected but cannot send.
  *
- * @return bool True only when FluentSMTP is selected but not ready.
+ * @return bool
  */
 function jlife_mail_transport_unready() {
 	return 'fluentsmtp' === jlife_mail_transport() && 'ready' !== jlife_mail_verdict();
@@ -383,57 +285,32 @@ function jlife_mail_transport_unready() {
  */
 function jlife_mail_reasons() {
 	return array(
-		'transport_invalid'       => __( 'JLIFE_MAIL_TRANSPORT has an unknown value. Use "legacy" or "fluentsmtp".', 'jlife-auth' ),
-		'switched_context'        => __( 'Mail was requested while another site was switched in, so it was refused.', 'jlife-auth' ),
-		'plugin_inactive'         => __( 'FluentSMTP is not active on this site.', 'jlife-auth' ),
-		'version_mismatch'        => __( 'This FluentSMTP version has not been reviewed. Install the pinned version.', 'jlife-auth' ),
-		'wp_mail_not_owned'       => __( 'Another plugin or WordPress itself is handling wp_mail(), not FluentSMTP.', 'jlife-auth' ),
-		'network_active'          => __( 'FluentSMTP is network-activated. Activate it on this site only.', 'jlife-auth' ),
-		'conflicting_transport'   => __( 'Another mail transport is enabled for this site. Turn it off so only one route is used.', 'jlife-auth' ),
-		'log_not_off'             => __( 'FLUENTMAIL_LOG_OFF must be set to true in wp-config.php.', 'jlife-auth' ),
-		'keys_missing'            => __( 'FLUENTMAIL_ENCRYPT_KEY and FLUENTMAIL_ENCRYPT_SALT must be set in wp-config.php before saving credentials.', 'jlife-auth' ),
-		'not_approved'            => __( 'FluentSMTP has not been approved for this installation. Save the selection on this page.', 'jlife-auth' ),
-		'not_configured'          => __( 'FluentSMTP has no connection yet.', 'jlife-auth' ),
-		'multiple_connections'    => __( 'Use exactly one FluentSMTP connection, with no fallback or per-address routing.', 'jlife-auth' ),
-		'simulated'               => __( 'FluentSMTP is set to simulate emails, so nothing would be delivered.', 'jlife-auth' ),
-		'provider_unsupported'    => __( 'The FluentSMTP connection must be Brevo (API) or generic SMTP.', 'jlife-auth' ),
-		'sender_invalid'          => __( 'The FluentSMTP sender email is missing or invalid, or forced sender is turned off.', 'jlife-auth' ),
-		'credentials_unprotected' => __( 'FluentSMTP credentials must be stored in the database with encryption on.', 'jlife-auth' ),
-		'credentials_missing'     => __( 'The FluentSMTP connection is missing credentials.', 'jlife-auth' ),
-		'insecure_smtp'           => __( 'SMTP must use SSL or TLS.', 'jlife-auth' ),
+		'switched_context'      => __( 'Mail was requested while another site was switched in, so it was refused.', 'jlife-auth' ),
+		'plugin_inactive'       => __( 'FluentSMTP is not active on this site.', 'jlife-auth' ),
+		'wp_mail_not_owned'     => __( 'Another plugin or WordPress itself is handling wp_mail(), not FluentSMTP.', 'jlife-auth' ),
+		'conflicting_transport' => __( 'Another mail transport is enabled for this site. Turn it off so only one route is used.', 'jlife-auth' ),
+		'log_not_off'           => __( 'FLUENTMAIL_LOG_OFF must be set to true in wp-config.php.', 'jlife-auth' ),
+		'not_configured'        => __( 'FluentSMTP has no connection yet.', 'jlife-auth' ),
+		'multiple_connections'  => __( 'Use exactly one FluentSMTP connection, with no fallback or per-address routing.', 'jlife-auth' ),
+		'simulated'             => __( 'FluentSMTP is set to simulate emails, so nothing would be delivered.', 'jlife-auth' ),
+		'php_mail'              => __( 'The FluentSMTP connection is the host PHP mail option. Choose Brevo or SMTP.', 'jlife-auth' ),
 	);
 }
 
 /**
- * Handle the transport selection form: store the choice and its binding.
+ * Store the route choice.
  *
- * Selecting FluentSMTP is the approval for this installation; selecting the
- * legacy route removes the approval and any reminder confirmation.
- *
- * @param string $choice  legacy|fluentsmtp.
- * @param bool   $confirm Reminder end-to-end test confirmed.
- * @return string saved|locked|bad_choice
+ * @param string $choice legacy|fluentsmtp.
+ * @return string saved|bad_choice
  */
-function jlife_mail_save_selection( $choice, $confirm ) {
-	if ( defined( 'JLIFE_MAIL_TRANSPORT' ) ) {
-		return 'locked';
-	}
-	if ( ! in_array( $choice, array( 'legacy', 'fluentsmtp' ), true ) ) {
-		return 'bad_choice';
+function jlife_mail_save_selection( $choice ) {
+	if ( 'fluentsmtp' === $choice ) {
+		update_option( 'jlife_mail_transport', 'fluentsmtp', false );
+		return 'saved';
 	}
 	if ( 'legacy' === $choice ) {
 		delete_option( 'jlife_mail_transport' );
-		delete_option( 'jlife_mail_transport_binding' );
-		delete_option( 'jlife_mail_live_verified' );
 		return 'saved';
 	}
-	update_option( 'jlife_mail_transport', 'fluentsmtp', false );
-	update_option( 'jlife_mail_transport_binding', jlife_mail_binding_value(), false );
-	$fingerprint = $confirm ? jlife_mail_live_fingerprint() : '';
-	if ( '' !== $fingerprint ) {
-		update_option( 'jlife_mail_live_verified', $fingerprint, false );
-	} else {
-		delete_option( 'jlife_mail_live_verified' );
-	}
-	return 'saved';
+	return 'bad_choice';
 }

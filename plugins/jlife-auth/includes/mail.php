@@ -170,7 +170,7 @@ function jlife_mail_admin_notice() {
 		return;
 	}
 	$health = get_option( 'jlife_mail_health', array() );
-	if ( 'fluentsmtp' === jlife_mail_transport() || 'invalid' === jlife_mail_transport() ) {
+	if ( 'fluentsmtp' === jlife_mail_transport() ) {
 		$verdict = jlife_mail_verdict();
 		$reasons = jlife_mail_reasons();
 		if ( ! jlife_mail_verdict_blocks( $verdict ) && 'send_failed' !== ( $health['result'] ?? '' ) ) {

@@ -17,19 +17,23 @@ class Jlife_Mail_Command {
 	 * @return void
 	 */
 	public function status() {
-		WP_CLI::line(
-			wp_json_encode(
-				array(
-					'transport'      => jlife_mail_transport(),
-					'delivery'       => jlife_mail_verdict(),
-					'provider'       => 'brevo',
-					'enabled_here'   => jlife_mail_is_enabled(),
-					'configured'     => jlife_mail_is_configured(),
-					'private_config' => defined( 'JLIFE_MAIL_CONFIG_LOADED' ) && JLIFE_MAIL_CONFIG_LOADED,
-					'last_attempt'   => get_option( 'jlife_mail_health', array() ),
-				)
-			)
-		);
+		$status = array( 'transport' => jlife_mail_transport() );
+		if ( 'fluentsmtp' === $status['transport'] ) {
+			// FluentSMTP holds the connection and credentials; only whether J-Life will hand mail to it.
+			$verdict         = jlife_mail_verdict();
+			$status['ready'] = 'ready' === $verdict;
+			$status['state'] = $verdict;
+		} else {
+			$status += array(
+				'provider'       => 'brevo',
+				'enabled_here'   => jlife_mail_is_enabled(),
+				'configured'     => jlife_mail_is_configured(),
+				'private_config' => defined( 'JLIFE_MAIL_CONFIG_LOADED' ) && JLIFE_MAIL_CONFIG_LOADED,
+			);
+		}
+		// "accepted" means wp_mail() returned success, not that an inbox received the message.
+		$status['last_attempt'] = get_option( 'jlife_mail_health', array() );
+		WP_CLI::line( wp_json_encode( $status ) );
 	}
 
 	/**
@@ -38,6 +42,9 @@ class Jlife_Mail_Command {
 	 * @return void
 	 */
 	public function probe() {
+		if ( 'fluentsmtp' === jlife_mail_transport() ) {
+			WP_CLI::error( 'Not applicable: FluentSMTP is selected. Use the Email Test in FluentSMTP itself.' );
+		}
 		$context = stream_context_create(
 			array(
 				'ssl' => array(
