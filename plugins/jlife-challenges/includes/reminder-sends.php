@@ -454,14 +454,18 @@ function jlife_challenges_reminder_preview( $campaign, $index, $locale ) {
 
 /**
  * Whether the mail transport can send. When Brevo is enabled for this site but
- * its private configuration is incomplete, sending is blocked (never a silent
- * fallback to host mail).
+ * its private configuration is incomplete, or the selected FluentSMTP route is
+ * not ready, sending is blocked (never a silent fallback to host mail). Sign-in
+ * mail does not depend on this or on the reminder mode.
  *
  * @return string 'ok' or 'configuration_missing'.
  */
 function jlife_challenges_reminder_mail_state() {
 	$state = 'ok';
 	if ( function_exists( 'jlife_mail_is_enabled' ) && jlife_mail_is_enabled() && function_exists( 'jlife_mail_is_configured' ) && ! jlife_mail_is_configured() ) {
+		$state = 'configuration_missing';
+	}
+	if ( function_exists( 'jlife_mail_transport_unready' ) && jlife_mail_transport_unready() ) {
 		$state = 'configuration_missing';
 	}
 	return (string) apply_filters( 'jlife_challenges_reminder_mail_state', $state );

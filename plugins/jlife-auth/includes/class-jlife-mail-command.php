@@ -20,6 +20,8 @@ class Jlife_Mail_Command {
 		WP_CLI::line(
 			wp_json_encode(
 				array(
+					'transport'      => jlife_mail_transport(),
+					'delivery'       => jlife_mail_verdict(),
 					'provider'       => 'brevo',
 					'enabled_here'   => jlife_mail_is_enabled(),
 					'configured'     => jlife_mail_is_configured(),
