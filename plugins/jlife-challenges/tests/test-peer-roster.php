@@ -224,6 +224,9 @@ class Test_Peer_Roster extends Jlife_Challenges_TestCase {
 		$group = $this->g['g1'];
 		$actor = $this->u['organizer'];
 		$this->assertIsInt( jlife_challenges_enroll( $actor, $teen, $group, 'minor' ) );
+		if ( function_exists( 'jlife_auth_record_consent' ) ) {
+			jlife_auth_record_consent( $teen );
+		}
 		$this->assertTrue( jlife_challenges_record_roster_agreement( $teen, JLIFE_CHALLENGES_ROSTER_VERSION ) );
 		$this->assertTrue( jlife_challenges_record_roster_agreement( $this->u['a'], JLIFE_CHALLENGES_ROSTER_VERSION ) );
 		$names = fn() => $this->request_roster( $this->u['a'], $group )->get_data()['html'];
