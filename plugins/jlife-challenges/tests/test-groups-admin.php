@@ -1386,15 +1386,18 @@ class Test_Groups_Admin extends Jlife_Challenges_TestCase {
 	}
 
 	/**
-	 * The audio beta (#289) counts an active enrollment in a campaign that is
-	 * not a draft and not closed, and nothing else.
+	 * The audio beta (#289) counts the person's active enrollment in the
+	 * reading's own campaign, when that campaign is not a draft and not closed,
+	 * and nothing else.
 	 */
 	public function test_scripture_audio_eligible() {
 		global $wpdb;
-		$eligible = fn( $user ) => (bool) apply_filters( 'jlife_scripture_audio_eligible', false, $user );
+		$eligible = fn( $user, $campaign = null ) => (bool) apply_filters( 'jlife_scripture_audio_eligible', false, $user, $campaign ?? $this->campaign );
 		$this->assertTrue( $eligible( $this->u['d'] ) );
 		$this->assertFalse( $eligible( $this->u['editor'] ), 'Not enrolled.' );
 		$this->assertFalse( $eligible( 0 ) );
+		$this->assertFalse( $eligible( $this->u['d'], 0 ), 'No campaign.' );
+		$this->assertFalse( $eligible( $this->u['d'], 999999 ), 'No such campaign.' );
 		foreach ( array(
 			'draft'  => false,
 			'closed' => false,
@@ -1405,5 +1408,53 @@ class Test_Groups_Admin extends Jlife_Challenges_TestCase {
 		}
 		$wpdb->update( jlife_challenges_table( 'enrollments' ), array( 'status' => 'left' ), array( 'user_id' => $this->u['d'] ) );
 		$this->assertFalse( $eligible( $this->u['d'] ), 'Left the campaign.' );
+	}
+
+	/**
+	 * End to end through the audio endpoint's own check, with the beta on:
+	 * an active enrollment in campaign A does not open audio for closed
+	 * campaign B, even one the person was in; someone who joins A later gets
+	 * it without being listed; leaving after the page is shown ends it.
+	 */
+	public function test_scripture_audio_by_campaign() {
+		if ( ! function_exists( 'jlife_scripture_audio_permission' ) ) {
+			$this->markTestSkipped( 'jlife-scripture is not beside this plugin.' );
+		}
+		add_filter( 'jlife_scripture_audio_mode', static fn() => 'all' );
+		$a = $this->campaign;
+		$b = jlife_challenges_create_campaign(
+			$this->u['organizer'],
+			array(
+				'campaign_key' => 'closed-' . wp_generate_password( 6, false ),
+				'plan_id'      => 'rpl-life-and-teachings-of-jesus-2026',
+				'title'        => 'Campaign B (test)',
+				'start_date'   => '2026-12-20',
+				'end_date'     => '2027-04-02',
+				'status'       => 'active',
+			)
+		);
+		$this->assertIsInt( jlife_challenges_enroll_solo( $this->u['d'], $b, 'adult' ) );
+		$this->assertIsArray( jlife_challenges_close_campaign( $this->u['organizer'], $b ) );
+		$may = function ( $user, $campaign ) {
+			wp_set_current_user( $user );
+			$request = new WP_REST_Request( 'POST', '/jlife/v1/scripture-audio' );
+			$request->set_header( 'X-WP-Nonce', wp_create_nonce( 'wp_rest' ) );
+			$request->set_param( 'payload', jlife_scripture_audio_payload( $user, 'BSB', array( 'Mark 1:15' ), $campaign ) );
+			return true === jlife_scripture_audio_permission( $request );
+		};
+		$this->assertTrue( $may( $this->u['d'], $a ), 'Active in A.' );
+		$this->assertFalse( $may( $this->u['d'], $b ), 'B is closed, though A is active.' );
+		$this->assertFalse( $may( $this->u['e'], $b ), 'Never in B.' );
+
+		$new = self::factory()->user->create( array( 'role' => 'subscriber' ) );
+		$this->assertFalse( $may( $new, $a ), 'Not enrolled yet.' );
+		$this->assertIsInt( jlife_challenges_enroll_solo( $new, $a, 'adult' ) );
+		$this->assertTrue( $may( $new, $a ), 'Joined: no approval, not on any list.' );
+		$this->assertSame( array(), jlife_scripture_audio_users() );
+
+		global $wpdb;
+		$wpdb->update( jlife_challenges_table( 'enrollments' ), array( 'status' => 'left' ), array( 'user_id' => $new ) );
+		$this->assertFalse( $may( $new, $a ), 'Left: the payload from before is refused.' );
+		wp_set_current_user( 0 );
 	}
 }

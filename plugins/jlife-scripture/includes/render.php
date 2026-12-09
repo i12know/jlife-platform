@@ -83,7 +83,8 @@ function jlife_scripture_reader_choice( $lang ) {
  *
  * @param mixed $day     Plan day: passages[] { display }, optional i18n.<lang>.passages[] labels.
  * @param int   $user_id Participant whose Bible(s) to show (0 = not signed in: the page's language default).
- * @param array $args    { language?: "en"|"vi" shows that language's default Bible and ignores the participant's choice (the public /reading/ pages) }.
+ * @param array $args    { language?: "en"|"vi" shows that language's default Bible and ignores the participant's choice (the public /reading/ pages),
+ *                       campaign?: the reading's campaign ID, for audio in the beta (#289) }.
  * @return string Markup (empty when the day has no passages).
  */
 function jlife_scripture_render_day( $day, $user_id = 0, $args = array() ) {
@@ -104,7 +105,7 @@ function jlife_scripture_render_day( $day, $user_id = 0, $args = array() ) {
 	$labels  = (array) ( $day['i18n'][ $lang ]['passages'] ?? array() );
 	$out     = '';
 	$notices = array();
-	$audio   = jlife_scripture_audio_for_reader( $user_id, $forced, $choices[0], $passages ); // Testers only (#289); null changes nothing.
+	$audio   = jlife_scripture_audio_for_reader( $user_id, $forced, $choices[0], $passages, (int) ( $args['campaign'] ?? 0 ) ); // #289; null changes nothing.
 	foreach ( array_values( $passages ) as $i => $passage ) {
 		$display  = (string) ( is_array( $passage ) ? ( $passage['display'] ?? '' ) : $passage );
 		$label    = is_string( $labels[ $i ] ?? null ) && '' !== $labels[ $i ] ? $labels[ $i ] : $display;
