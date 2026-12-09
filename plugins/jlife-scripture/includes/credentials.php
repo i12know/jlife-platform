@@ -311,6 +311,7 @@ function jlife_scripture_credential_apibible_site_scope() {
  */
 function jlife_scripture_credential_migrate() {
 	static $busy = false;
+
 	$raw = (string) get_option( JLIFE_SCRIPTURE_AUDIO_OPTION, '' );
 	if ( $busy || '' === $raw || hash_equals( (string) get_option( JLIFE_SCRIPTURE_CREDENTIAL_SYNCED, '' ), md5( $raw ) ) ) {
 		return;

@@ -542,6 +542,7 @@ class Test_Credentials extends Jlife_Scripture_TestCase {
 	 */
 	public function test_rollback_then_upgrade_again() {
 		$tester = $this->participant( 'en' );
+		add_filter( 'jlife_scripture_audio_people', static fn() => array( $tester => 'Tester' ) );
 		$this->assertSame( 'saved', $this->submit( 'biblebrain', 'save', $this->keys['biblebrain'] ) );
 		$this->assertSame( 'saved', jlife_scripture_audio_admin_apply( 'POST', array( 'nonce' => wp_create_nonce( JLIFE_SCRIPTURE_AUDIO_ACTION ), 'do' => 'save', 'on' => true, 'users' => array( $tester ) ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- one form.
 
@@ -582,6 +583,7 @@ class Test_Credentials extends Jlife_Scripture_TestCase {
 	 */
 	public function test_bible_brain_copies_never_diverge() {
 		$tester = $this->participant( 'en' );
+		add_filter( 'jlife_scripture_audio_people', static fn() => array( $tester => 'Tester' ) );
 		$this->assertSame( 'saved', $this->submit( 'biblebrain', 'save', $this->keys['biblebrain'] ) );
 		jlife_scripture_audio_admin_apply( 'POST', array( 'nonce' => wp_create_nonce( JLIFE_SCRIPTURE_AUDIO_ACTION ), 'do' => 'save', 'on' => true, 'users' => array( $tester ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- one form.
 		$copy = get_option( JLIFE_SCRIPTURE_AUDIO_OPTION );
