@@ -353,7 +353,8 @@ class Test_Audio_Admin extends Jlife_Scripture_TestCase {
 	 * campaign 3 unless another is named. The endpoint gets a payload signed
 	 * for that person and campaign, as the reader would give them.
 	 *
-	 * @param int $user_id User.
+	 * @param int $user_id  User.
+	 * @param int $campaign The reading's campaign.
 	 * @return array{ 0: bool, 1: bool } Buttons on their own reader; the endpoint's permission.
 	 */
 	private function access( $user_id, $campaign = 3 ) {
