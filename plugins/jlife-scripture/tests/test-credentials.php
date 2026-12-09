@@ -498,6 +498,76 @@ class Test_Credentials extends Jlife_Scripture_TestCase {
 	}
 
 	/**
+	 * The earlier version's Remove, as that code did it (290934f,
+	 * includes/audio-admin.php): with testers it keeps the row with no key and
+	 * audio off; with no testers it deletes the row outright.
+	 */
+	private function old_remove() {
+		$saved = jlife_scripture_audio_saved();
+		if ( $saved['users'] ) {
+			$this->store_old( array( 'key' => '', 'on' => false, 'mode' => 'off', 'users' => $saved['users'] ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- the old record.
+			return;
+		}
+		$this->assertTrue( 'none' === $saved['state'] || delete_option( JLIFE_SCRIPTURE_AUDIO_OPTION ) );
+	}
+
+	/**
+	 * Rollback, the earlier version removes the key with no testers (the row is
+	 * deleted), upgrade again: the key stays removed. A site that never had
+	 * audio settings is not mistaken for one.
+	 */
+	public function test_rollback_removal_with_no_testers_stays_removed() {
+		$this->assertSame( 'saved', $this->submit( 'biblebrain', 'save', $this->keys['biblebrain'] ) );
+		$this->assertSame( array(), jlife_scripture_audio_saved()['users'], 'No testers.' );
+		$this->assertNotFalse( get_option( JLIFE_SCRIPTURE_AUDIO_OPTION ), 'The rollback copy exists.' );
+
+		$this->old_remove();
+		$this->assertFalse( get_option( JLIFE_SCRIPTURE_AUDIO_OPTION ), 'The earlier version deleted the row.' );
+
+		$this->assertSame( '', jlife_scripture_audio_key(), 'Not brought back by the upgrade.' );
+		$this->assertFalse( get_option( jlife_scripture_credential_option( 'biblebrain' ) ) );
+		$this->assertSame( 'none', jlife_scripture_credential_source( 'biblebrain' ) );
+
+		$writes = 0;
+		$count  = static function ( $query ) use ( &$writes ) {
+			$writes += (int) preg_match( '/^\s*(INSERT|UPDATE|DELETE|REPLACE)/i', $query );
+			return $query;
+		};
+		add_filter( 'query', $count );
+		jlife_scripture_audio_key();
+		jlife_scripture_credential_source( 'biblebrain' );
+		remove_filter( 'query', $count );
+		$this->assertSame( 0, $writes, 'Once reconciled, reads write nothing.' );
+
+		$this->assertSame( 'saved', $this->submit( 'biblebrain', 'save', 'made-up-new-key' ), 'A key can be saved again.' );
+		$this->assertSame( 'made-up-new-key', jlife_scripture_audio_key() );
+		$this->assertSame( 'made-up-new-key', jlife_scripture_audio_saved()['key'] );
+
+		// With testers the earlier version keeps the row; that is covered too.
+		$tester = $this->participant( 'en' );
+		add_filter( 'jlife_scripture_audio_people', static fn() => array( $tester => 'Tester' ) );
+		jlife_scripture_audio_admin_apply( 'POST', array( 'nonce' => wp_create_nonce( JLIFE_SCRIPTURE_AUDIO_ACTION ), 'do' => 'save', 'on' => true, 'users' => array( $tester ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- one form.
+		$this->old_remove();
+		$this->assertNotFalse( get_option( JLIFE_SCRIPTURE_AUDIO_OPTION ) );
+		$this->assertSame( '', jlife_scripture_audio_key() );
+		$this->assertFalse( get_option( jlife_scripture_credential_option( 'biblebrain' ) ) );
+		$this->assertSame( array( $tester ), jlife_scripture_audio_saved()['users'] );
+	}
+
+	/**
+	 * A site that never had audio settings, with a key from elsewhere: no
+	 * fingerprint, nothing written, nothing removed.
+	 */
+	public function test_site_without_audio_settings_is_left_alone() {
+		$this->assertSame( 'saved', $this->submit( 'apibible', 'save', $this->keys['apibible'] ) );
+		update_option( jlife_scripture_credential_option( 'biblebrain' ), jlife_scripture_credential_seal( $this->keys['biblebrain'], 'biblebrain' ), false );
+		$this->assertFalse( get_option( JLIFE_SCRIPTURE_AUDIO_OPTION ) );
+		$this->assertFalse( get_option( JLIFE_SCRIPTURE_CREDENTIAL_SYNCED ) );
+		$this->assertSame( $this->keys['biblebrain'], jlife_scripture_audio_key() );
+		$this->assertFalse( get_option( JLIFE_SCRIPTURE_CREDENTIAL_SYNCED ) );
+	}
+
+	/**
 	 * The upgrade: the Bible Brain key saved inside the audio settings moves to
 	 * its own option once, audio access is unchanged, and the old copy stays in
 	 * step for a rollback (replace and remove included).

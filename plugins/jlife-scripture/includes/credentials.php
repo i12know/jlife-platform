@@ -304,20 +304,33 @@ function jlife_scripture_credential_apibible_site_scope() {
  * it) is copied to its own option: on the first read after the upgrade, and
  * again whenever those settings were changed by something other than this
  * version, such as the earlier version after a code rollback. That includes a
- * key removed there. This version records a fingerprint of the audio settings
- * every time it writes them, so a normal read writes nothing. An unreadable
+ * key removed there, including settings deleted outright (the earlier
+ * version's Remove with no testers). This version records a fingerprint of
+ * the audio settings every time it writes them, so a normal read writes
+ * nothing, and a site that never had them is told apart. An unreadable
  * old value is left alone and tried again later; mode and testers are never
  * changed here.
  */
 function jlife_scripture_credential_migrate() {
 	static $busy = false;
 
-	$raw = (string) get_option( JLIFE_SCRIPTURE_AUDIO_OPTION, '' );
-	if ( $busy || '' === $raw || hash_equals( (string) get_option( JLIFE_SCRIPTURE_CREDENTIAL_SYNCED, '' ), md5( $raw ) ) ) {
-		return;
+	$raw  = (string) get_option( JLIFE_SCRIPTURE_AUDIO_OPTION, '' );
+	$seen = (string) get_option( JLIFE_SCRIPTURE_CREDENTIAL_SYNCED, '' );
+	if ( $busy || hash_equals( $seen, md5( $raw ) ) || ( '' === $raw && '' === $seen ) ) {
+		return; // In step, or a site that never had audio settings.
 	}
 	$busy = true;
-	$old  = jlife_scripture_audio_saved();
+	if ( '' === $raw ) {
+		// The settings were there when this version last wrote them and are gone:
+		// the earlier version's Remove deletes them when there are no testers.
+		if ( jlife_scripture_credential_store( 'biblebrain', '' ) ) {
+			update_option( JLIFE_SCRIPTURE_CREDENTIAL_SYNCED, md5( '' ), false );
+			jlife_scripture_credential_note( 'biblebrain', array( 'changed_at' => time(), 'changed_by' => 0, 'test' => '', 'tested_at' => 0 ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- one record.
+		}
+		$busy = false;
+		return;
+	}
+	$old = jlife_scripture_audio_saved();
 	if ( 'ok' === $old['state'] ) {
 		$now  = jlife_scripture_credential_saved( 'biblebrain' );
 		$same = 'ok' === $now['state'] ? $now['key'] === $old['key'] : '' === $old['key'] && 'none' === $now['state'];
