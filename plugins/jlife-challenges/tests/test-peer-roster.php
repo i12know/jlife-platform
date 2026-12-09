@@ -86,7 +86,7 @@ class Test_Peer_Roster extends Jlife_Challenges_TestCase {
 		$this->assertSame( $this->request_roster( $a, $group )->get_data(), $this->request_roster( $b, $group )->get_data() );
 		$opened = jlife_challenges_group_body( jlife_challenges_group_view( $b, $group ), '', '', array( 'roster_open' => true ) );
 		$this->assertStringContainsString( '<details class="jl-group-roster" open>', $opened );
-		$this->assertStringNotContainsString( 'name="jl_roster_agree"', $opened );
+		$this->assertStringNotContainsString( 'name="jl_group_action" value="roster_agree"', $opened );
 		$this->assertStringNotContainsString( 'Roster Ada', $opened );
 
 		foreach ( array( 0, $this->u['c'], $this->u['organizer'] ) as $viewer ) {
