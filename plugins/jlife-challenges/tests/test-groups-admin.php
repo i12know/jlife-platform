@@ -1363,4 +1363,25 @@ class Test_Groups_Admin extends Jlife_Challenges_TestCase {
 		$this->assertSame( $enabled, $this->audit_count( 'group_enabled' ), 'no audit row' );
 		$this->assertFalse( jlife_challenges_can_read_feed( $this->u['b'], $g1 ) );
 	}
+
+	/**
+	 * Audio testers are chosen from active participants, by name and only by an
+	 * organizer (#289). A name that is an email address is not shown.
+	 */
+	public function test_scripture_people() {
+		$this->assertSame( array(), jlife_challenges_scripture_people() );
+		wp_set_current_user( $this->u['editor'] );
+		$this->assertSame( array(), jlife_challenges_scripture_people() );
+		wp_update_user(
+			array(
+				'ID'           => $this->u['e'],
+				'display_name' => 'person@example.test',
+			)
+		);
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+		$people = jlife_challenges_scripture_people();
+		$this->assertSame( 'Dname', $people[ $this->u['d'] ] );
+		$this->assertSame( 'Participant #' . $this->u['e'], $people[ $this->u['e'] ] );
+		$this->assertArrayNotHasKey( $this->u['editor'], $people );
+	}
 }

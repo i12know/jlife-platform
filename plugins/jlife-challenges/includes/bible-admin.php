@@ -2,7 +2,7 @@
 /**
  * J-Life → Scripture (#141): this month's API.Bible usage for site admins, so
  * the team notices before the Starter plan's 5,000 calls a month run out.
- * Read only; counts only. Lives under the J-Life menu the Reminders page adds.
+ * Counts only. jlife-scripture adds its Bible Brain settings below (#289). Lives under the J-Life menu the Reminders page adds.
  *
  * @package jlife-challenges
  */
@@ -15,6 +15,7 @@ defined( 'ABSPATH' ) || exit;
 const JLIFE_CHALLENGES_SCRIPTURE_PAGE = 'jlife-scripture';
 
 add_action( 'admin_menu', 'jlife_challenges_scripture_admin_menu', 11 );
+add_filter( 'jlife_scripture_audio_people', 'jlife_challenges_scripture_people' );
 
 /**
  * Add J-Life → Scripture (site admins only), after J-Life → Reminders.
@@ -53,7 +54,35 @@ function jlife_challenges_scripture_admin_html( array $usage, $keyed ) {
 	foreach ( $rows as $row ) {
 		$html .= '<tr><th scope="row">' . esc_html( $row[0] ) . '</th><td>' . esc_html( $row[1] ) . '</td></tr>';
 	}
-	return $html . '</tbody></table></div>';
+	/**
+	 * Filters further sections of the page (escaped HTML), from jlife-scripture.
+	 *
+	 * @param string $sections HTML.
+	 */
+	return $html . '</tbody></table>' . apply_filters( 'jlife_challenges_scripture_sections', '' ) . '</div>';
+}
+
+/**
+ * Everyone with an active enrollment on this site, for choosing audio testers
+ * (#289). Organizers only; display names, never an email address.
+ *
+ * @return array User ID => name, by name.
+ */
+function jlife_challenges_scripture_people() {
+	if ( ! jlife_challenges_is_organizer( get_current_user_id() ) ) {
+		return array();
+	}
+	global $wpdb;
+	$e   = jlife_challenges_table( 'enrollments' );
+	$out = array();
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- custom table; name from $wpdb->prefix.
+	$ids = array_map( 'intval', $wpdb->get_col( "SELECT DISTINCT user_id FROM {$e} WHERE status = 'active' AND user_id > 0" ) );
+	cache_users( $ids );
+	foreach ( $ids as $id ) {
+		$out[ $id ] = jlife_challenges_admin_person_name( $id );
+	}
+	uasort( $out, 'strcasecmp' );
+	return $out;
 }
 
 /**

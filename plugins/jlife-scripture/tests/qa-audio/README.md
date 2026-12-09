@@ -72,6 +72,15 @@ Signed in as the tester, open Day 11 (John 1:29-51), the only day with synthetic
 
 The fixture must be gone: while its file is installed, `live` does nothing. Real mode offers `ENGNLHN1DA` (NLT, her.BIBLE) and, by the owner's decision of December 8, `VIEVOVN2DA` (Vietnamese Old Version, dramatized) for Kinh Thánh 1925. No application code changes.
 
+### Or: enter the key in WP-Admin
+
+Only once the Bible Brain settings are deployed to QA. This needs the same owner's GO and replaces steps 2 to 4 above; those steps stay the fallback. Use this version of `qa-audio-settings.php`.
+
+1. HP: create `audio.json` (0600) with `"live": "admin"`, `"key": ""`, `"tester": 0` and `until`.
+2. **Bumble, signed in as a super admin:** open J-Life → Scripture, enter the key, choose the tester, tick "On for the testers below" and save. Then press Test connection.
+
+To turn it off, follow part 6 in order. A key still saved in WP-Admin when the temporary files are deleted would turn audio back on for its testers.
+
 ## 5. Check real playback, QA still closed
 
 Use the tester account with nothing saved under My Bible. Do this in English, then with Language set to Tiếng Việt.
@@ -82,7 +91,7 @@ Use the tester account with nothing saved under My Bible. Do this in English, th
 - [ ] Vietnamese: a Vietnamese speaker follows the text while listening.
 - [ ] Note the lookup time for the demonstration day and for the long request. If lookups fail at 12 s, that day is too slow: choose a shorter one.
 - [ ] In the browser's network list, audio comes from the provider's address and nothing contains the key.
-- [ ] Search every log you can read for the key, taking it from `audio.json` without printing it: 0 matches. **Any match: go to part 6 and replace the key.**
+- [ ] Search every log you can read for the key, without printing it (from `audio.json`, or with `jlife_scripture_audio_key()` in a private WP-CLI script): 0 matches. **Any match: go to part 6 and replace the key.**
 
 Then open QA for the call only, with the mail restriction and sign-in steps in the operational plan.
 
@@ -92,7 +101,7 @@ Then open QA for the call only, with the mail restriction and sign-in steps in t
 
 1. Switch QA to `CLOSE`.
 2. Delete `audio.json`.
-3. Delete `qa-audio-settings.php` **and `bible.php` together**. If `qa-audio-fixture.php` is still there, delete it too.
+3. **If the key was entered in WP-Admin, press Remove saved key on J-Life → Scripture first**, or run `wp option delete jlife_scripture_audio_settings`: the next deletion lifts the block. Delete `qa-audio-settings.php` **and `bible.php` together**. If `qa-audio-fixture.php` is still there, delete it too.
 4. Delete the private `qa-audio` folder and `wp-content/uploads/qa-audio/`. Check File Manager's Trash for copies.
 5. End the tester account's sessions.
 6. Run `installer.php verify`; it must pass. It checks managed code only, so check step 4 separately.

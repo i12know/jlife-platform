@@ -44,7 +44,13 @@ Wired in: **Today and `/soap`** (`jlife_challenges_render_reader()` in `jlife-ch
 
 A speaker button beside each passage of the signed-in reader plays the day from that passage to the end, then stops. Tap any button to pause. **Off by default.** It follows the reader's first Bible, never another edition, and shows no button when that Bible has no enabled recording or any passage of the day cannot be played. Not on the public `/reading/` pages. Listening writes nothing: no entries, points or analytics.
 
-Turn it on in the host's private config (never in the repository):
+Turn it on at **J-Life → Scripture → Bible Brain** (super admins on multisite, administrators on a single site): enter the key, choose testers from the active participants, tick the box, save. The page shows whether a key is set and where it comes from, never the key.
+
+- **Storage:** one option (`jlife_scripture_audio_settings`, not autoloaded) holds the key, the switch and the testers, encrypted. The encryption key is derived from the host's `SECURE_AUTH_KEY` and `SECURE_AUTH_SALT` constants, not from `JLIFE_INVITE_KEY`: LATOC installer sites (hosted QA) have no invitation key, and rotating it must not stop audio. Without proper salts in the configuration, or without sodium, nothing can be saved.
+- **Bound to one installation:** site address, site ID, database name and table prefix. A database copied elsewhere, a LATOC installer restore (it makes new salts), a changed address or a salt rotation leaves the saved value unreadable: audio is off and the page asks for the key again. There is no re-encryption command. Rotating `JLIFE_INVITE_KEY` has no effect.
+- **What encryption does not cover:** someone who has both the database and the host's configuration can decrypt the key. LATOC installer backups hold both. Removing the key here does not cancel it at Bible Brain or erase older backups.
+
+The host's private config (never the repository) can set either part instead, and wins when defined, even when empty:
 
 ```php
 define( 'JLIFE_SCRIPTURE_AUDIO_USERS', array( 12, 34 ) ); // WordPress user IDs of the testers.

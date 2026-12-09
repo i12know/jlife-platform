@@ -172,6 +172,8 @@ jobs:
         run: npx wp-env run tests-cli --env-cwd=wp-content/plugins/jlife-auth vendor/bin/phpunit
       - name: Run jlife-scripture test suite
         run: npx wp-env run tests-cli --env-cwd=wp-content/plugins/jlife-scripture vendor/bin/phpunit
+      - name: Verify Bible Brain settings are super-admin only on multisite
+        run: npx wp-env run tests-cli --env-cwd=wp-content/plugins/jlife-scripture env WP_MULTISITE=1 vendor/bin/phpunit --filter Test_Audio_Admin
       - name: Verify mail transport across actual multisite switches
         run: npx wp-env run tests-cli --env-cwd=wp-content/plugins/jlife-auth env WP_MULTISITE=1 vendor/bin/phpunit --filter Test_Mail
       - name: Verify emailed codes stay participant-only across a real multisite network
