@@ -336,6 +336,107 @@ const buffer = (p, ms) => {
 	p.handlers.playing();
 };
 
+// Seek events in the order browsers send them (#397). The HTML seek steps
+// clear `seeking`, then fire timeupdate, then seeked: the jump arrives
+// before its seeked, and must not count as reading.
+const landed = (p) => {
+	p.audio.seeking = false;
+	p.handlers.timeupdate();
+	p.handlers.seeked();
+};
+
+test('Codex fixture: a silent start whose seek completes at 12 s still recovers at 15 s', async () => {
+	const p = load([slice(0, A, 10, 60)]);
+	p.tap(0);
+	p.fetches[0].ok();
+	await settle();
+	p.audio.readyState = 1;
+	p.handlers.loadedmetadata(); // Seeks to verse 10.
+	p.run(12000, { stalled: true });
+	landed(p); // timeupdate at 10 s, then seeked; no sound follows.
+	p.run(2900, { stalled: true });
+	assert.strictEqual(p.fetches.length, 1);
+	p.run(200, { stalled: true });
+	assert.strictEqual(p.fetches.length, 2, 'fresh links at 15 s, not 27');
+	p.fetches[1].ok();
+	await settle();
+	p.audio.readyState = 1;
+	p.handlers.loadedmetadata();
+	p.run(12000, { stalled: true });
+	landed(p);
+	p.run(3100, { stalled: true });
+	assert.deepStrictEqual([p.fetches.length, p.audio.paused, p.statuses[0].textContent], [2, true, 'failed'], 'the retry is held to 15 s too');
+});
+
+test('a start-time link: the browser seeks by itself, seeking first, and that is not reading', async () => {
+	const p = load([slice(0, A, 10, 60)]);
+	p.tap(0);
+	p.fetches[0].ok();
+	await settle();
+	// The #t= link: the browser moves to 10 itself, after loadedmetadata.
+	Object.assign(p.audio, { readyState: 1, time: 10, seeking: true });
+	p.handlers.loadedmetadata();
+	p.handlers.seeking();
+	p.run(5000, { stalled: true });
+	landed(p);
+	p.run(9900, { stalled: true });
+	assert.strictEqual(p.fetches.length, 1);
+	p.run(200, { stalled: true });
+	assert.strictEqual(p.fetches.length, 2);
+});
+
+test('a seek from outside the page (lock screen) is not reading', async () => {
+	const p = load([slice(0, A, 10, 100)]);
+	await p.begin();
+	p.run(5000);
+	Object.assign(p.audio, { time: 50, seeking: true });
+	p.handlers.seeking();
+	p.run(2000, { stalled: true });
+	landed(p);
+	p.run(12900, { stalled: true });
+	assert.strictEqual(p.fetches.length, 1, 'not before 20 s: 15 s from the last reading, at 5 s');
+	p.run(200, { stalled: true });
+	assert.strictEqual(p.fetches.length, 2);
+});
+
+test('a seek replaced by another: the late seeked of the first does not end the second', async () => {
+	const p = load([slice(0, A, 10, 100), slice(1, A, 150, 200), slice(2, A, 250, 300)]);
+	await p.begin();
+	p.run(5000);
+	p.tap(1); // Seeking to 150 ...
+	p.tap(2); // ... replaced by a seek to 250.
+	p.handlers.seeked(); // The first one's seeked, already queued, while the second goes on.
+	p.run(5000, { stalled: true });
+	p.audio.time = 250.3; // Browsers may land a little past the target.
+	landed(p); // The second seek completes; no sound.
+	p.run(9900, { stalled: true });
+	assert.strictEqual(p.fetches.length, 1);
+	p.run(200, { stalled: true });
+	assert.strictEqual(p.fetches.length, 2, '15 s from the last switch');
+});
+
+test('a seek dropped by a new source does not block reading the new file', async () => {
+	const p = load([slice(0, A, 10, 100), slice(1, A, 150, 200), slice(2, B, 0, 60)]); // B from its start: no seek follows.
+	await p.begin();
+	p.run(3000);
+	p.tap(1); // A seek begins and is never finished ...
+	p.tap(2); // ... because another file is loaded: no seeked will come.
+	p.ready();
+	p.run(40000);
+	assert.deepStrictEqual([p.fetches.length, p.audio.paused, p.audio.src.startsWith(B)], [1, false, true]);
+});
+
+test('every order, then reading: no false stall', async () => {
+	const p = load([slice(0, A, 10, 100), slice(1, A, 150, 200)]);
+	await p.begin();
+	p.run(4000);
+	p.tap(1);
+	landed(p);
+	p.handlers.playing();
+	p.run(40000);
+	assert.deepStrictEqual([p.fetches.length, p.audio.paused], [1, false]);
+});
+
 test('a short buffer just before the watch looks is not a stall', async () => {
 	const p = load([slice(0, A, 10, 100)]);
 	await p.begin();

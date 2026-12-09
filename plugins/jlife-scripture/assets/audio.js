@@ -65,6 +65,9 @@
 		let mark = 0; // How far the reading had got by itself, or where the last seek landed.
 		let movedAt = 0; // When the reading last moved on by itself.
 		let watchedUrl = null;
+		// A seek is under way until its seeked has been handled. The element clears
+		// `seeking` and sends timeupdate first, so `seeking` alone cannot say.
+		let seekBusy = false;
 		let tappedAt = 0; // The last tap that started something,
 		let heard = false; // and whether it has been heard.
 
@@ -104,7 +107,7 @@
 		// not reading (see 'seeked'). Fifteen seconds with no reading, counted from
 		// the last time it moved, is a stall; a short buffer is not.
 		function moved() {
-			if ( state === 'playing' && loadedUrl === watchedUrl && pendingSeek === null && ! audio.seeking && audio.currentTime > mark ) {
+			if ( state === 'playing' && loadedUrl === watchedUrl && pendingSeek === null && ! seekBusy && ! audio.seeking && audio.currentTime > mark ) {
 				mark = audio.currentTime;
 				movedAt = Date.now();
 			}
@@ -192,6 +195,7 @@
 					pendingSeek = null; // A queued loadedmetadata must not go back to an older place.
 					if ( ! carryOn ) {
 						audio.muted = true; // The old passage must not be heard during the seek.
+						seekBusy = true;
 						audio.currentTime = time;
 					}
 				}
@@ -199,6 +203,7 @@
 				loadedUrl = slice.url;
 				pendingSeek = time;
 				audio.muted = time > 0; // Silent until the seek has happened.
+				seekBusy = false; // A new file drops any seek: no seeked will come.
 				audio.src = time > 0 && slice.url.startsWith( 'https:' ) ? `${ slice.url }#t=${ time }` : slice.url;
 			}
 			start( carryOn && loadedUrl === slice.url && audio.readyState > 2 );
@@ -323,6 +328,7 @@
 				// Start the element inside the tap; the real source follows.
 				loadedUrl = null;
 				audio.muted = false;
+				seekBusy = false;
 				audio.src = silence();
 				audio.play().catch( () => {} );
 				fetchAndPlay( i, slice, at );
@@ -387,6 +393,7 @@
 				return;
 			}
 			if ( pendingSeek !== null && Math.abs( audio.currentTime - pendingSeek ) > 0.02 ) {
+				seekBusy = true;
 				audio.currentTime = pendingSeek;
 			}
 			pendingSeek = null;
@@ -394,8 +401,13 @@
 				audio.muted = false;
 			}
 		} );
+		// Also the browser's own seeks: a start-time link, the lock screen.
+		audio.addEventListener( 'seeking', () => {
+			seekBusy = true;
+		} );
 		audio.addEventListener( 'seeked', () => {
 			mark = audio.currentTime; // Arriving at a verse is not reading it: movedAt stays.
+			seekBusy = audio.seeking; // Still true if a newer seek has begun.
 			if ( pendingSeek === null && ! audio.seeking ) {
 				audio.muted = false;
 				sounding();
