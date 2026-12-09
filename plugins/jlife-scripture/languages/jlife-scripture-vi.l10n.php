@@ -27,6 +27,8 @@ return array(
 		'Full copyright information'                    => 'Thông tin bản quyền đầy đủ',
 		'More information'                              => 'Thông tin thêm',
 		'Audio is not available right now.'               => 'Hiện chưa nghe được phần đọc.',
+		'Loading audio…'                                  => 'Đang tải phần đọc…',
+		'Copyright and terms'                             => 'Bản quyền',
 		'Paused.'                                         => 'Đã tạm dừng.',
 		'Finished the reading.'                           => 'Đã đọc xong.',
 		'Tap again to listen.'                            => 'Bấm lần nữa để nghe.',

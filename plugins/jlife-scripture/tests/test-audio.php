@@ -194,7 +194,10 @@ class Test_Audio extends Jlife_Scripture_TestCase {
 		$this->assertStringContainsString( '<div class="jls-head"><h3 class="jls-ref">Matthew 4:13b-17a</h3><button', $html );
 		$this->assertStringContainsString( 'aria-label="Listen to Luke 4:14b-15"', $html );
 		$this->assertSame( 2, substr_count( $html, 'Audio reads the whole verse.' ), 'only the half-verse passages' );
-		$this->assertStringContainsString( 'Recording: New Living Translation, her.BIBLE', $html );
+		// One credit line for the day, before the first passage; the rest opens from it.
+		$this->assertSame( 1, substr_count( $html, 'jls-audio-info' ) );
+		$this->assertLessThan( strpos( $html, 'jls-passage' ), strpos( $html, '<details class="jls-audio-info" hidden' ) );
+		$this->assertStringContainsString( '<summary>Recording: NLT, her.BIBLE · <span>Copyright and terms</span></summary><p>New Living Translation, her.BIBLE (women&#039;s voices)</p><p class="jls-audio-copyright" lang="en"></p>', $html );
 		$this->assertStringContainsString( 'faithcomesbyhearing.com/bible-brain/terms-conditions', $html );
 		$this->assertStringContainsString( 'data-jls-audio=', $html );
 		$this->assertTrue( wp_script_is( 'jlife-scripture-audio', 'enqueued' ) );
@@ -232,7 +235,7 @@ class Test_Audio extends Jlife_Scripture_TestCase {
 			)
 		);
 		$html = jlife_scripture_render_day( $this->day16(), $id );
-		$this->assertStringContainsString( 'Recording: New King James Version', $html );
+		$this->assertStringContainsString( 'Recording: NKJV, Hosanna', $html );
 		$this->assertSame( 4, substr_count( $html, 'class="jls-listen"' ) );
 	}
 
@@ -264,6 +267,7 @@ class Test_Audio extends Jlife_Scripture_TestCase {
 		$this->assertStringContainsString( 'aria-label="Nghe Mác 1:15"', $html );
 		$this->assertStringContainsString( 'data-pause="Tạm dừng Mác 1:15"', $html );
 		$this->assertStringContainsString( 'Phần đọc nghe trọn cả câu.', $html );
+		$this->assertStringContainsString( '<summary>Bản ghi âm: Vietnamese Old Version · <span>Bản quyền</span></summary><p>Vietnamese Old Version, bản đọc kịch hóa (Hosanna)</p>', $html );
 		$this->assertSame( 200, $this->ask( jlife_scripture_audio_payload( $id, 'kt1925', array( 'Mark 1:15' ) ) )->get_status() );
 		$this->assertSame( array( 'VIEVOVN2DA' ), $this->tones->filesets );
 
@@ -284,6 +288,7 @@ class Test_Audio extends Jlife_Scripture_TestCase {
 		$response = $this->ask( $payload );
 		$this->assertSame( 200, $response->get_status() );
 		$this->assertSame( 'no-store', $response->get_headers()['Cache-Control'] );
+		$this->assertMatchesRegularExpression( '/^lookup;dur=[0-9]+$/', $response->get_headers()['Server-Timing'] );
 		$this->assertCount( 4, $response->get_data()['segments'] );
 		$this->assertSame( $this->tones->notice, $response->get_data()['copyright'] );
 		$this->tones->calls = array();

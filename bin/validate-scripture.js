@@ -133,6 +133,7 @@ function validateAudio() {
     seen.add(e.bible);
     check(`${name} has a fileset, a recording name and books`, /^[A-Z0-9-]{6,30}$/.test(e.fileset || '') && nonEmpty(e.name)
       && Array.isArray(e.books) && e.books.length > 0 && e.books.every((b) => /^[A-Z0-9]{3}$/.test(b)));
+    check(`${name}: short and name_vi are text when given`, [e.short, e.name_vi].every((v) => v === undefined || nonEmpty(v)));
     check(`${name} says whether it is enabled`, typeof e.enabled === 'boolean');
     check(`${name}: approval_evidence is null or text, and recorded when enabled`,
       e.approval_evidence === null ? e.enabled !== true : nonEmpty(e.approval_evidence));
