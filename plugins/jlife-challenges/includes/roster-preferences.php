@@ -41,7 +41,7 @@ function jlife_challenges_roster_option_key() {
 function jlife_challenges_update_roster_preferences( $user_id, callable $change ) {
 	global $wpdb;
 	$key  = jlife_challenges_roster_option_key();
-	$lock = hash( 'sha256', DB_NAME . ':' . $wpdb->usermeta . ':' . $key . ':' . $user_id );
+	$lock = hash( 'sha256', (string) constant( 'DB_NAME' ) . ':' . $wpdb->usermeta . ':' . $key . ':' . $user_id );
 	// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- serialize this preference record across requests on the database server.
 	if ( '1' !== (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 2)', $lock ) ) ) {
 		return false;
