@@ -26,7 +26,7 @@ class Test_Peer_Roster extends Jlife_Challenges_TestCase {
 			$request = new WP_REST_Request( 'POST', '/jlife/v1/group/roster' );
 			$request->set_body_params(
 				array(
-					'campaign_id' => $campaign ?: $this->campaign,
+					'campaign_id' => $campaign > 0 ? $campaign : $this->campaign,
 					'group_id'    => $group,
 				)
 			);
