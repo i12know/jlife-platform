@@ -131,7 +131,7 @@
 			pendingSeek = place() ?? queue.segments[ index ].start;
 			loadedUrl = null;
 			broken = true;
-			fetchedAt = 0; // The next tap, on any passage, gets fresh links.
+			fetchedAt = -Infinity; // The next tap, on any passage, gets fresh links.
 			halt( 'paused' );
 			say( config.text.failed, true );
 		}
