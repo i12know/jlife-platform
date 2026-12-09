@@ -264,7 +264,7 @@ function jlife_challenges_active_member_count( $group_id ) {
  *
  * @param int  $group_id Group ID.
  * @param bool $count   Read just the total. Individual rows stay inside the gate.
- * @return int|array[]
+ * @return ($count is true ? int : list<array{user_id:string,role:string,age_band:string,guardian_consent:?string,campaign_id:string}>)
  */
 function jlife_challenges_active_group_members( $group_id, $count ) {
 	global $wpdb;
@@ -279,7 +279,9 @@ function jlife_challenges_active_group_members( $group_id, $count ) {
 	if ( $count ) {
 		return (int) $wpdb->get_var( $sql ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared -- prepared immediately above.
 	}
-	return (array) $wpdb->get_results( $sql, ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared -- prepared immediately above.
+	/** @var list<array{user_id:string,role:string,age_band:string,guardian_consent:?string,campaign_id:string}> $rows */
+	$rows = (array) $wpdb->get_results( $sql, ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared -- prepared immediately above.
+	return $rows;
 }
 
 /**
@@ -298,7 +300,7 @@ function jlife_challenges_group_roster( $viewer, $campaign_id, $group_id ) {
 	if ( $viewer < 1 || ! jlife_challenges_can_read_feed( $viewer, $group_id ) ) {
 		return $empty;
 	}
-	$members = (array) jlife_challenges_active_group_members( $group_id, false );
+	$members = jlife_challenges_active_group_members( $group_id, false );
 	if ( ! in_array( (int) $viewer, array_map( 'intval', array_column( $members, 'user_id' ) ), true ) ||
 		array( (int) $campaign_id ) !== array_values( array_unique( array_map( 'intval', array_column( $members, 'campaign_id' ) ) ) ) ) {
 		return $empty;
