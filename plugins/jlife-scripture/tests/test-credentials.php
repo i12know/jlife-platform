@@ -530,7 +530,7 @@ class Test_Credentials extends Jlife_Scripture_TestCase {
 
 		$writes = 0;
 		$count  = static function ( $query ) use ( &$writes ) {
-			$writes += (int) preg_match( '/^\s*(INSERT|UPDATE|DELETE|REPLACE)/i', $query );
+			$writes += (int) preg_match( '/^\s*(INSERT|UPDATE|DELETE|REPLACE)\b/i', $query );
 			return $query;
 		};
 		add_filter( 'query', $count );
