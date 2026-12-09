@@ -309,6 +309,10 @@ function jlife_challenges_group_roster( $viewer, $campaign_id, $group_id ) {
 		array( (int) $campaign_id ) !== array_values( array_unique( array_map( 'intval', array_column( $members, 'campaign_id' ) ) ) ) ) {
 		return $empty;
 	}
+	if ( ! jlife_challenges_has_roster_agreement( $viewer ) ) {
+		$empty['member_count'] = count( $members );
+		return $empty;
+	}
 	update_meta_cache( 'user', array_map( 'intval', array_column( $members, 'user_id' ) ) );
 	$roster   = array();
 	$guardian = jlife_challenges_guardian_consent_required();

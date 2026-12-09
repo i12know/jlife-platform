@@ -14,6 +14,7 @@ h1{font-size:1.5rem;margin:.5rem 0}h2{font-size:1.25rem;margin:.25rem 0 .5rem}h3
 .jl-member-count{font-size:.875em;font-weight:400;white-space:nowrap}
 /* Keep name, roster count and invitation on one line when there is room. */
 .jl-group-head{display:grid;grid-template-columns:minmax(0,max-content) auto;justify-content:start;align-items:start;column-gap:.5rem;margin:.5rem 0 0;color:var(--muted)}
+.jl-group-head:where(:has(>.jl-group-roster[open] form)){grid-template-columns:minmax(0,1fr) auto;justify-content:stretch}
 .jl-group-roster{min-width:0}
 .jl-group-roster>summary{display:grid;grid-template-columns:minmax(0,max-content) auto;align-items:center;gap:0 .35rem;min-height:2.75rem;padding:.6rem 0;list-style:none;cursor:pointer}
 .jl-group-roster>summary::-webkit-details-marker{display:none}

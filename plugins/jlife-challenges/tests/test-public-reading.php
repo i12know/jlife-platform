@@ -268,7 +268,7 @@ class Test_Public_Reading extends Jlife_Challenges_TestCase {
 		$this->assertStringStartsWith( '<!doctype html>', $html );
 		$this->assertStringContainsString( '<meta name="viewport" content="width=device-width, initial-scale=1">', $html );
 		$this->assertStringContainsString( '<meta name="robots" content="noindex, nofollow">', $html );
-		$this->assertStringContainsString( 'assets/screens.css?v=42', $html );
+		$this->assertStringContainsString( 'assets/screens.css?v=43', $html );
 		$this->assertSame( 1, substr_count( $html, '<main>' ) );
 		foreach ( array(
 			'Written by',

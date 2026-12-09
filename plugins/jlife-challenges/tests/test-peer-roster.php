@@ -74,12 +74,20 @@ class Test_Peer_Roster extends Jlife_Challenges_TestCase {
 		$fresh = $this->request_roster( $b, $group );
 		$this->assertSame( 200, $fresh->get_status(), (string) wp_json_encode( $fresh->get_data() ) );
 		$this->assertSame( JLIFE_CHALLENGES_GROUP_CACHE_CONTROL, $fresh->get_headers()['Cache-Control'] );
-		$this->assertStringContainsString( '1 additional member not displayed', $fresh->get_data()['html'] );
-		$this->assertStringContainsString( 'Roster Ada', $fresh->get_data()['html'] );
+		$this->assertSame( '(2 members)', $fresh->get_data()['count'] );
+		$this->assertSame( '<p>2 additional members not displayed</p>', $fresh->get_data()['html'] );
+		$this->assertStringNotContainsString( 'Roster Ada', $fresh->get_data()['html'] );
+		$this->assertMatchesRegularExpression( '#<div data-roster-names></div><form[^>]*>.*name="jl_roster_agree".*</form></div></details>#', $html );
 		$this->assertStringNotContainsString( 'Roster Beau', $fresh->get_data()['html'] );
 		$this->assertFalse( jlife_challenges_record_roster_agreement( $b, 'older-wording' ) );
+		$this->assertStringNotContainsString( 'Roster Ada', $this->request_roster( $b, $group )->get_data()['html'] );
 		$this->assertTrue( jlife_challenges_record_roster_agreement( $b, JLIFE_CHALLENGES_ROSTER_VERSION ) );
 		$this->assertStringContainsString( 'Roster Beau', $this->request_roster( $a, $group )->get_data()['html'] );
+		$this->assertSame( $this->request_roster( $a, $group )->get_data(), $this->request_roster( $b, $group )->get_data() );
+		$opened = jlife_challenges_group_body( jlife_challenges_group_view( $b, $group ), '', '', array( 'roster_open' => true ) );
+		$this->assertStringContainsString( '<details class="jl-group-roster" open>', $opened );
+		$this->assertStringNotContainsString( 'name="jl_roster_agree"', $opened );
+		$this->assertStringNotContainsString( 'Roster Ada', $opened );
 
 		foreach ( array( 0, $this->u['c'], $this->u['organizer'] ) as $viewer ) {
 			$this->assert_roster_denied( $this->request_roster( $viewer, $group ) );
@@ -109,6 +117,7 @@ class Test_Peer_Roster extends Jlife_Challenges_TestCase {
 		$actor = $this->u['organizer'];
 		$this->assertIsInt( jlife_challenges_enroll( $actor, $teen, $group, 'minor' ) );
 		$this->assertTrue( jlife_challenges_record_roster_agreement( $teen, JLIFE_CHALLENGES_ROSTER_VERSION ) );
+		$this->assertTrue( jlife_challenges_record_roster_agreement( $this->u['a'], JLIFE_CHALLENGES_ROSTER_VERSION ) );
 		$names = fn() => $this->request_roster( $this->u['a'], $group )->get_data()['html'];
 		$this->assertStringContainsString( 'Roster Teen', $names(), 'D19 default relies on existing church consent' );
 		update_option( 'jlife_challenges_require_guardian_consent', '1' );
@@ -153,6 +162,7 @@ class Test_Peer_Roster extends Jlife_Challenges_TestCase {
 		$b = $this->u['b'];
 		$c = $this->u['c'];
 		$this->assertIsInt( jlife_challenges_enroll( $this->u['organizer'], $a, $this->g['g2'] ) );
+		jlife_challenges_record_roster_agreement( $a, JLIFE_CHALLENGES_ROSTER_VERSION );
 		jlife_challenges_record_roster_agreement( $c, JLIFE_CHALLENGES_ROSTER_VERSION );
 		update_user_meta( $b, 'jlife_roster_agreement', JLIFE_CHALLENGES_ROSTER_VERSION );
 		update_user_meta( $b, $wpdb->base_prefix . '999_jlife_roster_agreement', JLIFE_CHALLENGES_ROSTER_VERSION );
@@ -214,6 +224,7 @@ class Test_Peer_Roster extends Jlife_Challenges_TestCase {
 		if ( ! is_multisite() ) {
 			$this->markTestSkipped( 'Covered by the multisite roster CI step.' );
 		}
+		$this->assertTrue( jlife_challenges_record_roster_agreement( $this->u['a'], JLIFE_CHALLENGES_ROSTER_VERSION ) );
 		$subject = $this->u['b'];
 		$blog    = self::factory()->blog->create();
 		switch_to_blog( $blog );
@@ -225,7 +236,8 @@ class Test_Peer_Roster extends Jlife_Challenges_TestCase {
 		update_user_meta( $subject, 'jlife_roster_agreement', JLIFE_CHALLENGES_ROSTER_VERSION );
 		$html = $this->request_roster( $this->u['a'], $this->g['g1'] )->get_data()['html'];
 		$this->assertStringNotContainsString( 'Bname', $html );
-		$this->assertStringContainsString( '2 additional members not displayed', $html );
+		$this->assertStringContainsString( '1 additional member not displayed', $html );
+		$this->assertSame( '<p>2 additional members not displayed</p>', $this->request_roster( $subject, $this->g['g1'] )->get_data()['html'] );
 	}
 
 	/**
@@ -254,7 +266,7 @@ class Test_Peer_Roster extends Jlife_Challenges_TestCase {
 			$this->assertIsInt( $draft );
 			$this->assertNotWPError( jlife_challenges_get_entry( $user, $draft ) );
 			$_POST['jl_roster_agree'] = JLIFE_CHALLENGES_ROSTER_VERSION;
-			$this->assertNotSame( '', jlife_challenges_handle_manage_post( $user )['redirect'] );
+			$this->assertSame( home_url( '/group/?g=' . $this->g['g1'] . '&roster=1' ), jlife_challenges_handle_manage_post( $user )['redirect'] );
 			$this->assertTrue( jlife_challenges_has_roster_agreement( $user ) );
 		} finally {
 			$_POST    = array();
