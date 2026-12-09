@@ -16,18 +16,24 @@
  * which the owner chose for this evaluation on 2026-12-08 and which stays off in
  * data/audio-editions.json. Otherwise Bible Brain is blocked.
  *
+ * "live": "admin" is the same, but the key and testers come from J-Life →
+ * Scripture instead of this file, and Bible Brain stays blocked until a real
+ * key is saved there.
+ *
  * @package jlife-scripture
  */
 
 defined( 'ABSPATH' ) || exit;
 
 ( static function () {
-	$live = false;
+	$live  = false;
+	$admin = false;
 	// Runs after the fixture's own filter; `false` means nothing has answered yet.
 	add_filter(
 		'pre_http_request',
-		static function ( $pre, $args, $url ) use ( &$live ) {
-			return false === $pre && ! $live && false !== stripos( $url, 'dbt.io' ) ? new WP_Error( 'jls_qa_audio_blocked', 'Blocked.' ) : $pre;
+		static function ( $pre, $args, $url ) use ( &$live, &$admin ) {
+			$open = $live || ( $admin && function_exists( 'jlife_scripture_audio_real_key' ) && '' !== jlife_scripture_audio_real_key( jlife_scripture_audio_key() ) );
+			return false === $pre && ! $open && false !== stripos( $url, 'dbt.io' ) ? new WP_Error( 'jls_qa_audio_blocked', 'Blocked.' ) : $pre;
 		},
 		PHP_INT_MAX,
 		3
@@ -59,9 +65,11 @@ defined( 'ABSPATH' ) || exit;
 	}
 
 	// Cleaned once, as the app's client would, so what is checked is what is sent.
-	$key  = trim( $audio['key'] );
-	$live = true === ( $audio['live'] ?? false ) && preg_match( '/^(?!MARKER-)[!-~]+$/iD', $key ) && ! file_exists( __DIR__ . '/qa-audio-fixture.php' );
-	if ( $live ) {
+	$key   = trim( $audio['key'] );
+	$gone  = ! file_exists( __DIR__ . '/qa-audio-fixture.php' );
+	$live  = true === ( $audio['live'] ?? false ) && preg_match( '/^(?!MARKER-)[!-~]+$/iD', $key ) && $gone;
+	$admin = 'admin' === ( $audio['live'] ?? false ) && $gone;
+	if ( $live || $admin ) {
 		add_filter(
 			'jlife_scripture_audio_config',
 			static function ( $config ) {

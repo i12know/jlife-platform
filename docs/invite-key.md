@@ -117,3 +117,7 @@ longer match (state `mismatch`), so starters are told their code no longer
 works and are offered a new one, instead of being shown a dead code.
 Decoupling the lookup hash from the salts is tracked as separate technical debt
 and is not part of #330.
+
+The Bible Brain key saved on J-Life → Scripture (#289) does not use this key, so
+rotating or losing `JLIFE_INVITE_KEY` does not affect it. A change of the WordPress
+salts does: that key must then be entered again.

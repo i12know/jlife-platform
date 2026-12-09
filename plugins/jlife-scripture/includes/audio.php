@@ -3,7 +3,8 @@
  * Listening to the day's passages in the on-page reader (#289), a preview for
  * named testers.
  *
- * Off unless the host's private config lists user IDs:
+ * Off unless J-Life → Scripture turns it on for chosen testers
+ * (audio-admin.php), or the host's private config lists user IDs, which wins:
  *   define( 'JLIFE_SCRIPTURE_AUDIO_USERS', array( 12, 34 ) );
  * Off means no buttons, no script, no style and no provider call.
  *
@@ -25,7 +26,12 @@ defined( 'ABSPATH' ) || exit;
  * @return int[]
  */
 function jlife_scripture_audio_users() {
-	$users = defined( 'JLIFE_SCRIPTURE_AUDIO_USERS' ) ? constant( 'JLIFE_SCRIPTURE_AUDIO_USERS' ) : array();
+	if ( defined( 'JLIFE_SCRIPTURE_AUDIO_USERS' ) ) {
+		$users = constant( 'JLIFE_SCRIPTURE_AUDIO_USERS' );
+	} else {
+		$saved = jlife_scripture_audio_saved();
+		$users = $saved['on'] ? $saved['users'] : array();
+	}
 	$users = apply_filters( 'jlife_scripture_audio_users', $users );
 	return is_array( $users ) ? array_values( array_filter( array_map( 'intval', $users ), static fn( $id ) => $id > 0 ) ) : array();
 }
@@ -46,7 +52,7 @@ function jlife_scripture_audio_allowed( $user_id ) {
  * @return string
  */
 function jlife_scripture_audio_key() {
-	$key = defined( 'JLIFE_BIBLEBRAIN_KEY' ) ? (string) constant( 'JLIFE_BIBLEBRAIN_KEY' ) : '';
+	$key = defined( 'JLIFE_BIBLEBRAIN_KEY' ) ? (string) constant( 'JLIFE_BIBLEBRAIN_KEY' ) : jlife_scripture_audio_saved()['key'];
 	return trim( (string) apply_filters( 'jlife_scripture_audio_key', $key ) );
 }
 
