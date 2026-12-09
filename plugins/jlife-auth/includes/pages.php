@@ -1390,9 +1390,9 @@ function jlife_auth_consent_body( $error = '', $pending = null, $typed = array()
 	$privacy = function_exists( 'jlife_challenges_help_page_url' ) ? jlife_challenges_help_page_url( 'privacy' ) : '';
 	$summary = '' === $privacy ? '' : '<p><a href="' . esc_url( $privacy ) . '">' . esc_html__( 'Read the full privacy summary', 'jlife-auth' ) . '</a></p>';
 	// With no saved join, accepting starts the Marathon only for someone enrolled or waiting for Dec 20.
-	$me    = get_current_user_id();
-	$in    = function_exists( 'jlife_challenges_user_enrollments' ) && ( jlife_challenges_user_enrollments( $me ) || jlife_challenges_is_waiting_for_official( $me ) );
-	$parts = $pending ? jlife_auth_pending_join_parts( $pending, $typed ) : array(
+	$me     = get_current_user_id();
+	$in     = function_exists( 'jlife_challenges_user_enrollments' ) && ( jlife_challenges_user_enrollments( $me ) || jlife_challenges_is_waiting_for_official( $me ) );
+	$parts  = $pending ? jlife_auth_pending_join_parts( $pending, $typed ) : array(
 		'line'   => '',
 		'fields' => '',
 		'button' => $in ? __( 'Start the Marathon', 'jlife-auth' ) : __( 'Continue', 'jlife-auth' ),

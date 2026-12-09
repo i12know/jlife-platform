@@ -307,7 +307,11 @@ class Test_Resume extends WP_UnitTestCase {
 		$this->assertStringContainsString( '<strong>Grace Beta</strong>', $page );
 		$this->assertStringContainsString( 'Please tick the box', $this->send_form( 'consent', $page, array(), 'agree' ) );
 		$this->assertStringContainsString( 'name="jl_roster_agree" value="' . JLIFE_CHALLENGES_ROSTER_VERSION . '" required', $page );
-		$this->assertStringContainsString( 'group roster agreement', $this->send_form( 'consent', $page, array( 'agree' => '1', 'jl_roster_agree' => 'legacy' ), 'agree' ) );
+		$legacy = array(
+			'agree'           => '1',
+			'jl_roster_agree' => 'legacy',
+		);
+		$this->assertStringContainsString( 'group roster agreement', $this->send_form( 'consent', $page, $legacy, 'agree' ) );
 		$this->assertFalse( jlife_challenges_has_roster_agreement( $me ) );
 		$this->assertSame( array(), $this->groups_of( $me ) );
 		$this->assertSame( $this->my_group( 'Grace Beta' ), $this->send_form( 'consent', $page, array( 'agree' => '1' ), 'agree' ) );

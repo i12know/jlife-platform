@@ -760,7 +760,7 @@ function jlife_challenges_group_body( $view, $error = '', $joined = '', $more = 
 	$body .= '</div><div class="jl-group-side">' . jlife_challenges_group_controls( $view, $invite );
 	if ( ! empty( $view['user_id'] ) && ! jlife_challenges_has_roster_agreement( (int) $view['user_id'] ) ) {
 		$body .= '<form class="jl-join" method="post" action="' . esc_url( home_url( '/group/' ) ) . '">'
-			. wp_nonce_field( 'jlife_group_manage', '_jlife_group', true, false )
+			. '<input type="hidden" name="_jlife_group" value="' . esc_attr( wp_create_nonce( 'jlife_group_manage' ) ) . '">'
 			. '<input type="hidden" name="jl_group_action" value="roster_agree"><input type="hidden" name="jl_group_id" value="' . (int) $view['group_id'] . '">'
 			. '<h2>' . esc_html__( 'Your name in the group roster', 'jlife-challenges' ) . '</h2>'
 			. jlife_challenges_roster_agreement_field()

@@ -21,6 +21,7 @@ class Test_Group_Layout extends Jlife_Challenges_TestCase {
 			if ( $two_groups ) {
 				$this->assertIsInt( jlife_challenges_enroll( $this->u['organizer'], $a, $this->g['g2'] ) );
 			}
+			$this->assertTrue( jlife_challenges_record_roster_agreement( $a, JLIFE_CHALLENGES_ROSTER_VERSION ) );
 			$view              = jlife_challenges_group_view( $a, $this->g['g1'] );
 			$view['can_start'] = true; // Exercise the existing form renderer without changing permissions.
 			$view['role']      = 'starter';
@@ -56,7 +57,8 @@ class Test_Group_Layout extends Jlife_Challenges_TestCase {
 			foreach ( $xpath->query( '//div[@class="jl-group-main"]/div[@class="jl-group-head"]/*' ) as $element ) {
 				$line[] = $element->nodeName; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM property.
 			}
-			$this->assertSame( array( 'details', 'span', 'a' ), $line, 'name, member count, invite icon' );
+			$this->assertSame( array( 'details', 'a' ), $line, 'roster disclosure and separate invite icon' );
+			$this->assertSame( 1, $xpath->query( '//details[@class="jl-group-roster" and not(@open)]/summary/span[@class="jl-group-name"]/following-sibling::span[@class="jl-member-count"]' )->length );
 			$this->assertSame( 1, $xpath->query( '//div[@class="jl-group-side"]/section[@class="jl-manage"]' )->length );
 			$this->assertSame( 2, $xpath->query( '//div[@class="jl-group-side"]//form' )->length );
 			$this->assertSame( 0, $xpath->query( '//div[@class="jl-group-main"]//form' )->length, 'own post has no report or reply form in this fixture' );

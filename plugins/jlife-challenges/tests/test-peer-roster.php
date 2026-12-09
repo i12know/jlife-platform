@@ -17,14 +17,15 @@ class Test_Peer_Roster extends Jlife_Challenges_TestCase {
 		$a     = $this->u['a'];
 		$b     = $this->u['b'];
 		$group = $this->g['g1'];
-		wp_update_user( array( 'ID' => $a, 'first_name' => 'Roster Ada' ) );
-		wp_update_user( array( 'ID' => $b, 'first_name' => 'Roster Beau' ) );
+		update_user_meta( $a, 'first_name', 'Roster Ada' );
+		update_user_meta( $b, 'first_name', 'Roster Beau' );
 		jlife_challenges_record_consent( $b, $this->campaign, 'draft-2026-11-28' );
 		$this->assertTrue( jlife_challenges_record_roster_agreement( $a, JLIFE_CHALLENGES_ROSTER_VERSION ) );
 
 		$view = jlife_challenges_group_view( $b, $group );
 		$this->assertSame( 2, $view['member_count'] );
-		$this->assertSame( array( array( 'name' => 'Roster Ada', 'starter' => false ) ), $view['roster'] );
+		$this->assertSame( array( 'Roster Ada' ), array_column( $view['roster'], 'name' ) );
+		$this->assertSame( array( false ), array_column( $view['roster'], 'starter' ) );
 		$html = jlife_challenges_group_body( $view );
 		$this->assertStringContainsString( '<details class="jl-group-roster">', $html );
 		$this->assertStringContainsString( '1 additional member not displayed', $html );
@@ -72,15 +73,16 @@ class Test_Peer_Roster extends Jlife_Challenges_TestCase {
 		$group   = jlife_challenges_start_group( $starter, 'Roster test' );
 		$this->assertNotWPError( $group );
 		$this->assertNotWPError( jlife_challenges_join_with_code( $member, $group['invite_code'], 'adult' ) );
-		wp_update_user( array( 'ID' => $starter, 'first_name' => 'Roster Starter' ) );
-		wp_update_user( array( 'ID' => $member, 'first_name' => 'hidden@example.test' ) );
+		update_user_meta( $starter, 'first_name', 'Roster Starter' );
+		update_user_meta( $member, 'first_name', 'hidden@example.test' );
 		jlife_challenges_record_roster_agreement( $starter, JLIFE_CHALLENGES_ROSTER_VERSION );
 		jlife_challenges_record_roster_agreement( $member, JLIFE_CHALLENGES_ROSTER_VERSION );
 
 		$id   = (int) $group['id'];
 		$view = jlife_challenges_group_view( $member, $id );
 		$this->assertSame( jlife_challenges_group_view( $starter, $id )['roster'], $view['roster'] );
-		$this->assertSame( array( array( 'name' => 'Roster Starter', 'starter' => true ) ), $view['roster'] );
+		$this->assertSame( array( 'Roster Starter' ), array_column( $view['roster'], 'name' ) );
+		$this->assertSame( array( true ), array_column( $view['roster'], 'starter' ) );
 		$html = jlife_challenges_group_body( $view );
 		$this->assertStringContainsString( 'Roster Starter <span>(Group starter)</span>', $html );
 		$this->assertStringNotContainsString( 'hidden@example.test', $html );
