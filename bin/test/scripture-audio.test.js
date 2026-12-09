@@ -299,6 +299,8 @@ test('a seek that lands but never plays is noticed within 15 seconds, and so is 
 	p.run(15100, { stalled: true });
 	assert.deepStrictEqual([p.fetches.length, p.audio.paused, p.shows(0), p.statuses[0].textContent], [2, true, 'paused', 'failed']);
 	assert.strictEqual(p.label(0), 'resume 0');
+	p.run(60000, { stalled: true });
+	assert.strictEqual(p.fetches.length, 2, 'bounded: nothing more until a tap');
 });
 
 test('switching to a passage in the same file that then never plays is noticed within 15 seconds', async () => {
@@ -322,6 +324,112 @@ test('steady reading, pause and resume never set the watchdog off', async () => 
 	p.tap(0);
 	p.run(40000);
 	assert.deepStrictEqual([p.fetches.length, p.audio.paused, p.shows(0)], [1, false, 'playing']);
+});
+
+// The stall watch, case by case (#397): fifteen seconds without the reading
+// moving on by itself, counted from the last time it did.
+const buffer = (p, ms) => {
+	p.audio.readyState = 2;
+	p.handlers.waiting();
+	p.run(ms, { stalled: true });
+	p.audio.readyState = 4;
+	p.handlers.playing();
+};
+
+test('a short buffer just before the watch looks is not a stall', async () => {
+	const p = load([slice(0, A, 10, 100)]);
+	await p.begin();
+	p.run(14950);
+	buffer(p, 60); // Across the 15-second mark.
+	p.run(30000);
+	assert.deepStrictEqual([p.fetches.length, p.audio.paused, p.audio.src.startsWith(A), p.shows(0)], [1, false, true, 'playing']);
+});
+
+test('short buffers again and again, each just before a mark, are not a stall', async () => {
+	const p = load([slice(0, A, 10, 200)]);
+	await p.begin();
+	for (let i = 0; i < 8; i++) {
+		p.run(13000);
+		buffer(p, 1990);
+	}
+	assert.deepStrictEqual([p.fetches.length, p.audio.paused], [1, false]);
+});
+
+test('sustained buffering is a stall 15 seconds after the reading last moved', async () => {
+	const p = load([slice(0, A, 10, 100)]);
+	await p.begin();
+	p.run(5000);
+	p.audio.readyState = 2;
+	p.handlers.waiting();
+	assert.strictEqual(p.shows(0), 'waiting');
+	p.run(14700, { stalled: true });
+	assert.strictEqual(p.fetches.length, 1, 'not yet: 15 s since it last moved');
+	p.run(400, { stalled: true });
+	assert.strictEqual(p.fetches.length, 2, 'fresh links at 20 s: 15 after the last reading, not 30');
+});
+
+test('another passage starts the count afresh, and its seek is not reading', async () => {
+	const p = load([slice(0, A, 10, 100), slice(1, A, 150, 200)]);
+	await p.begin();
+	p.run(14900);
+	p.tap(1);
+	p.ready();
+	p.run(14900, { stalled: true });
+	assert.strictEqual(p.fetches.length, 1, 'a fresh 15 s from the switch');
+	p.run(200, { stalled: true });
+	assert.strictEqual(p.fetches.length, 2);
+
+	const q = load([slice(0, A, 10, 100), slice(1, A, 150, 200)]);
+	await q.begin();
+	q.run(14900);
+	q.tap(1);
+	q.ready();
+	q.run(40000);
+	assert.deepStrictEqual([q.fetches.length, q.audio.paused], [1, false], 'switching and reading on is fine');
+});
+
+test('resume starts the count afresh; a long pause is not a stall', async () => {
+	const p = load([slice(0, A, 10, 100)]);
+	await p.begin();
+	p.run(10000);
+	p.tap(0);
+	p.run(60000);
+	p.tap(0);
+	p.ready();
+	p.run(14900, { stalled: true });
+	assert.strictEqual(p.fetches.length, 1, 'counted from the resume, not from before the pause');
+	p.run(200, { stalled: true });
+	assert.strictEqual(p.fetches.length, 2);
+});
+
+test('pausing during recovery holds; resuming gets one retry again, and no more', async () => {
+	const p = load([slice(0, A, 10, 100)]);
+	await p.begin();
+	p.run(3000);
+	p.run(15100, { stalled: true });
+	assert.strictEqual(p.fetches.length, 2, 'recovery under way');
+	p.tap(0); // Pause while the fresh links are looked up.
+	p.fetches[1].ok();
+	await settle();
+	p.run(60000);
+	assert.deepStrictEqual([p.audio.paused, p.shows(0), p.fetches.length], [true, 'paused', 2], 'the late answer does not start it');
+	p.tap(0);
+	if (p.fetches.length > 2) {
+		p.fetches.at(-1).ok();
+		await settle();
+	}
+	p.ready();
+	const looked = p.fetches.length;
+	p.run(30000);
+	assert.deepStrictEqual([p.fetches.length, p.audio.paused], [looked, false], 'reads on');
+	p.run(15100, { stalled: true });
+	assert.strictEqual(p.fetches.length, looked + 1, 'one retry');
+	p.fetches.at(-1).ok();
+	await settle();
+	p.ready();
+	p.run(15100, { stalled: true });
+	p.run(60000, { stalled: true });
+	assert.deepStrictEqual([p.fetches.length, p.audio.paused, p.statuses[0].textContent], [looked + 1, true, 'failed'], 'then it stops and waits for a tap');
 });
 
 test('a reading that stands still gets fresh links once, then says so and keeps the place', async () => {

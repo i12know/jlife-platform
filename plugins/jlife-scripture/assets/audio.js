@@ -62,7 +62,9 @@
 		let broken = false; // The current links failed: resuming needs new ones.
 		let buffering = false; // Playing, but no sound yet.
 		let stallTimer = null;
-		let mark = 0; // Where the reading was when the watch began, or after the last seek.
+		let mark = 0; // How far the reading had got by itself, or where the last seek landed.
+		let movedAt = 0; // When the reading last moved on by itself.
+		let watchedUrl = null;
 		let tappedAt = 0; // The last tap that started something,
 		let heard = false; // and whether it has been heard.
 
@@ -97,23 +99,39 @@
 			endTimer = null;
 		}
 
-		// Some stalls send no event at all, so look whether the reading moves. Only
-		// playing counts: a seek also moves the position (see 'seeked'), and until
-		// there is sound nothing has moved.
-		function watch() {
+		// Some stalls send no event at all, so the watch measures how long the
+		// reading has not moved on by itself. A seek moves the position too, but is
+		// not reading (see 'seeked'). Fifteen seconds with no reading, counted from
+		// the last time it moved, is a stall; a short buffer is not.
+		function moved() {
+			if ( state === 'playing' && loadedUrl === watchedUrl && pendingSeek === null && ! audio.seeking && audio.currentTime > mark ) {
+				mark = audio.currentTime;
+				movedAt = Date.now();
+			}
+		}
+
+		function check( wait ) {
 			clearTimeout( stallTimer );
-			mark = audio.currentTime;
-			const url = loadedUrl;
 			stallTimer = setTimeout( () => {
 				if ( state !== 'playing' ) {
 					return;
 				}
-				if ( ! buffering && loadedUrl === url && pendingSeek === null && ! audio.seeking && audio.currentTime > mark ) {
-					watch();
+				moved();
+				const still = Date.now() - movedAt;
+				if ( still < STALL_MS ) {
+					check( STALL_MS - still );
 				} else {
 					trouble();
 				}
-			}, STALL_MS );
+			}, wait );
+		}
+
+		// Start counting afresh: play, resume, another passage, fresh links.
+		function watch() {
+			mark = audio.currentTime;
+			movedAt = Date.now();
+			watchedUrl = loadedUrl;
+			check( STALL_MS );
 		}
 
 		function halt( to ) {
@@ -377,7 +395,7 @@
 			}
 		} );
 		audio.addEventListener( 'seeked', () => {
-			mark = audio.currentTime; // Arriving at a verse is not reading it.
+			mark = audio.currentTime; // Arriving at a verse is not reading it: movedAt stays.
 			if ( pendingSeek === null && ! audio.seeking ) {
 				audio.muted = false;
 				sounding();
@@ -390,6 +408,7 @@
 			}
 		} );
 		audio.addEventListener( 'timeupdate', () => {
+			moved();
 			sounding();
 			checkEnd();
 		} );
