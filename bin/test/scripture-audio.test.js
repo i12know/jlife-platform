@@ -44,18 +44,21 @@ function load(segments, passages = 3) {
 		statuses.push(status);
 		const passage = { querySelector: (sel) => (sel === '.jls-audio-status' ? status : { textContent: `P${i}` }) };
 		return {
-			dataset: { listen: `listen ${i}`, pause: `pause ${i}`, resume: `resume ${i}` },
-			classList: { toggle() {} },
+			dataset: { listen: `listen ${i}`, pause: `pause ${i}`, resume: `resume ${i}`, loading: `loading ${i}` },
+			classes: {},
+			classList: { toggle: (name, on) => { buttons[i].classes[name] = on; } },
 			attributes: {},
 			setAttribute(k, v) { this.attributes[k] = v; },
 			closest: (sel) => (sel === '.jls-passage' ? passage : { after() {} }),
 			addEventListener(type, fn) { this.click = fn; }
 		};
 	});
+	const notice = { textContent: '' };
+	const info = { hidden: true, open: false, querySelector: () => notice, addEventListener(type, fn) { this.toggle = fn; } };
 	const reader = {
-		dataset: { jlsAudio: JSON.stringify({ endpoint: '/x', nonce: 'n', payload: 'p', text: { paused: 'paused', finished: 'finished', failed: 'failed', again: 'again' } }) },
+		dataset: { jlsAudio: JSON.stringify({ endpoint: '/x', nonce: 'n', payload: 'p', text: { loading: 'loading', paused: 'paused', finished: 'finished', failed: 'failed', again: 'again' } }) },
 		append() {},
-		querySelector: () => ({ hidden: true, querySelector: () => ({}) }),
+		querySelector: () => info,
 		querySelectorAll: (sel) => (sel === '.jls-listen' ? buttons : [])
 	};
 	vm.runInNewContext(fs.readFileSync(SOURCE, 'utf8'), {
@@ -65,7 +68,7 @@ function load(segments, passages = 3) {
 			options.signal?.addEventListener('abort', () => reject(new Error('aborted')));
 			fetches.push({
 				ok: (list = segments) => resolve({ ok: true, json: async () => ({ segments: list, copyright: 'c' }) }),
-				refuse: () => resolve({ ok: false }),
+				refuse: (status) => resolve({ ok: false, status }),
 				fail: () => reject(new Error('network'))
 			});
 		}),
@@ -73,7 +76,9 @@ function load(segments, passages = 3) {
 		clearTimeout: (t) => { timers = timers.filter((x) => x !== t); }
 	});
 	const page = {
-		audio, fetches, seeks, plays, statuses, handlers,
+		audio, fetches, seeks, plays, statuses, handlers, info, notice,
+		// What the button shows: waiting, playing, paused or nothing.
+		shows: (i) => Object.keys(buttons[i].classes).filter((name) => buttons[i].classes[name]).join().replaceAll('jls-', ''),
 		tap: (i) => buttons[i].click(),
 		age: (ms) => { clock += ms; },
 		label: (i) => buttons[i].attributes['aria-label'],
@@ -158,7 +163,7 @@ test('a passage that begins where the last one ended plays on without a seek', a
 	await p.begin();
 	const seeks = p.seeks.length;
 	p.run(2100);
-	assert.strictEqual(p.label(0), 'pause 1');
+	assert.deepStrictEqual([p.label(0), p.label(1), p.shows(1)], ['listen 0', 'pause 1', 'playing']);
 	assert.strictEqual(p.seeks.length, seeks);
 	p.run(2100);
 	assert.strictEqual(p.statuses[1].textContent, 'finished');
@@ -203,18 +208,393 @@ test('rapid taps share one lookup and the last choice plays', async () => {
 	p.fetches[0].ok();
 	await settle();
 	p.ready();
-	assert.strictEqual(p.label(0), 'pause 2');
+	assert.strictEqual(p.label(2), 'pause 2');
 	assert.strictEqual(p.seeks.at(-1), 30);
 });
 
-test('a lookup cancelled by a tap starts nothing when it answers', async () => {
+test('tapping again while it loads does not cancel; after five seconds it does, and the answer is kept', async () => {
 	const p = load([slice(0, A, 1, 2)]);
 	p.tap(0);
+	for (const wait of [200, 1500, 3000]) {
+		p.run(wait);
+		p.tap(0);
+		assert.deepStrictEqual([p.label(0), p.shows(0)], ['loading 0', 'waiting']);
+	}
+	p.run(400);
+	p.tap(0);
+	assert.deepStrictEqual([p.label(0), p.shows(0)], ['listen 0', '']);
+	p.fetches[0].ok();
+	await settle();
+	assert.deepStrictEqual([p.audio.paused, p.label(0)], [true, 'listen 0']);
+	p.tap(0);
+	p.ready();
+	assert.deepStrictEqual([p.fetches.length, p.audio.paused, p.shows(0)], [1, false, 'playing']);
+});
+
+test('a tap shows at once, and the ring turns until there is sound', async () => {
+	const p = load([slice(0, A, 10, 20)]);
+	p.tap(0);
+	assert.deepStrictEqual([p.shows(0), p.statuses[0].textContent], ['waiting', 'loading']);
+	p.fetches[0].ok();
+	await settle();
+	p.handlers.playing(); // Playing in name only: no data and no seek yet.
+	assert.strictEqual(p.shows(0), 'waiting');
+	p.ready();
+	assert.deepStrictEqual([p.shows(0), p.statuses[0].textContent], ['playing', '']);
+	p.run(1000);
+	p.audio.readyState = 2;
+	p.handlers.waiting();
+	assert.strictEqual(p.shows(0), 'waiting');
+	p.tap(0);
+	assert.strictEqual(p.shows(0), 'paused', 'once heard, a tap always pauses');
+});
+
+test('a double tap starts the passage once and does not pause it', async () => {
+	const p = load([slice(0, A, 10, 20), slice(1, B, 5, 8)]);
+	await p.begin();
+	p.run(1000);
+	p.tap(1);
+	p.ready();
+	p.run(250);
+	p.tap(1);
+	assert.deepStrictEqual([p.audio.paused, p.shows(1)], [false, 'playing']);
+	p.run(300);
+	p.tap(1);
+	assert.deepStrictEqual([p.audio.paused, p.shows(1)], [true, 'paused']);
+});
+
+test('one tap on another passage switches to it, silently until it is there', async () => {
+	for (const url of [A, B]) {
+		const p = load([slice(0, A, 10, 20), slice(1, url, 50, 60)]);
+		await p.begin();
+		p.run(1000);
+		p.tap(1);
+		assert.deepStrictEqual([p.audio.muted, p.shows(0), p.shows(1), p.label(0)], [true, '', 'waiting', 'listen 0']);
+		p.ready();
+		assert.deepStrictEqual([p.audio.muted, p.audio.paused, p.audio.currentTime, p.shows(1), p.fetches.length], [false, false, 50, 'playing', 1]);
+	}
+});
+
+test('a seek that lands but never plays is noticed within 15 seconds, and so is the retry', async () => {
+	const p = load([slice(0, A, 10, 60)]);
 	p.tap(0);
 	p.fetches[0].ok();
 	await settle();
-	assert.strictEqual(p.audio.paused, true);
-	assert.strictEqual(p.label(0), 'listen 0');
+	// The file and the seek to verse 10 arrive; no sound ever follows.
+	p.audio.readyState = 1;
+	p.handlers.loadedmetadata();
+	p.audio.seeking = false;
+	p.handlers.seeked();
+	assert.deepStrictEqual([p.audio.currentTime, p.shows(0), p.label(0)], [10, 'waiting', 'loading 0']);
+	p.run(14900, { stalled: true });
+	assert.strictEqual(p.fetches.length, 1, 'not before 15 seconds');
+	p.run(200, { stalled: true });
+	assert.strictEqual(p.fetches.length, 2, 'fresh links at 15 seconds, not 30');
+	p.fetches[1].ok();
+	await settle();
+	p.audio.readyState = 1;
+	p.handlers.loadedmetadata();
+	p.audio.seeking = false;
+	p.handlers.seeked();
+	p.run(15100, { stalled: true });
+	assert.deepStrictEqual([p.fetches.length, p.audio.paused, p.shows(0), p.statuses[0].textContent], [2, true, 'paused', 'failed']);
+	assert.strictEqual(p.label(0), 'resume 0');
+	p.run(60000, { stalled: true });
+	assert.strictEqual(p.fetches.length, 2, 'bounded: nothing more until a tap');
+});
+
+test('switching to a passage in the same file that then never plays is noticed within 15 seconds', async () => {
+	const p = load([slice(0, A, 10, 20), slice(1, A, 50, 60)]);
+	await p.begin();
+	p.run(3000);
+	p.tap(1);
+	p.audio.seeking = false;
+	p.handlers.seeked(); // Arrived at 50, but silent.
+	p.audio.readyState = 2;
+	p.run(15100, { stalled: true });
+	assert.strictEqual(p.fetches.length, 2);
+});
+
+test('steady reading, pause and resume never set the watchdog off', async () => {
+	const p = load([slice(0, A, 10, 100)]);
+	await p.begin();
+	p.run(40000);
+	p.tap(0);
+	p.run(60000);
+	p.tap(0);
+	p.run(40000);
+	assert.deepStrictEqual([p.fetches.length, p.audio.paused, p.shows(0)], [1, false, 'playing']);
+});
+
+// The stall watch, case by case (#397): fifteen seconds without the reading
+// moving on by itself, counted from the last time it did.
+const buffer = (p, ms) => {
+	p.audio.readyState = 2;
+	p.handlers.waiting();
+	p.run(ms, { stalled: true });
+	p.audio.readyState = 4;
+	p.handlers.playing();
+};
+
+// Seek events in the order browsers send them (#397). The HTML seek steps
+// clear `seeking`, then fire timeupdate, then seeked: the jump arrives
+// before its seeked, and must not count as reading.
+const landed = (p) => {
+	p.audio.seeking = false;
+	p.handlers.timeupdate();
+	p.handlers.seeked();
+};
+
+test('Codex fixture: a silent start whose seek completes at 12 s still recovers at 15 s', async () => {
+	const p = load([slice(0, A, 10, 60)]);
+	p.tap(0);
+	p.fetches[0].ok();
+	await settle();
+	p.audio.readyState = 1;
+	p.handlers.loadedmetadata(); // Seeks to verse 10.
+	p.run(12000, { stalled: true });
+	landed(p); // timeupdate at 10 s, then seeked; no sound follows.
+	p.run(2900, { stalled: true });
+	assert.strictEqual(p.fetches.length, 1);
+	p.run(200, { stalled: true });
+	assert.strictEqual(p.fetches.length, 2, 'fresh links at 15 s, not 27');
+	p.fetches[1].ok();
+	await settle();
+	p.audio.readyState = 1;
+	p.handlers.loadedmetadata();
+	p.run(12000, { stalled: true });
+	landed(p);
+	p.run(3100, { stalled: true });
+	assert.deepStrictEqual([p.fetches.length, p.audio.paused, p.statuses[0].textContent], [2, true, 'failed'], 'the retry is held to 15 s too');
+});
+
+test('a start-time link: the browser seeks by itself, seeking first, and that is not reading', async () => {
+	const p = load([slice(0, A, 10, 60)]);
+	p.tap(0);
+	p.fetches[0].ok();
+	await settle();
+	// The #t= link: the browser moves to 10 itself, after loadedmetadata.
+	Object.assign(p.audio, { readyState: 1, time: 10, seeking: true });
+	p.handlers.loadedmetadata();
+	p.handlers.seeking();
+	p.run(5000, { stalled: true });
+	landed(p);
+	p.run(9900, { stalled: true });
+	assert.strictEqual(p.fetches.length, 1);
+	p.run(200, { stalled: true });
+	assert.strictEqual(p.fetches.length, 2);
+});
+
+test('a seek from outside the page (lock screen) is not reading', async () => {
+	const p = load([slice(0, A, 10, 100)]);
+	await p.begin();
+	p.run(5000);
+	Object.assign(p.audio, { time: 50, seeking: true });
+	p.handlers.seeking();
+	p.run(2000, { stalled: true });
+	landed(p);
+	p.run(12900, { stalled: true });
+	assert.strictEqual(p.fetches.length, 1, 'not before 20 s: 15 s from the last reading, at 5 s');
+	p.run(200, { stalled: true });
+	assert.strictEqual(p.fetches.length, 2);
+});
+
+test('a seek replaced by another: the late seeked of the first does not end the second', async () => {
+	const p = load([slice(0, A, 10, 100), slice(1, A, 150, 200), slice(2, A, 250, 300)]);
+	await p.begin();
+	p.run(5000);
+	p.tap(1); // Seeking to 150 ...
+	p.tap(2); // ... replaced by a seek to 250.
+	p.handlers.seeked(); // The first one's seeked, already queued, while the second goes on.
+	p.run(5000, { stalled: true });
+	p.audio.time = 250.3; // Browsers may land a little past the target.
+	landed(p); // The second seek completes; no sound.
+	p.run(9900, { stalled: true });
+	assert.strictEqual(p.fetches.length, 1);
+	p.run(200, { stalled: true });
+	assert.strictEqual(p.fetches.length, 2, '15 s from the last switch');
+});
+
+test('a seek dropped by a new source does not block reading the new file', async () => {
+	const p = load([slice(0, A, 10, 100), slice(1, A, 150, 200), slice(2, B, 0, 60)]); // B from its start: no seek follows.
+	await p.begin();
+	p.run(3000);
+	p.tap(1); // A seek begins and is never finished ...
+	p.tap(2); // ... because another file is loaded: no seeked will come.
+	p.ready();
+	p.run(40000);
+	assert.deepStrictEqual([p.fetches.length, p.audio.paused, p.audio.src.startsWith(B)], [1, false, true]);
+});
+
+test('every order, then reading: no false stall', async () => {
+	const p = load([slice(0, A, 10, 100), slice(1, A, 150, 200)]);
+	await p.begin();
+	p.run(4000);
+	p.tap(1);
+	landed(p);
+	p.handlers.playing();
+	p.run(40000);
+	assert.deepStrictEqual([p.fetches.length, p.audio.paused], [1, false]);
+});
+
+test('a short buffer just before the watch looks is not a stall', async () => {
+	const p = load([slice(0, A, 10, 100)]);
+	await p.begin();
+	p.run(14950);
+	buffer(p, 60); // Across the 15-second mark.
+	p.run(30000);
+	assert.deepStrictEqual([p.fetches.length, p.audio.paused, p.audio.src.startsWith(A), p.shows(0)], [1, false, true, 'playing']);
+});
+
+test('short buffers again and again, each just before a mark, are not a stall', async () => {
+	const p = load([slice(0, A, 10, 200)]);
+	await p.begin();
+	for (let i = 0; i < 8; i++) {
+		p.run(13000);
+		buffer(p, 1990);
+	}
+	assert.deepStrictEqual([p.fetches.length, p.audio.paused], [1, false]);
+});
+
+test('sustained buffering is a stall 15 seconds after the reading last moved', async () => {
+	const p = load([slice(0, A, 10, 100)]);
+	await p.begin();
+	p.run(5000);
+	p.audio.readyState = 2;
+	p.handlers.waiting();
+	assert.strictEqual(p.shows(0), 'waiting');
+	p.run(14700, { stalled: true });
+	assert.strictEqual(p.fetches.length, 1, 'not yet: 15 s since it last moved');
+	p.run(400, { stalled: true });
+	assert.strictEqual(p.fetches.length, 2, 'fresh links at 20 s: 15 after the last reading, not 30');
+});
+
+test('another passage starts the count afresh, and its seek is not reading', async () => {
+	const p = load([slice(0, A, 10, 100), slice(1, A, 150, 200)]);
+	await p.begin();
+	p.run(14900);
+	p.tap(1);
+	p.ready();
+	p.run(14900, { stalled: true });
+	assert.strictEqual(p.fetches.length, 1, 'a fresh 15 s from the switch');
+	p.run(200, { stalled: true });
+	assert.strictEqual(p.fetches.length, 2);
+
+	const q = load([slice(0, A, 10, 100), slice(1, A, 150, 200)]);
+	await q.begin();
+	q.run(14900);
+	q.tap(1);
+	q.ready();
+	q.run(40000);
+	assert.deepStrictEqual([q.fetches.length, q.audio.paused], [1, false], 'switching and reading on is fine');
+});
+
+test('resume starts the count afresh; a long pause is not a stall', async () => {
+	const p = load([slice(0, A, 10, 100)]);
+	await p.begin();
+	p.run(10000);
+	p.tap(0);
+	p.run(60000);
+	p.tap(0);
+	p.ready();
+	p.run(14900, { stalled: true });
+	assert.strictEqual(p.fetches.length, 1, 'counted from the resume, not from before the pause');
+	p.run(200, { stalled: true });
+	assert.strictEqual(p.fetches.length, 2);
+});
+
+test('pausing during recovery holds; resuming gets one retry again, and no more', async () => {
+	const p = load([slice(0, A, 10, 100)]);
+	await p.begin();
+	p.run(3000);
+	p.run(15100, { stalled: true });
+	assert.strictEqual(p.fetches.length, 2, 'recovery under way');
+	p.tap(0); // Pause while the fresh links are looked up.
+	p.fetches[1].ok();
+	await settle();
+	p.run(60000);
+	assert.deepStrictEqual([p.audio.paused, p.shows(0), p.fetches.length], [true, 'paused', 2], 'the late answer does not start it');
+	p.tap(0);
+	if (p.fetches.length > 2) {
+		p.fetches.at(-1).ok();
+		await settle();
+	}
+	p.ready();
+	const looked = p.fetches.length;
+	p.run(30000);
+	assert.deepStrictEqual([p.fetches.length, p.audio.paused], [looked, false], 'reads on');
+	p.run(15100, { stalled: true });
+	assert.strictEqual(p.fetches.length, looked + 1, 'one retry');
+	p.fetches.at(-1).ok();
+	await settle();
+	p.ready();
+	p.run(15100, { stalled: true });
+	p.run(60000, { stalled: true });
+	assert.deepStrictEqual([p.fetches.length, p.audio.paused, p.statuses[0].textContent], [looked + 1, true, 'failed'], 'then it stops and waits for a tap');
+});
+
+test('a reading that stands still gets fresh links once, then says so and keeps the place', async () => {
+	const p = load([slice(0, A, 10, 60)]);
+	await p.begin();
+	p.run(20000);
+	assert.strictEqual(p.fetches.length, 1, 'no alarm while it reads');
+	const at = p.audio.currentTime;
+	p.run(30100, { stalled: true });
+	assert.strictEqual(p.fetches.length, 2);
+	p.fetches[1].ok();
+	await settle();
+	p.run(15100, { stalled: true });
+	assert.deepStrictEqual([p.fetches.length, p.audio.paused, p.shows(0), p.statuses[0].textContent], [2, true, 'paused', 'failed']);
+	assert.ok(!p.statuses[0].className.includes('jls-quiet'), 'a problem is visible');
+	p.tap(0);
+	p.fetches[2].ok();
+	await settle();
+	p.ready();
+	assert.deepStrictEqual([p.audio.currentTime, p.shows(0)], [at, 'playing']);
+});
+
+test('after a failure, another passage gets fresh links and its own start', async () => {
+	const p = load([slice(0, A, 10, 20), slice(1, B, 5, 8)]);
+	await p.begin();
+	p.run(1000);
+	p.audio.error = { code: 2 };
+	p.handlers.error();
+	p.fetches[1].fail();
+	await settle();
+	assert.deepStrictEqual([p.shows(0), p.statuses[0].textContent], ['paused', 'failed']);
+	p.tap(1);
+	assert.strictEqual(p.fetches.length, 3);
+	p.fetches[2].ok();
+	await settle();
+	p.ready();
+	assert.deepStrictEqual([p.audio.currentTime, p.shows(0), p.shows(1)], [5, '', 'playing']);
+});
+
+test('when every lookup slot is busy it asks once more', async () => {
+	const p = load([slice(0, A, 1, 2)]);
+	p.tap(0);
+	p.fetches[0].refuse(503);
+	await settle();
+	assert.strictEqual(p.shows(0), 'waiting');
+	p.run(2000);
+	await settle();
+	p.fetches[1].refuse(503);
+	await settle();
+	assert.deepStrictEqual([p.fetches.length, p.statuses[0].textContent], [2, 'failed']);
+});
+
+test('the notice opens without listening, and a tap shares its lookup', async () => {
+	const p = load([slice(0, A, 1, 2)]);
+	assert.strictEqual(p.info.hidden, false);
+	assert.strictEqual(p.fetches.length, 0);
+	p.info.open = true;
+	p.info.toggle();
+	assert.strictEqual(p.notice.textContent, 'loading');
+	p.tap(0);
+	p.fetches[0].ok();
+	await settle();
+	p.ready();
+	assert.deepStrictEqual([p.fetches.length, p.notice.textContent, p.shows(0)], [1, 'c', 'playing']);
 });
 
 test('a failed or hanging lookup says so, and the next tap asks again', async () => {
@@ -279,7 +659,7 @@ test('choosing another passage of the same file while loadedmetadata is queued',
 	p.tap(1);
 	p.handlers.loadedmetadata();
 	assert.strictEqual(p.audio.currentTime, 50);
-	assert.strictEqual(p.label(1), 'pause 1');
+	assert.strictEqual(p.label(1), 'loading 1', 'the new place is not heard yet');
 });
 
 test('a media error delivered before the pause event does not restart playback', async () => {
@@ -360,10 +740,10 @@ test('Pause while links are being renewed keeps the place', async () => {
 		await settle();
 		assert.deepStrictEqual([p.audio.paused, p.label(0), p.statuses[0].textContent], [true, 'resume 0', 'paused']);
 		p.tap(0);
-		p.fetches[2].ok();
+		if (how === 'fail') { p.fetches[2].ok(); } // The good answer was kept.
 		await settle();
 		p.ready();
-		assert.deepStrictEqual([p.audio.paused, p.audio.currentTime], [false, at]);
+		assert.deepStrictEqual([p.audio.paused, p.audio.currentTime, p.fetches.length], [false, at, how === 'ok' ? 2 : 3]);
 	}
 });
 
@@ -398,6 +778,7 @@ test('a refused play() from before the latest tap changes nothing', async () => 
 	const p = load([slice(0, A, 10, 20)]);
 	await p.begin();
 	const refused = p.plays.at(-1);
+	p.age(600);
 	p.tap(0);
 	p.tap(0);
 	refused(Object.assign(new Error(), { name: 'NotAllowedError' }));
@@ -412,11 +793,12 @@ test('pausing in the moment a range or file ends, then resuming, goes on to the 
 	for (const end of [12, null]) {
 		const p = load([slice(0, A, 10, end), slice(1, B, 5, 8)]);
 		await p.begin();
+		p.age(600);
 		Object.assign(p.audio, { time: 12, ended: end === null, paused: end === null });
 		p.tap(0);
 		p.tap(0);
 		assert.ok(p.audio.src.startsWith(B));
-		assert.strictEqual(p.label(1), 'pause 1');
+		assert.strictEqual(p.label(1), 'loading 1');
 	}
 });
 
@@ -432,6 +814,6 @@ test('with links too old: resume keeps the place, another passage starts at its 
 		p.fetches[1].ok();
 		await settle();
 		p.ready();
-		assert.deepStrictEqual([p.audio.currentTime, p.label(0)], [want === 'place' ? at : want, `pause ${choice}`]);
+		assert.deepStrictEqual([p.audio.currentTime, p.label(0)], [want === 'place' ? at : want, choice ? 'listen 0' : 'pause 0']);
 	}
 });

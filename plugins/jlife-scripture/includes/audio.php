@@ -355,7 +355,8 @@ function jlife_scripture_audio_rest( $request ) {
 	if ( null === $edition ) {
 		return new WP_Error( 'jlife_scripture_audio_refused', __( 'Audio is not available right now.', 'jlife-scripture' ), array( 'status' => 403 ) );
 	}
-	$slot = null;
+	$slot    = null;
+	$started = microtime( true );
 	try {
 		$slot = jlife_scripture_audio_take_slot();
 		if ( null === $slot ) {
@@ -368,7 +369,12 @@ function jlife_scripture_audio_rest( $request ) {
 	} finally {
 		jlife_scripture_audio_free_slot( $slot );
 	}
-	return is_wp_error( $playlist ) ? $playlist : new WP_REST_Response( $playlist, 200 );
+	if ( is_wp_error( $playlist ) ) {
+		return $playlist;
+	}
+	// How much of the wait was the provider's, for the browser's network panel. A number only.
+	$took = (int) round( 1000 * ( microtime( true ) - $started ) );
+	return new WP_REST_Response( $playlist, 200, array( 'Server-Timing' => 'lookup;dur=' . $took ) );
 }
 
 /**
@@ -430,6 +436,7 @@ function jlife_scripture_audio_attribute( $audio ) {
 				'nonce'    => wp_create_nonce( 'wp_rest' ),
 				'payload'  => $audio['payload'],
 				'text'     => array(
+					'loading'  => __( 'Loading audio…', 'jlife-scripture' ),
 					'paused'   => __( 'Paused.', 'jlife-scripture' ),
 					'finished' => __( 'Finished the reading.', 'jlife-scripture' ),
 					'failed'   => __( 'Audio is not available right now.', 'jlife-scripture' ),
@@ -452,35 +459,47 @@ function jlife_scripture_audio_attribute( $audio ) {
  */
 function jlife_scripture_audio_heading( $heading, $label, $segments ) {
 	$icons = '<svg class="jls-icon-listen" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>'
-		. '<svg class="jls-icon-pause" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 5h4v14H7zm6 0h4v14h-4z" fill="currentColor"/></svg>';
+		. '<svg class="jls-icon-pause" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 5h4v14H7zm6 0h4v14h-4z" fill="currentColor"/></svg>'
+		. '<svg class="jls-icon-play" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>';
 	/* translators: %s: Scripture reference, e.g. "Luke 4:14b-15". */
 	$listen = sprintf( __( 'Listen to %s', 'jlife-scripture' ), $label );
 	/* translators: %s: Scripture reference. */
 	$pause = sprintf( __( 'Pause %s', 'jlife-scripture' ), $label );
 	/* translators: %s: Scripture reference. */
 	$resume = sprintf( __( 'Resume %s', 'jlife-scripture' ), $label );
-	$half   = ! is_wp_error( $segments ) && array_filter( $segments, static fn( $s ) => $s['verse_start_part'] || $s['verse_end_part'] );
+	/* translators: %s: Scripture reference. */
+	$loading = sprintf( __( 'Loading %s', 'jlife-scripture' ), $label );
+	$half    = ! is_wp_error( $segments ) && array_filter( $segments, static fn( $s ) => $s['verse_start_part'] || $s['verse_end_part'] );
 	return '<div class="jls-head">' . $heading
 		. '<button type="button" class="jls-listen" hidden aria-label="' . esc_attr( $listen ) . '" data-listen="' . esc_attr( $listen )
-		. '" data-pause="' . esc_attr( $pause ) . '" data-resume="' . esc_attr( $resume ) . '">' . $icons . '</button></div>'
+		. '" data-pause="' . esc_attr( $pause ) . '" data-resume="' . esc_attr( $resume ) . '" data-loading="' . esc_attr( $loading ) . '">' . $icons . '</button></div>'
 		. ( $half ? '<p class="jls-note jls-audio-half" hidden><small>' . esc_html__( 'Audio reads the whole verse.', 'jlife-scripture' ) . '</small></p>' : '' )
 		. '<p class="jls-note jls-audio-status" role="status"></p>';
 }
 
 /**
- * The recording's name, notice and terms link; the script fills it and moves
- * it under the passage being read.
+ * One line above the day's passages: the recording's short name and "Copyright
+ * and terms", which opens its full name, the provider's whole notice (filled by
+ * the script) and the terms link. Bible Brain's license (section 4) asks that
+ * copyright information be "readily accessible" and gives a button that opens
+ * it as its example.
  *
  * @param array $audio jlife_scripture_audio_for_reader().
  * @return string
  */
 function jlife_scripture_audio_info( $audio ) {
-	/* translators: %s: name of the audio recording. */
-	$name = sprintf( __( 'Recording: %s', 'jlife-scripture' ), $audio['edition']['name'] );
-	return '<div class="jls-audio-info" hidden lang="' . esc_attr( str_replace( '_', '-', determine_locale() ) ) . '"><small>'
-		. '<p>' . esc_html( $name ) . '</p><p class="jls-audio-copyright" lang="en"></p>'
+	$locale  = str_replace( '_', '-', determine_locale() );
+	$edition = $audio['edition'];
+	$name    = (string) ( 0 === strpos( $locale, 'vi' ) && ! empty( $edition['name_vi'] ) ? $edition['name_vi'] : $edition['name'] );
+	$short   = (string) ( ! empty( $edition['short'] ) ? $edition['short'] : $name );
+	return '<details class="jls-audio-info" hidden lang="' . esc_attr( $locale ) . '"><summary>'
+		/* translators: %s: name of the audio recording. */
+		. esc_html( sprintf( __( 'Recording: %s', 'jlife-scripture' ), $short ) )
+		. ' · <span>' . esc_html__( 'Copyright and terms', 'jlife-scripture' ) . '</span></summary>'
+		. ( $short === $name ? '' : '<p>' . esc_html( $name ) . '</p>' )
+		. '<p class="jls-audio-copyright" lang="en"></p>'
 		. '<p><a href="' . esc_url( (string) ( jlife_scripture_audio_config()['terms_url'] ?? '' ) ) . '" target="_blank" rel="noopener">'
-		. esc_html__( 'Audio terms and conditions (opens in a new tab)', 'jlife-scripture' ) . '</a></p></small></div>';
+		. esc_html__( 'Audio terms and conditions (opens in a new tab)', 'jlife-scripture' ) . '</a></p></details>';
 }
 
 /**
@@ -488,7 +507,7 @@ function jlife_scripture_audio_info( $audio ) {
  * pages that print that handle print it too). Only called when audio is on.
  */
 function jlife_scripture_audio_enqueue() {
-	wp_enqueue_script( 'jlife-scripture-audio', plugins_url( 'assets/audio.js', JLIFE_SCRIPTURE_FILE ), array(), '0.1.2', true );
+	wp_enqueue_script( 'jlife-scripture-audio', plugins_url( 'assets/audio.js', JLIFE_SCRIPTURE_FILE ), array(), '0.1.3', true );
 	if ( ! wp_styles()->get_data( 'jlife-scripture', 'after' ) ) {
 		wp_add_inline_style( 'jlife-scripture', (string) file_get_contents( dirname( JLIFE_SCRIPTURE_FILE ) . '/assets/audio.css' ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- the plugin's own stylesheet.
 	}

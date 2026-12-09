@@ -118,7 +118,7 @@ function jlife_scripture_render_day( $day, $user_id = 0, $args = array() ) {
 	jlife_scripture_enqueue_style();
 	if ( $audio ) {
 		jlife_scripture_audio_enqueue();
-		$out .= jlife_scripture_audio_info( $audio );
+		$out = jlife_scripture_audio_info( $audio ) . $out;
 	}
 	return '<section class="jls-reader" lang="' . esc_attr( $lang ) . '" aria-label="' . esc_attr__( 'Scripture reading', 'jlife-scripture' ) . '"'
 		. ( $audio ? jlife_scripture_audio_attribute( $audio ) : '' ) . '>'

@@ -87,7 +87,7 @@ Use the tester account with nothing saved under My Bible. Do this in English, th
 
 - [ ] The text shows, each passage has a button, and nothing says "Synthetic" or "minh họa".
 - [ ] Tap the first passage: it starts at the right verse, continues through the day and stops by itself. Try pause, resume and starting from another passage.
-- [ ] The recording's name, the provider's copyright notice and the terms link are shown.
+- [ ] The recording's name shows above the first passage, and "Copyright and terms" opens the provider's copyright notice and the terms link.
 - [ ] Vietnamese: a Vietnamese speaker follows the text while listening.
 - [ ] Note the lookup time for the demonstration day and for the long request. If lookups fail at 12 s, that day is too slow: choose a shorter one.
 - [ ] In the browser's network list, audio comes from the provider's address and nothing contains the key.

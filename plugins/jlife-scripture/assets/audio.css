@@ -1,13 +1,23 @@
 /* Listening buttons in the on-page reader (#289). Printed only when audio is on. */
-.jls-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
-.jls-head .jls-ref { flex: 1; min-width: 0; padding-bottom: .75rem; }
-.jls-listen { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; border: 1px solid var(--jls-rule); border-radius: 50%; background: transparent; color: inherit; cursor: pointer; }
+.jls-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .375rem 0; }
+.jls-head .jls-ref { flex: 1; min-width: 0; padding: 0; }
+.jls-listen { position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; border: 1px solid var(--jls-rule); border-radius: 50%; background: transparent; color: inherit; cursor: pointer; touch-action: manipulation; }
 .jls-listen[hidden] { display: none; }
 .jls-listen svg { width: 24px; height: 24px; }
-.jls-listen:focus-visible { outline: 3px solid var(--accent, #14487a); outline-offset: 2px; }
-.jls-listen .jls-icon-pause, .jls-listen.jls-playing .jls-icon-listen { display: none; }
-.jls-listen.jls-playing .jls-icon-pause { display: block; }
-.jls-listen.jls-playing { border-width: 2px; border-color: currentColor; }
+.jls-listen:focus-visible, .jls-audio-info summary:focus-visible { outline: 3px solid var(--accent, #14487a); outline-offset: 2px; }
+.jls-listen .jls-icon-pause, .jls-listen .jls-icon-play, .jls-listen.jls-playing .jls-icon-listen, .jls-listen.jls-paused .jls-icon-listen { display: none; }
+.jls-listen.jls-playing .jls-icon-pause, .jls-listen.jls-paused .jls-icon-play { display: block; }
+.jls-listen.jls-playing, .jls-listen.jls-paused { border-width: 2px; border-color: currentColor; }
+/* A turning ring from the tap until there is sound. */
+.jls-listen.jls-waiting::after { content: ""; position: absolute; inset: -1px; border: 3px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: jls-turn .8s linear infinite; }
+@keyframes jls-turn { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .jls-listen.jls-waiting::after { animation: none; border-style: dashed; border-color: currentColor; } }
 .jls-audio-status:empty { margin: 0; }
-.jls-audio-info p { margin: .25rem 0; white-space: pre-line; overflow-wrap: anywhere; }
+.jls-audio-status.jls-quiet { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* One line for the whole day; the full notice opens from it. */
+.jls-audio-info { font-size: .8125rem; line-height: 1.5; color: var(--jls-muted); }
+.jls-audio-info summary { padding: .75rem 0; cursor: pointer; list-style: none; touch-action: manipulation; }
+.jls-audio-info summary::-webkit-details-marker { display: none; }
+.jls-audio-info summary span { text-decoration: underline; white-space: nowrap; }
+.jls-audio-info p { margin: 0 0 .5rem; white-space: pre-line; overflow-wrap: anywhere; }
 .jls-audio-info a { color: inherit; }
