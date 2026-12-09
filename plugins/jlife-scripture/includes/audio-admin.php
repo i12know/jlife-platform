@@ -110,7 +110,11 @@ function jlife_scripture_audio_store( $key, $on, $users, $mode = null ) {
 		),
 		'jlife-scripture-audio'
 	);
-	return null !== $value && ( update_option( JLIFE_SCRIPTURE_AUDIO_OPTION, $value, false ) || get_option( JLIFE_SCRIPTURE_AUDIO_OPTION ) === $value );
+	if ( null === $value || ! ( update_option( JLIFE_SCRIPTURE_AUDIO_OPTION, $value, false ) || get_option( JLIFE_SCRIPTURE_AUDIO_OPTION ) === $value ) ) {
+		return false;
+	}
+	jlife_scripture_credential_synced();
+	return true;
 }
 
 /**

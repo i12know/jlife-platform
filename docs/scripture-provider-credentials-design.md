@@ -47,7 +47,7 @@ Author: HP Claude C. Target branch: **`latoc-ux`** (based on 290934f). Tracking 
 | DB dump, DB-only backup, staging DB copy, SQL-injection read | Key not in the DB | **Key readable in plaintext** | Ciphertext only; useless without the server's salts |
 | Copy of the DB to another site or URL | n/a | Key travels and keeps working there | Fails closed: the key must be entered again on the copy, which is the isolation we want |
 | Code running as WordPress, or someone with files + DB (a full backup) | Can read it | Can read it | Can read it. **No option protects against this.** |
-| Recovery cost | None | None | If the salts or domain change, or the site is restored to another URL or DB, the page says "cannot be read" and the admin pastes the key again from the provider's dashboard. No other recovery path is needed or built. |
+| Recovery cost | None | None | If the salts or domain change, after a LATOC installer restore (new salts, even at the same URL), or after a restore to another URL or DB, the page says "cannot be read" and the admin pastes the key again from the provider's dashboard. No other recovery path is needed or built. |
 | Requirements | File access | — | Real `SECURE_AUTH_KEY`/`SECURE_AUTH_SALT` (the installer always generates them; hosted wp-config has them) and PHP sodium. Otherwise saving is refused and a notice says why. |
 | Code to write | — | Small | **Already written, reviewed and tested.** The working QA Bible Brain key is already stored this way. |
 
@@ -59,7 +59,7 @@ Author: HP Claude C. Target branch: **`latoc-ux`** (based on 290934f). Tracking 
 - Move the five existing functions (`real_key`, `seal_key`, `seal_site`, `saved`, `store`) from `audio-admin.php` into `jlife-scripture/includes/credentials.php`, with a `$provider` argument restricted to `apibible`, `biblebrain` and `youversion`.
 - One option per provider: `jlife_scripture_cred_{provider}`, not autoloaded, same `v1:` XChaCha20-Poly1305 format and same site binding. The bound data adds the provider ID, so a value cannot be copied from one provider's option to another's.
 - A small plain option per provider holds non-secret metadata: `changed_at`, `changed_by`, `last_test` (`ok`/`failed`, time). The page uses it to show which key is in place without any part of the key.
-- **Bible Brain migration** (preserves the working key and allows rollback): the first read **copies** `key` from `jlife_scripture_audio_settings` into `jlife_scripture_cred_biblebrain` and records `jlife_scripture_cred_migrated`. Mode and testers are untouched. The old copy stays, and replacing or removing the key on the new form updates it too, so the version before #402 still works after a code rollback. An unreadable old value is not moved, not deleted, and tried again later.
+- **Bible Brain migration** (preserves the working key and allows rollback): the first read **copies** `key` from `jlife_scripture_audio_settings` into `jlife_scripture_cred_biblebrain`. Mode and testers are untouched. The old copy stays, and replacing or removing the key on the new form updates it too, so the version before #402 still works after a code rollback. That copy is written first, and if either write fails the change is undone and reported as not saved, so the copies never differ after a success. `jlife_scripture_cred_synced` holds a fingerprint (MD5 of the ciphertext) of the audio settings as this version last wrote them. When the settings differ from it, because the earlier version changed them after a rollback, the next read copies the key from there again (a removal there stays removed); otherwise reads write nothing. An unreadable old value is not moved, not deleted, and tried again later. (Revision 4, after CODEX 3's review.)
 
 ### 3.2 Precedence, the same for all three
 1. **Server configuration constant**: `JLIFE_APIBIBLE_KEY`, `JLIFE_BIBLEBRAIN_KEY`, `JLIFE_YOUVERSION_KEY`. It wins, so production's `bible.php` behaves exactly as before.
@@ -109,10 +109,10 @@ Scripture sources
 - The installer's `config.json`, pinned wp-config and receipts get **no** provider fields.
 
 ## 6. Multisite, installer, backup and restore
-- **Multisite:** options are per site (`get_option`), and the ciphertext is bound to home URL, site ID, DB name and prefix, so another site or installation cannot read it. Constants apply to the whole installation. API.Bible usage and hold counters are network-wide; that is accurate for the default one-site network and is noted for any future multi-site network.
+- **Multisite:** options are per site (`get_option`), and the ciphertext is bound to home URL, site ID, DB name and prefix, so another site or installation cannot read it. Constants apply to the whole installation. API.Bible pauses and the monthly count follow the key: network-wide for a key from the server configuration (shared by every site, as before), per site for a site's own saved key (filter `jlife_challenges_apibible_scope` in the client, revision 4).
 - **Upgrades and reruns:** the installer writes `state/salts.json` once and keeps it on resume, rerun and upgrade, and the database is kept. Saved keys therefore survive with no installer change. Hosted deploys don't touch options or `bible.php`.
 - **Backup:** a full installer backup holds the DB and `salts.json` together, so it holds the keys. Treat backups as secrets (already true for DB passwords and invite secrets).
-- **Restore:** to the same URL and DB, keys work. Elsewhere, the page shows "cannot be read" and the admin pastes the keys again.
+- **Restore:** an in-place snapshot restore that keeps the original salts and database identity (URL, site ID, DB name, prefix) keeps the keys working. The LATOC installer's portable restore makes a fresh target with new salts, even at the same URL, so the keys must be entered again; so must any restore elsewhere. In both cases the page shows "cannot be read" and the admin pastes the keys again. The installer is not changed.
 - **Independent installation (#331):** every provider starts unconfigured. Each operator gets their own keys and enters them after installation. The site works fully without them (Kinh Thánh 1925 inline, KJV and others as links, no audio). The guide adds a short "Scripture providers (optional)" section and says a key is not a license for any version.
 
 ## 7. Retiring the temporary QA audio loader
@@ -151,7 +151,7 @@ Other parts of the PR:
 3. Precedence is constant > saved > none for all three, and the page names the effective source. A standby key is not used while a constant is set.
 4. The key never appears in HTML, payloads, URLs, logs, audit rows, receipts or the ZIP.
 5. A copied DB, another URL or site, or changed salts: the provider is unconfigured, a warning shows, and Remove works.
-6. Keys survive an installer rerun, an upgrade, a redeploy and a same-URL restore.
+6. Keys survive an installer rerun, an upgrade, a redeploy and an in-place restore that keeps the original salts and database identity. After a LATOC installer restore (new salts) the page asks for the keys again.
 7. No keys means today's behaviour exactly, with no outbound requests.
 8. The existing QA Bible Brain key, audio mode and testers keep working after the upgrade. Production `bible.php` is unchanged.
 9. On QA without the loader: NLT text, NLT her.BIBLE audio and Vietnamese Old Version audio work under the existing audio modes, with attribution shown.
@@ -162,7 +162,8 @@ Other parts of the PR:
 - `test_precedence_and_standby` for all three.
 - `test_apibible_saved_key_goes_in_header_only`: capture `pre_http_request`; no key means no request.
 - `test_youversion_check_uses_header_and_reads_status`: 200 → ok, 401 → failed, key not in the URL. Storing a key leaves the YouVersion source a stub.
-- `test_upgrade_moves_the_bible_brain_key_and_keeps_rollback`, `test_unreadable_old_settings_are_left_alone`.
+- `test_upgrade_moves_the_bible_brain_key_and_keeps_rollback`, `test_rollback_then_upgrade_again`, `test_bible_brain_copies_never_diverge`, `test_unreadable_old_settings_are_left_alone`.
+- `test_apibible_pauses_and_usage_follow_the_key` (multisite): separate pauses and counts for two sites' own keys; one set for a shared key.
 - Fresh-install portability (#331): `test_fresh_installation_has_no_keys_and_works_without_them`, `test_nothing_shipped_holds_a_key`, `test_sites_keep_their_own_keys`, `test_copied_database_cannot_use_the_keys` (another address, other host secrets = another installation, another site, tampering), and `bin/test/provider-keys.test.js` (installer, examples, deploy tools and plugins carry no key).
 - `test_connection_test_rate_limited`, `test_no_key_in_logs_or_audit` (marker key).
 - `test_site_isolation_multisite`.

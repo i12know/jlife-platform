@@ -29,11 +29,12 @@ defined( 'ABSPATH' ) || exit;
 
 const JLIFE_SCRIPTURE_CREDENTIAL_ACTION = 'jlife_scripture_credential';
 const JLIFE_SCRIPTURE_CREDENTIAL_META   = 'jlife_scripture_cred_meta';
-const JLIFE_SCRIPTURE_CREDENTIAL_MOVED  = 'jlife_scripture_cred_migrated';
+const JLIFE_SCRIPTURE_CREDENTIAL_SYNCED = 'jlife_scripture_cred_synced';
 
 add_filter( 'jlife_challenges_scripture_sections', 'jlife_scripture_credentials_admin_section', 5 );
 add_action( 'admin_post_' . JLIFE_SCRIPTURE_CREDENTIAL_ACTION, 'jlife_scripture_credentials_admin_post' );
 add_filter( 'jlife_challenges_apibible_key', 'jlife_scripture_credential_apibible_fallback', 5 );
+add_filter( 'jlife_challenges_apibible_scope', 'jlife_scripture_credential_apibible_scope' );
 
 /**
  * The providers, in page order: the server constant each one reads.
@@ -279,30 +280,61 @@ function jlife_scripture_credential_apibible_fallback( $key ) {
 }
 
 /**
- * One time per site: the Bible Brain key saved before #402, inside the audio
- * settings, is copied to its own option. The audio settings keep their copy
- * (and the page keeps it in step) so an earlier version still works after a
- * rollback. An unreadable old value is left alone and tried again later.
+ * A site using its own saved API.Bible key gets its own pauses and monthly
+ * count; a key from the server configuration keeps the shared ones.
+ *
+ * @param string $scope Scope so far.
+ * @return string
+ */
+function jlife_scripture_credential_apibible_scope( $scope ) {
+	return 'page' === jlife_scripture_credential_source( 'apibible' ) ? jlife_scripture_credential_apibible_site_scope() : $scope;
+}
+
+/**
+ * This site's API.Bible scope.
+ *
+ * @return string
+ */
+function jlife_scripture_credential_apibible_site_scope() {
+	return 'site' . get_current_blog_id();
+}
+
+/**
+ * The Bible Brain key in the audio settings (where versions before #402 keep
+ * it) is copied to its own option: on the first read after the upgrade, and
+ * again whenever those settings were changed by something other than this
+ * version, such as the earlier version after a code rollback. That includes a
+ * key removed there. This version records a fingerprint of the audio settings
+ * every time it writes them, so a normal read writes nothing. An unreadable
+ * old value is left alone and tried again later; mode and testers are never
+ * changed here.
  */
 function jlife_scripture_credential_migrate() {
 	static $busy = false;
-	if ( $busy || get_option( JLIFE_SCRIPTURE_CREDENTIAL_MOVED ) ) {
+	$raw = (string) get_option( JLIFE_SCRIPTURE_AUDIO_OPTION, '' );
+	if ( $busy || '' === $raw || hash_equals( (string) get_option( JLIFE_SCRIPTURE_CREDENTIAL_SYNCED, '' ), md5( $raw ) ) ) {
 		return;
 	}
-	$old = jlife_scripture_audio_saved();
-	if ( 'none' === $old['state'] ) {
-		return; // Nothing to move, and nothing written on a page view.
-	}
 	$busy = true;
-	$done = false;
+	$old  = jlife_scripture_audio_saved();
 	if ( 'ok' === $old['state'] ) {
-		$done = '' === $old['key'] || false !== get_option( jlife_scripture_credential_option( 'biblebrain' ), false )
-			|| jlife_scripture_credential_store( 'biblebrain', $old['key'] );
-	}
-	if ( $done ) {
-		update_option( JLIFE_SCRIPTURE_CREDENTIAL_MOVED, 1, false );
+		$now  = jlife_scripture_credential_saved( 'biblebrain' );
+		$same = 'ok' === $now['state'] ? $now['key'] === $old['key'] : '' === $old['key'] && 'none' === $now['state'];
+		if ( $same || jlife_scripture_credential_store( 'biblebrain', $old['key'] ) ) {
+			update_option( JLIFE_SCRIPTURE_CREDENTIAL_SYNCED, md5( $raw ), false );
+			if ( ! $same ) {
+				jlife_scripture_credential_note( 'biblebrain', array( 'changed_at' => time(), 'changed_by' => 0, 'test' => '', 'tested_at' => 0 ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- one record.
+			}
+		}
 	}
 	$busy = false;
+}
+
+/**
+ * Record that this version wrote the audio settings as they now are.
+ */
+function jlife_scripture_credential_synced() {
+	update_option( JLIFE_SCRIPTURE_CREDENTIAL_SYNCED, md5( (string) get_option( JLIFE_SCRIPTURE_AUDIO_OPTION, '' ) ), false );
 }
 
 /**
@@ -367,7 +399,8 @@ function jlife_scripture_credential_audit( $provider, $what ) {
 }
 
 /**
- * After the API.Bible key changes, forget the pauses the old key caused.
+ * After this site's API.Bible key changes, forget the pauses its old key
+ * caused. Pauses for a shared key from the server configuration are kept.
  */
 function jlife_scripture_credential_forget_apibible_holds() {
 	if ( ! function_exists( 'jlife_challenges_apibible_hold_key' ) ) {
@@ -375,24 +408,41 @@ function jlife_scripture_credential_forget_apibible_holds() {
 	}
 	foreach ( jlife_scripture_registry()['versions'] as $v ) {
 		if ( 'apibible' === ( $v['source'] ?? '' ) && '' !== (string) ( $v['source_id'] ?? '' ) ) {
-			delete_site_transient( jlife_challenges_apibible_hold_key( (string) $v['source_id'] ) );
+			delete_site_transient( jlife_challenges_apibible_hold_key( (string) $v['source_id'], jlife_scripture_credential_apibible_site_scope() ) );
 		}
 	}
 }
 
 /**
- * Keep the copy of the Bible Brain key inside the audio settings in step, for
- * a rollback to the version before #402. Audio access is left as it is,
- * except that it goes off when the key is removed.
+ * Save ('' removes) the Bible Brain key, keeping the copy in the audio
+ * settings in step so the version before #402 still works after a rollback.
+ * The copy is written first; if either write fails nothing is left changed
+ * and the caller reports failure. Removing the key also turns audio access
+ * off and keeps the testers. An unreadable copy is left as it is: no version
+ * can use it.
  *
- * @param string $key New key, or ''.
+ * @param string $key Key, or ''.
+ * @return bool
  */
-function jlife_scripture_credential_mirror_biblebrain( $key ) {
-	$old = jlife_scripture_audio_saved();
-	if ( 'unreadable' === $old['state'] || ( 'none' === $old['state'] && '' === $key ) ) {
-		return;
+function jlife_scripture_credential_set_biblebrain( $key ) {
+	$before = (string) get_option( JLIFE_SCRIPTURE_AUDIO_OPTION, '' );
+	$old    = jlife_scripture_audio_saved();
+	$mirror = 'ok' === $old['state'] || ( 'none' === $old['state'] && '' !== $key );
+	if ( $mirror && ! jlife_scripture_audio_store( $key, '' !== $key && $old['on'], $old['users'], '' === $key ? 'off' : $old['mode'] ) ) {
+		return false;
 	}
-	jlife_scripture_audio_store( $key, '' !== $key && $old['on'], $old['users'], '' === $key ? 'off' : $old['mode'] );
+	if ( jlife_scripture_credential_store( 'biblebrain', $key ) ) {
+		return true;
+	}
+	if ( $mirror ) {
+		if ( '' === $before ) {
+			delete_option( JLIFE_SCRIPTURE_AUDIO_OPTION );
+		} else {
+			update_option( JLIFE_SCRIPTURE_AUDIO_OPTION, $before, false );
+		}
+		jlife_scripture_credential_synced();
+	}
+	return false;
 }
 
 /**
@@ -506,11 +556,8 @@ function jlife_scripture_credential_apply( $method, array $fields ) {
 	}
 	$saved = jlife_scripture_credential_saved( $provider );
 	if ( 'remove' === $do ) {
-		if ( ! jlife_scripture_credential_store( $provider, '' ) ) {
+		if ( ! ( 'biblebrain' === $provider ? jlife_scripture_credential_set_biblebrain( '' ) : jlife_scripture_credential_store( $provider, '' ) ) ) {
 			return 'not_saved';
-		}
-		if ( 'biblebrain' === $provider ) {
-			jlife_scripture_credential_mirror_biblebrain( '' );
 		}
 		if ( 'apibible' === $provider ) {
 			jlife_scripture_credential_forget_apibible_holds();
@@ -529,11 +576,8 @@ function jlife_scripture_credential_apply( $method, array $fields ) {
 	if ( '' === $key ) {
 		return 'bad_key';
 	}
-	if ( ! jlife_scripture_credential_store( $provider, $key ) ) {
+	if ( ! ( 'biblebrain' === $provider ? jlife_scripture_credential_set_biblebrain( $key ) : jlife_scripture_credential_store( $provider, $key ) ) ) {
 		return 'not_saved';
-	}
-	if ( 'biblebrain' === $provider ) {
-		jlife_scripture_credential_mirror_biblebrain( $key );
 	}
 	if ( 'apibible' === $provider ) {
 		jlife_scripture_credential_forget_apibible_holds();

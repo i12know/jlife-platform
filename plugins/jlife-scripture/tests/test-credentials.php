@@ -511,11 +511,11 @@ class Test_Credentials extends Jlife_Scripture_TestCase {
 				'users' => array( $tester ),
 			)
 		);
-		$this->assertFalse( get_option( JLIFE_SCRIPTURE_CREDENTIAL_MOVED ) );
+		$this->assertFalse( get_option( JLIFE_SCRIPTURE_CREDENTIAL_SYNCED ) );
 		$this->assertSame( $this->keys['biblebrain'], jlife_scripture_audio_key(), 'Works right after the upgrade.' );
 		$this->assertSame( 'page', jlife_scripture_credential_source( 'biblebrain' ) );
 		$this->assertNotFalse( get_option( jlife_scripture_credential_option( 'biblebrain' ) ) );
-		$this->assertSame( '1', (string) get_option( JLIFE_SCRIPTURE_CREDENTIAL_MOVED ) );
+		$this->assertSame( md5( get_option( JLIFE_SCRIPTURE_AUDIO_OPTION ) ), get_option( JLIFE_SCRIPTURE_CREDENTIAL_SYNCED ) );
 		$this->assertSame( array( 'testers', array( $tester ) ), array( jlife_scripture_audio_mode(), jlife_scripture_audio_users() ), 'Audio access unchanged.' );
 		$this->assertSame( $this->keys['biblebrain'], jlife_scripture_audio_saved()['key'], 'The rollback copy stays.' );
 
@@ -535,6 +535,138 @@ class Test_Credentials extends Jlife_Scripture_TestCase {
 	}
 
 	/**
+	 * A rollback, a key change in the earlier version, then the upgrade again:
+	 * what the earlier version saved is what is used. Removal there stays
+	 * removed; a replacement there is picked up; a change of testers only
+	 * leaves the key as it is. A normal read writes nothing.
+	 */
+	public function test_rollback_then_upgrade_again() {
+		$tester = $this->participant( 'en' );
+		$this->assertSame( 'saved', $this->submit( 'biblebrain', 'save', $this->keys['biblebrain'] ) );
+		$this->assertSame( 'saved', jlife_scripture_audio_admin_apply( 'POST', array( 'nonce' => wp_create_nonce( JLIFE_SCRIPTURE_AUDIO_ACTION ), 'do' => 'save', 'on' => true, 'users' => array( $tester ) ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- one form.
+
+		// The earlier version, after a rollback, replaces the key.
+		$this->store_old( array( 'key' => 'made-up-rollback-key', 'mode' => 'testers', 'users' => array( $tester ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- short.
+		$this->assertSame( 'made-up-rollback-key', jlife_scripture_audio_key(), 'A replacement there is used.' );
+		$this->assertSame( 'page', jlife_scripture_credential_source( 'biblebrain' ) );
+
+		// It changes only the testers: the key stays, nothing is rewritten.
+		$this->store_old( array( 'key' => 'made-up-rollback-key', 'mode' => 'testers', 'users' => array( $tester, 7 ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- short.
+		$kept = get_option( jlife_scripture_credential_option( 'biblebrain' ) );
+		$this->assertSame( 'made-up-rollback-key', jlife_scripture_audio_key() );
+		$this->assertSame( $kept, get_option( jlife_scripture_credential_option( 'biblebrain' ) ) );
+
+		// It removes the key (that version also turns audio off).
+		$this->store_old( array( 'key' => '', 'mode' => 'off', 'users' => array( $tester ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- short.
+		$this->assertSame( '', jlife_scripture_audio_key(), 'A removal there stays removed.' );
+		$this->assertFalse( get_option( jlife_scripture_credential_option( 'biblebrain' ) ) );
+		$this->assertSame( 'none', jlife_scripture_credential_source( 'biblebrain' ) );
+		$this->assertSame( array(), jlife_scripture_audio_users() );
+
+		$writes = 0;
+		$count  = static function ( $query ) use ( &$writes ) {
+			$writes += (int) preg_match( '/^\s*(INSERT|UPDATE|DELETE|REPLACE)\b/i', $query );
+			return $query;
+		};
+		add_filter( 'query', $count );
+		jlife_scripture_audio_key();
+		jlife_scripture_credential_source( 'biblebrain' );
+		remove_filter( 'query', $count );
+		$this->assertSame( 0, $writes, 'Once in step, reads write nothing.' );
+	}
+
+	/**
+	 * Saving or removing the Bible Brain key never reports success with the two
+	 * copies different: if the rollback copy cannot be written nothing changes;
+	 * if the key's own option cannot be written the copy is put back.
+	 */
+	public function test_bible_brain_copies_never_diverge() {
+		$tester = $this->participant( 'en' );
+		$this->assertSame( 'saved', $this->submit( 'biblebrain', 'save', $this->keys['biblebrain'] ) );
+		jlife_scripture_audio_admin_apply( 'POST', array( 'nonce' => wp_create_nonce( JLIFE_SCRIPTURE_AUDIO_ACTION ), 'do' => 'save', 'on' => true, 'users' => array( $tester ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- one form.
+		$copy = get_option( JLIFE_SCRIPTURE_AUDIO_OPTION );
+		$own  = get_option( jlife_scripture_credential_option( 'biblebrain' ) );
+		$same = function ( $why ) use ( $copy, $own, $tester ) {
+			$this->assertSame( $copy, get_option( JLIFE_SCRIPTURE_AUDIO_OPTION ), $why );
+			$this->assertSame( $own, get_option( jlife_scripture_credential_option( 'biblebrain' ) ), $why );
+			$this->assertSame( $this->keys['biblebrain'], jlife_scripture_audio_key(), $why );
+			$this->assertSame( $this->keys['biblebrain'], jlife_scripture_audio_saved()['key'], $why );
+			$this->assertSame( array( $tester ), jlife_scripture_audio_users(), $why );
+		};
+
+		$refuse = static fn( $value, $old ) => $old;
+		add_filter( 'pre_update_option_' . JLIFE_SCRIPTURE_AUDIO_OPTION, $refuse, 10, 2 );
+		$this->assertSame( 'not_saved', $this->submit( 'biblebrain', 'save', 'made-up-replacement' ) );
+		$same( 'copy cannot be written: replace' );
+		$this->assertSame( 'not_saved', $this->submit( 'biblebrain', 'remove' ) );
+		$same( 'copy cannot be written: remove' );
+		remove_filter( 'pre_update_option_' . JLIFE_SCRIPTURE_AUDIO_OPTION, $refuse, 10 );
+
+		$option = jlife_scripture_credential_option( 'biblebrain' );
+		add_filter( 'pre_update_option_' . $option, $refuse, 10, 2 );
+		$this->assertSame( 'not_saved', $this->submit( 'biblebrain', 'save', 'made-up-replacement' ) );
+		$this->assertSame( $this->keys['biblebrain'], jlife_scripture_audio_saved()['key'], 'The copy is put back.' );
+		$this->assertSame( $this->keys['biblebrain'], jlife_scripture_audio_key() );
+		$this->assertSame( $own, get_option( $option ) );
+		remove_filter( 'pre_update_option_' . $option, $refuse, 10 );
+
+		$this->assertSame( 'removed', $this->submit( 'biblebrain', 'remove' ) );
+		$this->assertSame( '', jlife_scripture_audio_saved()['key'] );
+		$this->assertSame( '', jlife_scripture_audio_key() );
+	}
+
+	/**
+	 * API.Bible pauses and the monthly count: a site's own saved key has its
+	 * own, so a refusal or a new key on one site never stops or clears
+	 * another's. A key every site shares (from the server or code) keeps one
+	 * set for the network.
+	 */
+	public function test_apibible_pauses_and_usage_follow_the_key() {
+		if ( ! is_multisite() ) {
+			$this->markTestSkipped( 'Multisite only (CI runs this class with WP_MULTISITE=1).' );
+		}
+		$a = get_current_blog_id();
+		$b = self::factory()->blog->create();
+		$this->assertSame( 'saved', $this->submit( 'apibible', 'save', $this->keys['apibible'] ) );
+		switch_to_blog( $b );
+		$this->assertSame( 'saved', $this->submit( 'apibible', 'save', 'made-up-site-b-key' ) );
+		restore_current_blog();
+
+		$this->status = 403;
+		$this->assertSame( 'test_failed', $this->submit( 'apibible', 'test' ) );
+		$this->assertSame( 'test_failed', $this->submit( 'apibible', 'test' ), 'Site A paused.' );
+		$this->assertCount( 1, $this->sent );
+		$this->status = 200;
+		switch_to_blog( $b );
+		$this->assertSame( 'test_ok', $this->submit( 'apibible', 'test' ), 'Site B is not paused by site A.' );
+		$this->assertCount( 2, $this->sent );
+		$this->assertSame( 'made-up-site-b-key', $this->sent[1]['headers']['api-key'] ?? '' );
+		$this->assertSame( 1, jlife_challenges_apibible_usage()['calls'], 'Site B counts its own calls.' );
+		$this->assertSame( 'saved', $this->submit( 'apibible', 'save', 'made-up-site-b-key-2' ) );
+		restore_current_blog();
+		$this->assertSame( 'test_failed', $this->submit( 'apibible', 'test' ), 'Site B saving a key does not clear site A.' );
+		$this->assertCount( 2, $this->sent );
+		$this->assertSame( 1, jlife_challenges_apibible_usage()['calls'] );
+		$this->assertSame( 'saved', $this->submit( 'apibible', 'save', 'made-up-site-a-key-2' ) );
+		$this->assertSame( 'test_ok', $this->submit( 'apibible', 'test' ), 'Site A\'s own new key is tried at once.' );
+		$this->assertSame( $a, get_current_blog_id() );
+
+		// One key shared by every site: one set of pauses and one count.
+		add_filter( 'jlife_challenges_apibible_key', static fn() => 'made-up-shared-key', 20 );
+		$this->assertSame( '', jlife_challenges_apibible_scope() );
+		$this->status = 403;
+		$this->assertSame( 'test_failed', $this->submit( 'apibible', 'test' ) );
+		$sent = count( $this->sent );
+		switch_to_blog( $b );
+		$this->assertSame( 'test_failed', $this->submit( 'apibible', 'test' ), 'Shared key: paused for every site.' );
+		$this->assertSame( 'saved', $this->submit( 'apibible', 'save', 'made-up-site-b-key-3' ) );
+		$this->assertSame( 'test_failed', $this->submit( 'apibible', 'test' ), 'A site saving its own key does not clear the shared pause.' );
+		restore_current_blog();
+		$this->assertCount( $sent, $this->sent );
+		$this->assertSame( 1, jlife_challenges_apibible_usage()['calls'], 'Shared count.' );
+	}
+
+	/**
 	 * An unreadable old value is not moved, not deleted, and tried again later.
 	 */
 	public function test_unreadable_old_settings_are_left_alone() {
@@ -543,7 +675,7 @@ class Test_Credentials extends Jlife_Scripture_TestCase {
 		$secrets       = $this->secrets;
 		$this->secrets = array( str_repeat( 'c3', 32 ), $secrets[1] );
 		$this->assertSame( '', jlife_scripture_audio_key() );
-		$this->assertFalse( get_option( JLIFE_SCRIPTURE_CREDENTIAL_MOVED ) );
+		$this->assertFalse( get_option( JLIFE_SCRIPTURE_CREDENTIAL_SYNCED ) );
 		$this->assertSame( $old, get_option( JLIFE_SCRIPTURE_AUDIO_OPTION ) );
 		$this->secrets = $secrets;
 		$this->assertSame( $this->keys['biblebrain'], jlife_scripture_audio_key(), 'Moved once it can be read.' );

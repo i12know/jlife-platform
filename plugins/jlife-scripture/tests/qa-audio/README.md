@@ -30,10 +30,14 @@ On J-Life → Scripture → API.Bible, the owner pastes the key and saves. While
 ## 3. Retire the loader (separate owner GO, after step 2 is verified)
 
 1. Move `qa-audio-settings.php` from `mu-plugins` into the private `qa-audio/` folder (do not delete it yet).
-2. Check, as the tester and as another participant:
-   - API.Bible: "Set, from this page"; test succeeds; NLT text shows on Today.
+2. **The network administrator**, on J-Life → Scripture, after the loader is moved aside **and at least 30 seconds after the last API.Bible test** (the test in section 2 used the loader's key and started the cooldown):
+   - API.Bible shows "Set, from this page".
+   - Click **Test connection** on API.Bible and get a fresh "Connection test: success". Only this proves the saved key works: an earlier success in the Last test column, or NLT text already cached on Today, can survive the switch.
+   - If the test fails, put the loader back (step 4) before anything else.
+3. Then, as the tester and as another participant:
+   - NLT text shows on Today.
    - NLT her.BIBLE plays for an NLT reader, the Vietnamese Old Version for a Kinh Thánh 1925 reader, each with its credit line and copyright notice.
    - NKJV readers get no audio button.
    - Audio access is still Selected testers only; another participant sees no buttons.
-3. **Rollback:** put the loader back in `mu-plugins`. Code rollback: redeploy the earlier commit. The Bible Brain key's copy inside the audio settings keeps audio working; API.Bible needs the loader back.
-4. After a quiet period, with the owner's GO, delete the private `qa-audio/` folder (`audio.json`, the `bible.php` copy, the moved loader and any `evidence.jsonl`).
+4. **Rollback:** put the loader back in `mu-plugins`. Code rollback: redeploy the earlier commit. The Bible Brain key's copy inside the audio settings keeps audio working; API.Bible needs the loader back.
+5. After a quiet period, with the owner's GO, delete the private `qa-audio/` folder (`audio.json`, the `bible.php` copy, the moved loader and any `evidence.jsonl`).
