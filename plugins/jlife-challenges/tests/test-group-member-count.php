@@ -175,6 +175,8 @@ class Test_Group_Member_Count extends Jlife_Challenges_TestCase {
 		unload_textdomain( 'jlife-challenges', true );
 		$this->assertStringContainsString( 'aria-label="Mời thêm người" title="Mời thêm người"', $html );
 		$this->assertStringContainsString( 'Người lập nhóm hoặc ban tổ chức có thể giúp bạn.', $html );
+		$this->assertStringContainsString( 'Không hiển thị tên của 2 thành viên khác', $html );
+		$this->assertStringContainsString( 'Tên của bạn trong danh sách nhóm', $html );
 	}
 
 	/**

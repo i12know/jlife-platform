@@ -279,7 +279,11 @@ function jlife_challenges_active_group_members( $group_id, $count ) {
 	if ( $count ) {
 		return (int) $wpdb->get_var( $sql ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared -- prepared immediately above.
 	}
-	/** @var list<array{user_id:string,role:string,age_band:string,guardian_consent:?string,campaign_id:string}> $rows */
+	/**
+	 * Active member rows from the selected columns above.
+	 *
+	 * @var list<array{user_id:string,role:string,age_band:string,guardian_consent:?string,campaign_id:string}> $rows
+	 */
 	$rows = (array) $wpdb->get_results( $sql, ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared -- prepared immediately above.
 	return $rows;
 }
