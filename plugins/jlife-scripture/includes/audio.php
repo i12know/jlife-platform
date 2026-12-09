@@ -90,8 +90,7 @@ function jlife_scripture_audio_allowed( $user_id, $campaign_id = 0 ) {
  * @return string
  */
 function jlife_scripture_audio_key() {
-	$key = defined( 'JLIFE_BIBLEBRAIN_KEY' ) ? (string) constant( 'JLIFE_BIBLEBRAIN_KEY' ) : jlife_scripture_audio_saved()['key'];
-	return trim( (string) apply_filters( 'jlife_scripture_audio_key', $key ) );
+	return trim( (string) apply_filters( 'jlife_scripture_audio_key', jlife_scripture_credential( 'biblebrain' ) ) );
 }
 
 /**

@@ -36,6 +36,7 @@ require_once __DIR__ . '/includes/preferences.php';
 require_once __DIR__ . '/includes/interface-jlife-scripture-audio-source.php';
 require_once __DIR__ . '/includes/class-jlife-scripture-biblebrain-audio-source.php';
 require_once __DIR__ . '/includes/audio.php';
+require_once __DIR__ . '/includes/credentials.php';
 require_once __DIR__ . '/includes/audio-admin.php';
 require_once __DIR__ . '/includes/render.php';
 

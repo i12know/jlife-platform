@@ -210,23 +210,35 @@ class Test_Audio extends Jlife_Scripture_TestCase {
 	}
 
 	/**
-	 * No icon for CSB, ERV, BPT or Kinh Thánh 1925; with two Bibles, audio
-	 * follows the first and never switches.
+	 * No icon for CSB, ERV or BPT; with two Bibles, audio follows the first
+	 * and never switches.
 	 */
 	public function test_which_bible_gets_audio() {
 		$id = $this->signed_in();
-		foreach ( array( 'csb', 'erv', 'bpt', 'kt1925' ) as $bible ) {
+		foreach ( array( 'csb', 'erv', 'bpt' ) as $bible ) {
 			$this->assertTrue( jlife_scripture_set_user_choice( $id, array( 'primary' => $bible ) ) );
 			$this->assertStringNotContainsString( 'jls-listen', jlife_scripture_render_day( $this->day16(), $id ), $bible );
 		}
 		jlife_scripture_set_user_choice(
 			$id,
 			array(
-				'primary'   => 'kt1925',
+				'primary'   => 'csb',
 				'secondary' => 'nlt',
 			)
 		);
 		$this->assertStringNotContainsString( 'jls-listen', jlife_scripture_render_day( $this->day16(), $id ), 'the first Bible has none' );
+		// NKJV is listed but off (#402); turned on here as a site could.
+		add_filter(
+			'jlife_scripture_audio_config',
+			static function ( $config ) {
+				foreach ( $config['editions'] as $i => $e ) {
+					if ( 'nkjv' === $e['bible'] ) {
+						$config['editions'][ $i ]['enabled'] = true;
+					}
+				}
+				return $config;
+			}
+		);
 		jlife_scripture_set_user_choice(
 			$id,
 			array(
