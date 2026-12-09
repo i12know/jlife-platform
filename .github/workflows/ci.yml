@@ -178,6 +178,8 @@ jobs:
         run: npx wp-env run tests-cli --env-cwd=wp-content/plugins/jlife-auth env WP_MULTISITE=1 vendor/bin/phpunit --filter Test_Mail
       - name: Verify emailed codes stay participant-only across a real multisite network
         run: npx wp-env run tests-cli --env-cwd=wp-content/plugins/jlife-auth env WP_MULTISITE=1 vendor/bin/phpunit --filter Test_Code_Eligibility
+      - name: Verify roster agreement stays within its multisite blog
+        run: npx wp-env run tests-cli --env-cwd=wp-content/plugins/jlife-challenges env WP_MULTISITE=1 vendor/bin/phpunit --filter test_multisite_roster_agreement_does_not_follow_the_user_to_another_blog
 
   dependency-audit:
     # Advisory checks (#57). Non-blocking for now: findings show as warnings

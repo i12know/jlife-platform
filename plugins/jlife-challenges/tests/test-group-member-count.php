@@ -20,7 +20,7 @@ class Test_Group_Member_Count extends Jlife_Challenges_TestCase {
 	 */
 	private function heading( $user_id, $group_id ) {
 		$html = jlife_challenges_group_body( jlife_challenges_group_view( $user_id, $group_id ) );
-		return preg_match( '#<div class="jl-group-head"><details class="jl-group-name"><summary>([^<]*)</summary></details> <span class="jl-member-count">([^<]*)</span>#', $html, $m ) ? $m[1] . ' ' . $m[2] : '';
+		return preg_match( '#<details class="jl-group-roster"><summary><span class="jl-group-name" title="[^"]*">([^<]*)</span> <span class="jl-member-count">([^<]*)</span>#', $html, $m ) ? $m[1] . ' ' . $m[2] : '';
 	}
 
 	/**
@@ -124,6 +124,7 @@ class Test_Group_Member_Count extends Jlife_Challenges_TestCase {
 			$view = jlife_challenges_group_view( $viewer, $group_id );
 			$this->assertNotSame( 'ok', $view['state'] );
 			$this->assertArrayNotHasKey( 'member_count', $view );
+			$this->assertArrayNotHasKey( 'roster', $view );
 			$this->assertStringNotContainsString( 'jl-member-count', jlife_challenges_group_body( $view ) );
 		}
 		$this->assertSame( 'Elsewhere (1 member)', $this->heading( $stranger, $elsewhere ) );
@@ -140,7 +141,7 @@ class Test_Group_Member_Count extends Jlife_Challenges_TestCase {
 		foreach ( array( 'g1', 'g2' ) as $key ) {
 			$id   = (int) $this->g[ $key ];
 			$html = jlife_challenges_group_body( jlife_challenges_group_view( $a, $id ) );
-			$this->assertMatchesRegularExpression( '#<span class="jl-member-count">[^<]*</span><a class="jl-invite-icon" href="\#jl-invite-group-' . $id . '" aria-label="Invite someone" title="Invite someone"><svg [^>]*aria-hidden="true" focusable="false">(<(circle|path) [^>]*/>)+</svg></a></div>#', $html );
+			$this->assertMatchesRegularExpression( '#<span class="jl-member-count">[^<]*</span>.*?</details><a class="jl-invite-icon" href="\#jl-invite-group-' . $id . '" aria-label="Invite someone" title="Invite someone"><svg [^>]*aria-hidden="true" focusable="false">(<(circle|path) [^>]*/>)+</svg></a></div>#s', $html );
 			$this->assertSame( 1, substr_count( $html, 'class="jl-invite-icon"' ) );
 			$this->assertSame( 1, substr_count( $html, 'id="jl-invite-group-' . $id . '"' ), 'the target is on the page' );
 			$this->assertSame( 1, substr_count( $html, 'class="jl-invite-target"' ) );
@@ -156,7 +157,7 @@ class Test_Group_Member_Count extends Jlife_Challenges_TestCase {
 		$wpdb->update( jlife_challenges_table( 'groups' ), array( 'name' => $name ), array( 'id' => (int) $this->g['g1'] ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- test fixture: stored past the input filter.
 		$html = jlife_challenges_group_body( jlife_challenges_group_view( $this->u['a'], $this->g['g1'] ) );
 		$this->assertStringNotContainsString( '<img src=x', $html );
-		$this->assertStringContainsString( '<summary>' . esc_html( $name ) . '</summary>', $html );
+		$this->assertStringContainsString( 'title="' . esc_attr( $name ) . '">' . esc_html( $name ) . '</span>', $html );
 	}
 
 	/**
@@ -174,6 +175,8 @@ class Test_Group_Member_Count extends Jlife_Challenges_TestCase {
 		unload_textdomain( 'jlife-challenges', true );
 		$this->assertStringContainsString( 'aria-label="Mời thêm người" title="Mời thêm người"', $html );
 		$this->assertStringContainsString( 'Người lập nhóm hoặc ban tổ chức có thể giúp bạn.', $html );
+		$this->assertStringContainsString( 'Chưa thể hiển thị tên thành viên.', $html );
+		$this->assertStringContainsString( 'Tên của bạn trong danh sách nhóm', $html );
 	}
 
 	/**

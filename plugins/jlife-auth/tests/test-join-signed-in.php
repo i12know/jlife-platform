@@ -196,8 +196,9 @@ class Test_Join_Signed_In extends WP_UnitTestCase {
 			array(),
 			array_merge(
 				array(
-					'step'        => 'signed_in',
-					'_jlife_auth' => wp_create_nonce( 'jlife_auth_join_signed_in' ),
+					'step'            => 'signed_in',
+					'_jlife_auth'     => wp_create_nonce( 'jlife_auth_join_signed_in' ),
+					'jl_roster_agree' => JLIFE_CHALLENGES_ROSTER_VERSION,
 				),
 				$fields
 			)
@@ -369,6 +370,7 @@ class Test_Join_Signed_In extends WP_UnitTestCase {
 			)
 		);
 		$this->assertSame( array( (int) $this->group['id'] ), $this->groups_of( $me ) );
+		$this->assertTrue( jlife_challenges_has_roster_agreement( $me ) );
 		$this->assertStringContainsString( '/consent/', $out['redirect'] ?? '', 'consent is still asked' );
 		$this->assertCount( 0, $this->sent() );
 		$this->assertSame( $buckets, $this->rate_buckets() );

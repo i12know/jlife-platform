@@ -20,6 +20,27 @@ add_action( 'rest_api_init', 'jlife_challenges_register_rest' );
 function jlife_challenges_register_rest() {
 	register_rest_route(
 		'jlife/v1',
+		'/group/roster',
+		array(
+			'methods'             => 'POST', // Read-only. Keep names out of navigable GET responses.
+			'permission_callback' => static fn( WP_REST_Request $request ) => is_user_logged_in() && (bool) wp_verify_nonce( (string) $request->get_header( 'X-WP-Nonce' ), 'wp_rest' ),
+			'args'                => array(
+				'campaign_id' => array(
+					'type'     => 'integer',
+					'minimum'  => 1,
+					'required' => true,
+				),
+				'group_id'    => array(
+					'type'     => 'integer',
+					'minimum'  => 1,
+					'required' => true,
+				),
+			),
+			'callback'            => 'jlife_challenges_rest_group_roster',
+		)
+	);
+	register_rest_route(
+		'jlife/v1',
 		'/soap/draft',
 		array(
 			'methods'             => 'POST',
@@ -128,6 +149,51 @@ function jlife_challenges_register_rest() {
 			),
 			'callback'            => 'jlife_challenges_rest_save_bible',
 		)
+	);
+}
+
+add_filter( 'rest_post_dispatch', 'jlife_challenges_roster_no_store', 10, 3 );
+
+/**
+ * Prevent HTTP storage for every response to the roster route, including errors.
+ *
+ * @param WP_REST_Response $response Response.
+ * @param WP_REST_Server   $server   REST server.
+ * @param WP_REST_Request  $request  Current request.
+ * @return WP_REST_Response
+ */
+function jlife_challenges_roster_no_store( WP_REST_Response $response, WP_REST_Server $server, WP_REST_Request $request ) {
+	if ( '/jlife/v1/group/roster' === untrailingslashit( $request->get_route() ) ) {
+		$response->header( 'Cache-Control', JLIFE_CHALLENGES_GROUP_CACHE_CONTROL );
+	}
+	return $response;
+}
+
+/**
+ * Resolve current roster permission for the selected group in the active campaign.
+ *
+ * @param WP_REST_Request $request Current request.
+ * @return WP_REST_Response|WP_Error
+ */
+function jlife_challenges_rest_group_roster( WP_REST_Request $request ) {
+	$user_id  = get_current_user_id();
+	$campaign = jlife_challenges_participant_campaign( $user_id );
+	$denied   = jlife_challenges_denied();
+	$denied->add_data( array( 'status' => 403 ) );
+	if ( ! $campaign || (int) $campaign['campaign']['id'] !== (int) $request['campaign_id'] ||
+		( function_exists( 'jlife_auth_needs_consent' ) && jlife_auth_needs_consent( $user_id ) ) ) {
+		return $denied;
+	}
+	$view = jlife_challenges_group_roster( $user_id, (int) $request['campaign_id'], (int) $request['group_id'] );
+	if ( 0 === $view['member_count'] ) {
+		return $denied;
+	}
+	return new WP_REST_Response(
+		array(
+			'html'  => jlife_challenges_group_roster_html( $view ),
+			'count' => jlife_challenges_member_count_label( $view['member_count'] ),
+		),
+		200
 	);
 }
 

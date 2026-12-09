@@ -434,6 +434,7 @@ class Test_Invite_Expiry extends Jlife_Challenges_TestCase {
 			'jl_group_action' => 'start',
 			'jl_group_name'   => 'Second try',
 			'jl_start_token'  => 'tokfail',
+			'jl_roster_agree' => JLIFE_CHALLENGES_ROSTER_VERSION,
 			'_jlife_group'    => wp_create_nonce( 'jlife_group_manage' ),
 		);
 		$_REQUEST = $_POST;

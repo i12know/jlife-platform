@@ -237,6 +237,24 @@ Since D14 changed (#112) a participant is **solo** (no group) or in **up to 3 gr
 
 Unknown campaign, group or entry → **denied, indistinguishable from "not found."**
 
+### 4.1 My Group roster and agreement (#394)
+
+The [owner-approved policy](https://github.com/i12know/jlife-platform/issues/394#issuecomment-7535150308) permits a named roster for the selected group. The member count is the total active membership. The roster shows the authorized subset of that same set, with a neutral count of entries withheld. My Group is private and sent with no-store headers. The page contains the count and a closed disclosure without any roster names. Opening it makes a same-origin, nonce-checked POST to `/jlife/v1/group/roster` for the selected group and campaign. This read-only route applies the existing membership gate and current name permissions and sends a private, no-store response. The disclosure removes names synchronously on page hide, tab hide, close, or loss of connectivity. Restoring an open disclosure from browser history requires a fresh authorized response. Without JavaScript or a successful fresh response, the count and the rest of My Group are available and names stay hidden.
+
+| Actor or subject | Roster rule |
+|---|---|
+| Active member viewing their own active group in the selected campaign | May see the first names and localized starter designation of eligible members, including their own if eligible. A starter has the same access. |
+| Nonmember, signed-out visitor, former member, inactive enrollment, disabled group, or group outside the selected campaign | No roster data, including when requesting a group ID directly. Organizers have no exception on My Group. Their existing admin list is separate. |
+| Member without the current roster agreement | Included in the count. Their name and designation are withheld. Prior participation consent and shared posts do not grant roster permission. |
+| Member aged 13–17 | The same agreement applies within the church's existing D19 youth-consent process. If guardian consent is required by the deployment, the current campaign must also have permission specifically for roster disclosure. A missing or withdrawn guardian record withholds the entry. |
+| Pending invitee or former/inactive member | Neither counted nor listed. |
+
+The roster has its own versioned EN/VI agreement, scoped to group memberships on this site. The invitation and start confirmations present it before joining or starting a group. Existing members can give it from My Group without reopening participation consent or blocking their access to reading and private journals. Organizer-assisted and carried memberships never create agreement. D19 continues to govern reflection sharing separately. The roster never explains why an entry is withheld and does not show age, account identifiers, contact information, progress, or activity.
+
+Where the deployment requires guardian consent, the existing guardian record must be present and the site's user option `jlife_roster_guardian_<campaign_id>` must match the roster wording version. An authorized site operator with documented permission can maintain that option with the existing WP-CLI user option commands on the campaign site (no global option). Delete the option if permission is withdrawn. The existing reflection-sharing record alone never activates roster disclosure, and a different campaign's roster permission does not carry over.
+
+The participant agreement form records acceptance. A self-service withdrawal control has not been approved. Guardian withdrawal still prevents the next disclosure of that name. Update the already-published privacy notices in both languages before enabling the roster. Follow the [owner's privacy notice checklist](latoc-roster-privacy-notice.md).
+
 ### 4a. Share on save (#98, per group since #112): one checkbox per group
 
 The SOAP form has **one unchecked checkbox for each group the participant is in**, labelled with the group's name. There is no "share with all" box and no default tick. A **solo reader** (no active membership) sees no share box at all. It is a second way to create the same group share (GS create), not a new kind of access. The whole saved entry, including Prayer, is the snapshot; there are no field choices. The share engine's rules apply unchanged, per group; this table is the row that the access-control tests in `test-share-on-save.php` and `test-multi-group-sharing.php` pin down.
