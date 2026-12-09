@@ -157,17 +157,18 @@ function jlife_challenges_roster_eligible( $user_id, $group_id, $source_group ) 
  */
 function jlife_challenges_seed_roster_participation( $group_id ) {
 	global $wpdb;
-	$shares  = jlife_challenges_table( 'group_shares' );
-	$replies = jlife_challenges_table( 'share_replies' );
-	// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- site-local tables; both group selectors are prepared.
-	$authors = $wpdb->get_col( $wpdb->prepare( "SELECT user_id FROM {$shares} WHERE group_id = %d AND status = 'shared' UNION SELECT r.user_id FROM {$replies} r JOIN {$shares} s ON s.id = r.share_id AND s.incarnation = r.incarnation AND s.group_id = r.group_id AND s.campaign_id = r.campaign_id WHERE r.group_id = %d AND %d = 1 AND r.status = 'visible' AND s.status = 'shared'", $group_id, $group_id, (int) jlife_challenges_replies_enabled() ) );
-	if ( '' !== $wpdb->last_error ) {
-		return false;
-	}
 	$members = array_map( 'intval', array_column( jlife_challenges_active_group_members( $group_id, false ), 'user_id' ) );
 	if ( '' !== $wpdb->last_error ) {
 		return false;
 	}
+	$shares  = jlife_challenges_table( 'group_shares' );
+	$replies = jlife_challenges_table( 'share_replies' );
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- site-local tables; both group selectors are prepared.
+	$matched = $wpdb->query( $wpdb->prepare( "SELECT user_id FROM {$shares} WHERE group_id = %d AND status = 'shared' UNION SELECT r.user_id FROM {$replies} r JOIN {$shares} s ON s.id = r.share_id AND s.incarnation = r.incarnation AND s.group_id = r.group_id AND s.campaign_id = r.campaign_id WHERE r.group_id = %d AND %d = 1 AND r.status = 'visible' AND s.status = 'shared'", $group_id, $group_id, (int) jlife_challenges_replies_enabled() ) );
+	if ( false === $matched ) {
+		return false;
+	}
+	$authors = $wpdb->get_col(); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared -- reads the result of the prepared query above without a second query.
 	foreach ( array_intersect( $members, array_map( 'intval', $authors ) ) as $user_id ) {
 		if ( ! jlife_challenges_record_roster_participation( $user_id, $group_id ) ) {
 			return false;
