@@ -11,6 +11,18 @@
 class Test_Peer_Roster extends Jlife_Challenges_TestCase {
 
 	/**
+	 * Group access requires participation consent when the auth plugin is loaded.
+	 */
+	public function set_up() {
+		parent::set_up();
+		if ( function_exists( 'jlife_auth_record_consent' ) ) {
+			foreach ( array( 'a', 'b', 'c' ) as $name ) {
+				jlife_auth_record_consent( $this->u[ $name ] );
+			}
+		}
+	}
+
+	/**
 	 * Request the actual roster route with a nonce tied to the synthetic viewer.
 	 *
 	 * @param int  $viewer   Participant ID.
@@ -60,7 +72,7 @@ class Test_Peer_Roster extends Jlife_Challenges_TestCase {
 		$this->assertStringNotContainsString( 'Roster Ada', $html, 'even already authorized names are absent from page HTML' );
 		$this->assertStringNotContainsString( 'Roster Beau', $html );
 		$fresh = $this->request_roster( $b, $group );
-		$this->assertSame( 200, $fresh->get_status() );
+		$this->assertSame( 200, $fresh->get_status(), (string) wp_json_encode( $fresh->get_data() ) );
 		$this->assertSame( JLIFE_CHALLENGES_GROUP_CACHE_CONTROL, $fresh->get_headers()['Cache-Control'] );
 		$this->assertStringContainsString( '1 additional member not displayed', $fresh->get_data()['html'] );
 		$this->assertStringContainsString( 'Roster Ada', $fresh->get_data()['html'] );
