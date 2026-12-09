@@ -429,6 +429,8 @@ class Test_Apibible extends WP_UnitTestCase {
 		$this->assertStringContainsString( 'notice-warning', jlife_challenges_scripture_admin_html( array( 'calls' => 4200 ) + $usage, true ) );
 		$this->assertStringContainsString( 'notice-error', jlife_challenges_scripture_admin_html( array( 'calls' => 5000 ) + $usage, true ) );
 		$this->assertStringContainsString( 'No API.Bible key', jlife_challenges_scripture_admin_html( $usage, false ) );
+		add_filter( 'jlife_challenges_scripture_sections', static fn( $html ) => $html . '<h2>More</h2>' );
+		$this->assertStringEndsWith( '<h2>More</h2></div>', jlife_challenges_scripture_admin_html( $usage, true ) );
 	}
 
 	/**

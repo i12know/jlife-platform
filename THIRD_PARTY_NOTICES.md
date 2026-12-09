@@ -19,6 +19,7 @@ These are copied into the repository and shipped inside the plugin bundle built 
 | Parsedown (Emanuil Rusev) | `plugins/jlife-challenges/lib/parsedown/` | 1.8.0 | MIT | `LICENSE.txt` is present in the directory and ships in the bundle | Vendored unchanged (see the note in `phpcs.xml.dist`). The MIT notice must stay with the code. MIT is compatible with shipping it inside a GPL-2.0-or-later plugin. |
 | Kinh Thánh 1925 text (eBible.org `vie1934`) | `plugins/jlife-scripture/data/vie1934/` | n/a | Public domain per eBible.org (NT since 2019-01-01, OT since 2021-01-01) | Source URL, edition and checksums are recorded in `data/bible-versions.json` and checked by `bin/validate-scripture.js` | Content, not software. Not covered by the software license; see [content-rights.md](docs/content-rights.md). |
 | Home-screen launcher icons | `plugins/jlife-challenges/assets/launcher/` | n/a | **Open** | Not verified | Made from the owner's LATOC logo emblem (#251). A brand asset: not licensed under the software license. Rights holder wording: **[OWNER TO CONFIRM]**. |
+| Synthetic QA speech (#391) | `plugins/jlife-scripture/tests/qa-audio/*.mp3` | n/a | Generated output; no third-party recording or text | Made by `build.sh` in that folder with eSpeak NG 1.52.0 (GPL-3.0-or-later) and LAME 3.100 (LGPL), used as tools and not included | Verse references spoken by a computer voice. Temporary test files, never in a deployment package. |
 
 No JavaScript or CSS libraries are bundled: the files in `plugins/*/assets/` are first-party.
 

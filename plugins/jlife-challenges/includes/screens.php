@@ -153,6 +153,13 @@ function jlife_challenges_page_html( $title, $body, $active = '', $script = '', 
 		$reader_css = (string) ob_get_clean();
 	}
 
+	// Likewise its listening script, enqueued only for audio testers (#289).
+	if ( wp_script_is( 'jlife-scripture-audio', 'enqueued' ) ) {
+		ob_start();
+		wp_print_scripts( 'jlife-scripture-audio' );
+		$scripts .= (string) ob_get_clean();
+	}
+
 	// A hook for per-screen layout (#314). The public page and screens with no nav item get none.
 	$body_class = ( ! $public && '' !== $active ) ? ' class="jl-screen-' . esc_attr( sanitize_html_class( $active ) ) . '"' : '';
 
@@ -505,8 +512,8 @@ function jlife_challenges_render_reader( $view ) {
 				return jlife_challenges_render_reading_language_links( (string) ( $view['reading']['url'] ?? '' ), $lang ) . $native;
 			}
 		} else {
-			// The viewer is the participant: these screens only ever show their own day.
-			$native = jlife_scripture_maybe_render_day( $day, get_current_user_id() );
+			// The viewer is the participant: these screens only ever show their own day, in this campaign.
+			$native = jlife_scripture_maybe_render_day( $day, get_current_user_id(), array( 'campaign' => (int) ( $view['campaign']['id'] ?? 0 ) ) );
 			if ( null !== $native ) {
 				return $native;
 			}

@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "description": "Audio recordings for the on-page reader (#289), kept apart from bible-versions.json because audio rights are not text rights. A recording plays only when enabled is true and approval_evidence is recorded, only for the tester accounts the host lists in JLIFE_SCRIPTURE_AUDIO_USERS, and only for the books listed. Turning a recording on is an edit here. bin/validate-scripture.js checks the rules.",
+  "terms_url": "https://www.faithcomesbyhearing.com/bible-brain/terms-conditions",
+  "editions": [
+    {
+      "bible": "nlt",
+      "fileset": "ENGNLHN1DA",
+      "short": "NLT, her.BIBLE",
+      "name": "New Living Translation, her.BIBLE (women's voices)",
+      "name_vi": "New Living Translation, her.BIBLE (giọng nữ)",
+      "books": ["MAT", "MRK", "LUK", "JHN", "ACT"],
+      "enabled": true,
+      "approval_evidence": "Bible Brain Support's written reply of 2026-12-07, as summarized on #289: NLT audio is available for streaming only. Tester preview only: whether our own player and verse-range playback are allowed is still unanswered."
+    },
+    {
+      "bible": "nkjv",
+      "fileset": "ENGNKJN1DA",
+      "short": "NKJV, Hosanna",
+      "name": "New King James Version, New Testament (Hosanna)",
+      "name_vi": "New King James Version, Tân Ước (Hosanna)",
+      "books": ["MAT", "MRK", "LUK", "JHN", "ACT"],
+      "enabled": true,
+      "approval_evidence": "Bible Brain Support's written reply of 2026-12-07, as summarized on #289: NKJV New Testament audio is available for streaming only. Tester preview only: whether our own player and verse-range playback are allowed is still unanswered."
+    },
+    {
+      "bible": "kt1925",
+      "fileset": "VIEVOVN2DA",
+      "short": "Vietnamese Old Version",
+      "name": "Vietnamese Old Version, dramatized (Hosanna)",
+      "name_vi": "Vietnamese Old Version, bản đọc kịch hóa (Hosanna)",
+      "books": ["MAT", "MRK", "LUK", "JHN", "ACT"],
+      "enabled": false,
+      "approval_evidence": null
+    }
+  ]
+}

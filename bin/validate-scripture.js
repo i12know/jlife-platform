@@ -10,6 +10,9 @@
  * 3. The PHP parser's test fixture (every reference in the reading plans)
  *    is in sync with the plan JSON. `--write` regenerates it.
  *
+ * 4. The audio editions (data/audio-editions.json, #289): each names a known
+ *    Bible once; an enabled one records its approval.
+ *
  * Dependency-free. Prints PASS/FAIL; exits non-zero on any failure.
  */
 'use strict';
@@ -21,6 +24,7 @@ const datasetCheck = require('./build-scripture-vie1934').check;
 const ROOT = path.join(__dirname, '..');
 const PLUGIN = path.join(ROOT, 'plugins', 'jlife-scripture');
 const REGISTRY = path.join(PLUGIN, 'data', 'bible-versions.json');
+const AUDIO = path.join(PLUGIN, 'data', 'audio-editions.json');
 const INVENTORY = path.join(ROOT, 'content', 'reading-plans', 'bible-provider-registry.json');
 const PLANS = path.join(ROOT, 'content', 'reading-plans', 'plans.json');
 const FIXTURE = path.join(PLUGIN, 'tests', 'fixtures', 'plan-references.json');
@@ -115,6 +119,27 @@ function validateRegistry() {
   }
 }
 
+/** Audio rights are separate from text rights (mirrors jlife_scripture_audio_edition()). */
+function validateAudio() {
+  const doc = readJson(AUDIO);
+  const bibles = new Set(readJson(REGISTRY).versions.map((v) => v.key));
+  const seen = new Set();
+  check('audio: terms link is https', String(doc.terms_url || '').startsWith('https://'));
+  check('audio: editions is a list', Array.isArray(doc.editions));
+  for (const e of doc.editions || []) {
+    const name = `audio: ${e.bible || '?'}`;
+    check(`${name} is a Bible in the registry`, bibles.has(e.bible));
+    check(`${name} is listed once`, !seen.has(e.bible));
+    seen.add(e.bible);
+    check(`${name} has a fileset, a recording name and books`, /^[A-Z0-9-]{6,30}$/.test(e.fileset || '') && nonEmpty(e.name)
+      && Array.isArray(e.books) && e.books.length > 0 && e.books.every((b) => /^[A-Z0-9]{3}$/.test(b)));
+    check(`${name}: short and name_vi are text when given`, [e.short, e.name_vi].every((v) => v === undefined || nonEmpty(v)));
+    check(`${name} says whether it is enabled`, typeof e.enabled === 'boolean');
+    check(`${name}: approval_evidence is null or text, and recorded when enabled`,
+      e.approval_evidence === null ? e.enabled !== true : nonEmpty(e.approval_evidence));
+  }
+}
+
 function planReferences() {
   const manifest = readJson(PLANS);
   const seen = new Map();
@@ -145,6 +170,7 @@ function validateFixture() {
 }
 
 validateRegistry();
+validateAudio();
 const dataset = datasetCheck();
 check('Kinh Thánh 1925 dataset matches its manifest checksums', dataset.length === 0, dataset.join('; '));
 validateFixture();
