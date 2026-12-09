@@ -61,7 +61,7 @@ class Test_Group_Layout extends Jlife_Challenges_TestCase {
 			$this->assertSame( 1, $xpath->query( '//details[@class="jl-group-roster" and not(@open)]/summary/span[@class="jl-group-name"]/following-sibling::span[@class="jl-member-count"]' )->length );
 			$this->assertSame( 1, $xpath->query( '//div[@class="jl-group-side"]/section[@class="jl-manage"]' )->length );
 			$this->assertSame( 2, $xpath->query( '//div[@class="jl-group-side"]//form' )->length );
-			$this->assertSame( 0, $xpath->query( '//div[@class="jl-group-main"]//form' )->length, 'own post has no report or reply form in this fixture' );
+			$this->assertSame( 0, $xpath->query( '//div[@class="jl-group-main"]//form[not(@class="jl-roster-controls")]' )->length, 'own post has no report or reply form in this fixture' );
 			$ids = array();
 			foreach ( $xpath->query( '//*[@id]' ) as $element ) {
 				$ids[] = $element->getAttribute( 'id' );

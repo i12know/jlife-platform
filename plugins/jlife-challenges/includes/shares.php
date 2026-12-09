@@ -111,11 +111,14 @@ function jlife_challenges_share( $user_id, $entry_id, $group_id ) {
 			$now
 		)
 	);
-	$row = $wpdb->get_row( $wpdb->prepare( "SELECT id, incarnation FROM {$t} WHERE entry_id = %d AND group_id = %d", (int) $entry_id, $group_id ), ARRAY_A );
+	$row = $wpdb->get_row( $wpdb->prepare( "SELECT id, incarnation, status FROM {$t} WHERE entry_id = %d AND group_id = %d", (int) $entry_id, $group_id ), ARRAY_A );
 	// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 	$id = $row ? (int) $row['id'] : 0;
 	if ( $id > 0 ) {
 		jlife_challenges_photo_sync_share( $id, $entry, $has_photo ); // The copy is made now and never changes by itself.
+		if ( 'shared' === $row['status'] ) {
+			jlife_challenges_record_roster_participation( (int) $user_id, (int) $group_id );
+		}
 		if ( (int) $row['incarnation'] > 1 ) {
 			// Anything still attached to an earlier posting (a reply or tap that raced the removal) goes now: a re-share starts fresh (#298).
 			jlife_challenges_delete_share_encouragements( $id, (int) $row['incarnation'] - 1 );
@@ -502,7 +505,11 @@ function jlife_challenges_release_due_shares( $group_id = 0 ) {
 			continue;
 		}
 		if ( jlife_challenges_day_is_open( $campaign, $index ) ) {
-			$count += (int) $wpdb->query( $wpdb->prepare( "UPDATE {$t} SET status = 'shared' WHERE id = %d AND status = 'scheduled'", (int) $r['id'] ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from $wpdb->prefix.
+			$released = $wpdb->query( $wpdb->prepare( "UPDATE {$t} SET status = 'shared' WHERE id = %d AND status = 'scheduled'", (int) $r['id'] ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from $wpdb->prefix.
+			if ( $released ) {
+				jlife_challenges_record_roster_participation( (int) $r['user_id'], (int) $r['group_id'] );
+				$count += (int) $released;
+			}
 		}
 	}
 	return $count;

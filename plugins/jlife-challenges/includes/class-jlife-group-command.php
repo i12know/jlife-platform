@@ -16,6 +16,35 @@ defined( 'ABSPATH' ) || exit;
 class Jlife_Group_Command {
 
 	/**
+	 * Seed persistent roster eligibility from currently visible group contributions.
+	 *
+	 * ## OPTIONS
+	 *
+	 * <campaign-id>
+	 * : Campaign whose existing groups to seed.
+	 *
+	 * @subcommand seed-roster
+	 *
+	 * @param array $args Positional args.
+	 */
+	public function seed_roster( $args ) {
+		$campaign = (int) $args[0];
+		if ( ! jlife_challenges_get_campaign( $campaign ) ) {
+			WP_CLI::error( 'Campaign not found on this site.' );
+		}
+		$rows = jlife_challenges_list_groups( jlife_challenges_cli_organizer(), $campaign );
+		if ( is_wp_error( $rows ) ) {
+			WP_CLI::error( $rows->get_error_message() );
+		}
+		foreach ( $rows as $row ) {
+			if ( 'active' === $row['status'] && ! jlife_challenges_seed_roster_participation( (int) $row['id'] ) ) {
+				WP_CLI::error( 'Roster eligibility could not be saved for every group. Rerun before reopening the site.' );
+			}
+		}
+		WP_CLI::success( 'Existing visible contributions were processed.' );
+	}
+
+	/**
 	 * List groups with their status, who started them (user ID) and how many
 	 * active members they have.
 	 *
