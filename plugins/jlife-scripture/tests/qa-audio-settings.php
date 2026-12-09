@@ -16,9 +16,9 @@
  * which the owner chose for this evaluation on 2026-12-08 and which stays off in
  * data/audio-editions.json. Otherwise Bible Brain is blocked.
  *
- * "live": "admin" is the same, but the key and testers come from J-Life →
- * Scripture instead of this file, and Bible Brain stays blocked until a real
- * key is saved there.
+ * "live": "admin" is the same, but the key and who may listen (testers or all
+ * enrolled participants) come from J-Life → Scripture instead of this file, and
+ * Bible Brain stays blocked until a real key is saved there.
  *
  * @package jlife-scripture
  */
@@ -90,6 +90,7 @@ defined( 'ABSPATH' ) || exit;
 		);
 	}
 	if ( $live || apply_filters( 'jls_qa_audio_fixture', false ) ) {
+		add_filter( 'jlife_scripture_audio_mode', static fn() => 'testers', PHP_INT_MAX ); // This file's tester only, whatever the page says.
 		add_filter( 'jlife_scripture_audio_users', static fn() => array( $audio['tester'] ), PHP_INT_MAX );
 		add_filter( 'jlife_scripture_audio_key', static fn() => $key, PHP_INT_MAX );
 	}

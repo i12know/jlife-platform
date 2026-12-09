@@ -78,13 +78,14 @@ function jlife_scripture_audio_seal_site() {
 /**
  * The settings saved on the page.
  *
- * @return array { state: none|unreadable|ok, key: string, on: bool, users: int[] }
+ * @return array { state: none|unreadable|ok, key: string, on: bool, mode: off|testers|all, users: int[] }
  */
 function jlife_scripture_audio_saved() {
 	$out   = array(
 		'state' => 'none',
 		'key'   => '',
 		'on'    => false,
+		'mode'  => 'off',
 		'users' => array(),
 	);
 	$value = get_option( JLIFE_SCRIPTURE_AUDIO_OPTION, '' );
@@ -106,10 +107,14 @@ function jlife_scripture_audio_saved() {
 	if ( ! is_array( $data ) ) {
 		return $out;
 	}
+	// Saved before there were modes: on meant the testers.
+	$mode = $data['mode'] ?? ( true === ( $data['on'] ?? false ) ? 'testers' : 'off' );
+	$mode = in_array( $mode, array( 'testers', 'all' ), true ) ? $mode : 'off';
 	return array(
 		'state' => 'ok',
 		'key'   => jlife_scripture_audio_real_key( $data['key'] ?? '' ),
-		'on'    => true === ( $data['on'] ?? false ),
+		'on'    => 'off' !== $mode,
+		'mode'  => $mode,
 		'users' => array_values( array_filter( array_map( 'intval', (array) ( $data['users'] ?? array() ) ), static fn( $id ) => $id > 0 ) ),
 	);
 }
@@ -117,19 +122,22 @@ function jlife_scripture_audio_saved() {
 /**
  * Save the settings, encrypted. Never in plain text.
  *
- * @param string $key   Cleaned key, or ''.
- * @param bool   $on    Audio on.
- * @param int[]  $users Testers.
+ * @param string      $key   Cleaned key, or ''.
+ * @param bool        $on    Audio on (for the testers, unless $mode says).
+ * @param int[]       $users Testers, kept whatever the mode.
+ * @param string|null $mode  off|testers|all.
  * @return bool
  */
-function jlife_scripture_audio_store( $key, $on, $users ) {
+function jlife_scripture_audio_store( $key, $on, $users, $mode = null ) {
+	$mode = $mode ?? ( $on ? 'testers' : 'off' );
 	$seal = jlife_scripture_audio_seal_key();
 	if ( '' === $seal ) {
 		return false;
 	}
 	$data = array(
 		'key'   => $key,
-		'on'    => $on,
+		'on'    => 'off' !== $mode,
+		'mode'  => $mode,
 		'users' => $users,
 	);
 	try {
@@ -163,7 +171,7 @@ function jlife_scripture_audio_people() {
  * Apply one submitted form.
  *
  * @param string $method Request method.
- * @param array  $fields { nonce, do: save|remove|test, key, on, users: int[] }.
+ * @param array  $fields { nonce, do: save|remove|test, key, mode: off|testers|all (or on: bool), users: int[] }.
  * @return string Result code; see jlife_scripture_audio_admin_notice().
  */
 function jlife_scripture_audio_admin_apply( $method, array $fields ) {
@@ -181,7 +189,7 @@ function jlife_scripture_audio_admin_apply( $method, array $fields ) {
 		if ( ! $done ) {
 			return 'not_saved';
 		}
-		jlife_scripture_audio_audit( 'removed', false, count( $saved['users'] ) );
+		jlife_scripture_audio_audit( 'removed', 'off', count( $saved['users'] ) );
 		return 'removed';
 	}
 	if ( 'save' !== $do ) {
@@ -196,34 +204,38 @@ function jlife_scripture_audio_admin_apply( $method, array $fields ) {
 			return 'bad_key';
 		}
 	}
-	$on    = $saved['on'];
+	$mode  = $saved['mode'];
 	$users = $saved['users'];
 	if ( ! defined( 'JLIFE_SCRIPTURE_AUDIO_USERS' ) ) {
-		$on    = ! empty( $fields['on'] );
+		$mode = (string) ( $fields['mode'] ?? ( empty( $fields['on'] ) ? 'off' : 'testers' ) );
+		if ( ! in_array( $mode, array( 'off', 'testers', 'all' ), true ) ) {
+			return 'forbidden';
+		}
+		$on    = 'off' !== $mode;
 		$known = array_merge( $users, array_map( 'intval', array_keys( jlife_scripture_audio_people() ) ) );
 		$users = array_values( array_intersect( array_unique( array_map( 'intval', (array) ( $fields['users'] ?? array() ) ) ), $known ) );
 		if ( $on && '' === jlife_scripture_audio_real_key( defined( 'JLIFE_BIBLEBRAIN_KEY' ) ? (string) constant( 'JLIFE_BIBLEBRAIN_KEY' ) : $key ) ) {
 			return 'need_key';
 		}
-		if ( $on && ! $users ) {
+		if ( 'testers' === $mode && ! $users ) {
 			return 'need_testers';
 		}
 	}
-	if ( ! jlife_scripture_audio_store( $key, $on, $users ) ) {
+	if ( ! jlife_scripture_audio_store( $key, 'off' !== $mode, $users, $mode ) ) {
 		return 'not_saved';
 	}
-	jlife_scripture_audio_audit( $key === $saved['key'] ? 'kept' : 'replaced', $on, count( $users ) );
+	jlife_scripture_audio_audit( $key === $saved['key'] ? 'kept' : 'replaced', $mode, count( $users ) );
 	return 'saved';
 }
 
 /**
- * One audit row: what happened to the key, on or off, how many testers.
+ * One audit row: what happened to the key, who may listen, how many testers.
  *
  * @param string $key   kept|replaced|removed.
- * @param bool   $on    Audio on.
+ * @param string $mode  off|testers|all.
  * @param int    $count Number of testers.
  */
-function jlife_scripture_audio_audit( $key, $on, $count ) {
+function jlife_scripture_audio_audit( $key, $mode, $count ) {
 	if ( function_exists( 'jlife_challenges_audit' ) ) {
 		jlife_challenges_audit(
 			get_current_user_id(),
@@ -233,7 +245,8 @@ function jlife_scripture_audio_audit( $key, $on, $count ) {
 			0,
 			array(
 				'key'     => $key,
-				'on'      => $on,
+				'on'      => 'off' !== $mode,
+				'mode'    => $mode,
 				'testers' => $count,
 			)
 		);
@@ -276,7 +289,7 @@ function jlife_scripture_audio_admin_post() {
 			'nonce' => isset( $_POST['_wpnonce'] ) ? sanitize_text_field( wp_unslash( $_POST['_wpnonce'] ) ) : '',
 			'do'    => isset( $_POST['jls_do'] ) ? sanitize_key( wp_unslash( $_POST['jls_do'] ) ) : '',
 			'key'   => isset( $_POST['jls_key'] ) && is_string( $_POST['jls_key'] ) ? wp_unslash( $_POST['jls_key'] ) : '', // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- a secret: checked by jlife_scripture_audio_real_key(), never changed or printed.
-			'on'    => ! empty( $_POST['jls_on'] ),
+			'mode'  => isset( $_POST['jls_mode'] ) ? sanitize_key( wp_unslash( $_POST['jls_mode'] ) ) : 'off',
 			'users' => isset( $_POST['jls_users'] ) ? array_map( 'absint', (array) wp_unslash( $_POST['jls_users'] ) ) : array(),
 		)
 	);
@@ -302,7 +315,7 @@ function jlife_scripture_audio_admin_notice( $code ) {
 		'test_failed'  => __( 'Connection test: failed. Bible Brain did not accept the request or could not be reached.', 'jlife-scripture' ),
 		'bad_key'      => __( 'Nothing was saved: that does not look like an API key.', 'jlife-scripture' ),
 		'need_key'     => __( 'Nothing was changed: enter and save a Bible Brain key first.', 'jlife-scripture' ),
-		'need_testers' => __( 'Nothing was saved: choose at least one tester before turning audio on.', 'jlife-scripture' ),
+		'need_testers' => __( 'Nothing was saved: choose at least one tester before turning audio on for testers.', 'jlife-scripture' ),
 		'not_saved'    => __( 'Nothing was saved: this server could not store the settings securely.', 'jlife-scripture' ),
 	);
 	if ( ! isset( $messages[ $code ] ) ) {
@@ -325,8 +338,10 @@ function jlife_scripture_audio_admin_section( $html ) {
 	$host_users = defined( 'JLIFE_SCRIPTURE_AUDIO_USERS' );
 	$base_key   = $host_key ? trim( (string) constant( 'JLIFE_BIBLEBRAIN_KEY' ) ) : $saved['key'];
 	$base_users = $host_users ? (array) constant( 'JLIFE_SCRIPTURE_AUDIO_USERS' ) : ( $saved['on'] ? $saved['users'] : array() );
+	$base_mode  = $host_users ? 'testers' : $saved['mode'];
 	$key        = jlife_scripture_audio_key();
 	$users      = jlife_scripture_audio_users();
+	$mode       = jlife_scripture_audio_mode();
 	$place      = static function ( $temporary, $host ) {
 		if ( $temporary ) {
 			return __( 'from a temporary file on this server', 'jlife-scripture' );
@@ -334,18 +349,24 @@ function jlife_scripture_audio_admin_section( $html ) {
 		return $host ? __( 'from the server configuration', 'jlife-scripture' ) : __( 'from this page', 'jlife-scripture' );
 	};
 	$key_from   = $place( $key !== $base_key, $host_key );
-	$users_from = $place( array_map( 'intval', array_values( $base_users ) ) !== $users, $host_users );
-	$html      .= '<h2 id="jls-bible-brain">' . esc_html__( 'Bible Brain (Scripture audio)', 'jlife-scripture' ) . '</h2>';
+	$users_from = $place( array_map( 'intval', array_values( $base_users ) ) !== $users || $base_mode !== $mode, $host_users );
+	if ( 'all' === $mode ) {
+		/* translators: %s: where the setting comes from, such as "from this page". */
+		$audio = sprintf( __( 'On for all enrolled participants (beta), %s', 'jlife-scripture' ), $users_from );
+	} else {
+		/* translators: 1: number of testers, 2: where the list comes from, such as "from this page". */
+		$audio = $users ? sprintf( __( 'On for testers: %1$d, %2$s', 'jlife-scripture' ), count( $users ), $users_from ) : __( 'Off', 'jlife-scripture' );
+	}
+	$html .= '<h2 id="jls-bible-brain">' . esc_html__( 'Bible Brain (Scripture audio)', 'jlife-scripture' ) . '</h2>';
 	// phpcs:ignore WordPress.Security.NonceVerification -- picks a fixed message only.
 	$html .= jlife_scripture_audio_admin_notice( isset( $_GET['jls_result'] ) ? sanitize_key( wp_unslash( $_GET['jls_result'] ) ) : '' );
 	if ( 'unreadable' === $saved['state'] ) {
 		$html .= '<div class="notice notice-warning inline"><p>' . esc_html__( 'The saved settings cannot be read here, so they are not used. This happens after a restore, a copy to another site, or a change of the security keys in the server configuration. Enter the key and testers again.', 'jlife-scripture' ) . '</p></div>';
 	}
-	$rows = array(
+	$rows  = array(
 		/* translators: %s: where the key comes from, such as "from this page". */
 		array( __( 'API key', 'jlife-scripture' ), '' === $key ? __( 'Not set', 'jlife-scripture' ) : sprintf( __( 'Set, %s', 'jlife-scripture' ), $key_from ) ),
-		/* translators: 1: number of testers, 2: where the list comes from, such as "from this page". */
-		array( __( 'Audio', 'jlife-scripture' ), $users ? sprintf( __( 'On for testers: %1$d, %2$s', 'jlife-scripture' ), count( $users ), $users_from ) : __( 'Off', 'jlife-scripture' ) ),
+		array( __( 'Audio', 'jlife-scripture' ), $audio ),
 	);
 	$html .= '<table class="widefat striped" style="max-width:640px"><tbody>';
 	foreach ( $rows as $row ) {
@@ -371,8 +392,16 @@ function jlife_scripture_audio_admin_section( $html ) {
 		}
 		if ( ! $host_users ) {
 			$people = jlife_scripture_audio_people();
-			$html  .= '<tr><th scope="row">' . esc_html__( 'Scripture audio', 'jlife-scripture' ) . '</th><td><label><input type="checkbox" name="jls_on" value="1"' . checked( $saved['on'], true, false ) . '> '
-				. esc_html__( 'On for the testers below', 'jlife-scripture' ) . '</label></td></tr>'
+			$modes  = array(
+				'off'     => __( 'Off', 'jlife-scripture' ),
+				'testers' => __( 'Selected testers only', 'jlife-scripture' ),
+				'all'     => __( 'All enrolled participants (beta)', 'jlife-scripture' ),
+			);
+			$html  .= '<tr><th scope="row">' . esc_html__( 'Scripture audio', 'jlife-scripture' ) . '</th><td><fieldset><legend class="screen-reader-text">' . esc_html__( 'Scripture audio', 'jlife-scripture' ) . '</legend>';
+			foreach ( $modes as $value => $label ) {
+				$html .= '<label><input type="radio" name="jls_mode" value="' . esc_attr( $value ) . '"' . checked( $saved['mode'], $value, false ) . '> ' . esc_html( $label ) . '</label><br>';
+			}
+			$html .= '<p class="description">' . esc_html__( 'All enrolled participants: everyone signed in with an active enrollment in a campaign that is not closed, including people who join later. The testers below keep access too, and stay listed whichever choice is saved.', 'jlife-scripture' ) . '</p></fieldset></td></tr>'
 				. '<tr><th scope="row">' . esc_html__( 'Testers', 'jlife-scripture' ) . '</th><td><fieldset><legend class="screen-reader-text">' . esc_html__( 'Testers', 'jlife-scripture' ) . '</legend>';
 			foreach ( $saved['users'] as $id ) {
 				$html .= '<label><input type="checkbox" name="jls_users[]" value="' . $id . '" checked> ' . esc_html( ( $people[ $id ] ?? __( 'Not an active participant', 'jlife-scripture' ) ) . " (#{$id})" ) . '</label><br>';

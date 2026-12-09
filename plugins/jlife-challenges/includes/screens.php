@@ -489,8 +489,8 @@ function jlife_challenges_render_reader( $view ) {
 				return jlife_challenges_render_reading_language_links( (string) ( $view['reading']['url'] ?? '' ), $lang ) . $native;
 			}
 		} else {
-			// The viewer is the participant: these screens only ever show their own day.
-			$native = jlife_scripture_maybe_render_day( $day, get_current_user_id() );
+			// The viewer is the participant: these screens only ever show their own day, in this campaign.
+			$native = jlife_scripture_maybe_render_day( $day, get_current_user_id(), array( 'campaign' => (int) ( $view['campaign']['id'] ?? 0 ) ) );
 			if ( null !== $native ) {
 				return $native;
 			}

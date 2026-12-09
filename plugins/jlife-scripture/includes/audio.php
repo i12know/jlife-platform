@@ -3,8 +3,9 @@
  * Listening to the day's passages in the on-page reader (#289), a preview for
  * named testers.
  *
- * Off unless J-Life → Scripture turns it on for chosen testers
- * (audio-admin.php), or the host's private config lists user IDs, which wins:
+ * Off unless J-Life → Scripture turns it on (audio-admin.php) for chosen
+ * testers or, as a beta, for every enrolled participant; or the host's private
+ * config lists user IDs, which wins and means testers only:
  *   define( 'JLIFE_SCRIPTURE_AUDIO_USERS', array( 12, 34 ) );
  * Off means no buttons, no script, no style and no provider call.
  *
@@ -37,13 +38,50 @@ function jlife_scripture_audio_users() {
 }
 
 /**
- * May this person use audio?
+ * Who may listen: off, testers (the list above) or all (every enrolled
+ * participant, and the testers). A host list means testers.
  *
- * @param int $user_id User.
+ * @return string off|testers|all
+ */
+function jlife_scripture_audio_mode() {
+	$mode = defined( 'JLIFE_SCRIPTURE_AUDIO_USERS' ) ? 'testers' : jlife_scripture_audio_saved()['mode'];
+	/**
+	 * Filters who may listen. The QA loader's own tester keeps it to testers.
+	 *
+	 * @param string $mode off|testers|all.
+	 */
+	$mode = apply_filters( 'jlife_scripture_audio_mode', $mode );
+	return in_array( $mode, array( 'off', 'testers', 'all' ), true ) ? $mode : 'off';
+}
+
+/**
+ * May this person use audio for this campaign's reading? Checked for the
+ * reader and again by the endpoint. A tester may on any reading; in the beta,
+ * anyone else only on a campaign they are enrolled in and that is not closed.
+ *
+ * @param int $user_id     User.
+ * @param int $campaign_id The reading's campaign on this site (0 = none).
  * @return bool
  */
-function jlife_scripture_audio_allowed( $user_id ) {
-	return (int) $user_id > 0 && in_array( (int) $user_id, jlife_scripture_audio_users(), true );
+function jlife_scripture_audio_allowed( $user_id, $campaign_id = 0 ) {
+	$user_id = (int) $user_id;
+	if ( $user_id < 1 ) {
+		return false;
+	}
+	if ( in_array( $user_id, jlife_scripture_audio_users(), true ) ) {
+		return true;
+	}
+	/**
+	 * Is this person enrolled in this campaign? jlife-challenges answers: an
+	 * active enrollment in it, and the campaign not a draft and not closed.
+	 * No campaign, or no answer, is no.
+	 *
+	 * @param bool $eligible    Default false.
+	 * @param int  $user_id     User.
+	 * @param int  $campaign_id Campaign on this site.
+	 */
+	return 'all' === jlife_scripture_audio_mode() && (int) $campaign_id > 0
+		&& true === apply_filters( 'jlife_scripture_audio_eligible', false, $user_id, (int) $campaign_id );
 }
 
 /**
@@ -267,19 +305,23 @@ function jlife_scripture_audio_playlist( $references, $edition ) {
 }
 
 /**
- * The payload a rendered day carries: who it is for, which Bible, which
- * references, signed so the endpoint cannot be asked for anything else.
+ * The payload a rendered day carries: who it is for, which site and campaign,
+ * which Bible, which references, signed so the endpoint cannot be asked for
+ * anything else.
  *
- * @param int      $user_id    Reader.
- * @param string   $bible      Version key.
- * @param string[] $references One per passage.
+ * @param int      $user_id     Reader.
+ * @param string   $bible       Version key.
+ * @param string[] $references  One per passage.
+ * @param int      $campaign_id The reading's campaign (0 = none).
  * @return string
  */
-function jlife_scripture_audio_payload( $user_id, $bible, $references ) {
+function jlife_scripture_audio_payload( $user_id, $bible, $references, $campaign_id = 0 ) {
 	$data = base64_encode( // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- transport of a signed payload.
 		(string) wp_json_encode(
 			array(
 				'u' => (int) $user_id,
+				's' => get_current_blog_id(),
+				'c' => (int) $campaign_id,
 				'v' => (string) $bible,
 				'p' => array_values( $references ),
 			)
@@ -289,7 +331,8 @@ function jlife_scripture_audio_payload( $user_id, $bible, $references ) {
 }
 
 /**
- * A signed payload's contents, when the signature holds.
+ * A signed payload's contents, when the signature holds and it was issued by
+ * this site. Sites of one network can share salts, so the site is checked too.
  *
  * @param string $payload As sent back by the page.
  * @return array|null
@@ -300,7 +343,8 @@ function jlife_scripture_audio_open_payload( $payload ) {
 		return null;
 	}
 	$data = json_decode( (string) base64_decode( $parts[0], true ), true ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- reading our own signed payload.
-	return is_array( $data ) && isset( $data['u'], $data['v'], $data['p'] ) && is_array( $data['p'] ) ? $data : null;
+	return is_array( $data ) && isset( $data['u'], $data['s'], $data['c'], $data['v'], $data['p'] ) && is_array( $data['p'] )
+		&& get_current_blog_id() === (int) $data['s'] ? $data : null;
 }
 
 add_action( 'rest_api_init', 'jlife_scripture_audio_register_route' );
@@ -329,14 +373,17 @@ function jlife_scripture_audio_register_route() {
 }
 
 /**
- * Signed in, with a REST nonce, and on the tester list.
+ * Signed in, with a REST nonce, a payload this site signed for this person, and
+ * allowed now for its campaign: enrollment and campaign are checked again here,
+ * not taken from when the page was shown.
  *
  * @param WP_REST_Request $request Request.
  * @return true|WP_Error
  */
 function jlife_scripture_audio_permission( $request ) {
 	$user_id = get_current_user_id();
-	if ( $user_id > 0 && jlife_scripture_audio_allowed( $user_id )
+	$data    = $user_id > 0 ? jlife_scripture_audio_open_payload( (string) $request->get_param( 'payload' ) ) : null;
+	if ( $data && (int) $data['u'] === $user_id && jlife_scripture_audio_allowed( $user_id, (int) $data['c'] )
 		&& wp_verify_nonce( (string) $request->get_header( 'x_wp_nonce' ), 'wp_rest' ) ) {
 		return true;
 	}
@@ -396,14 +443,15 @@ function jlife_scripture_audio_no_store( $response, $server, $request ) {
  * What the reader needs to offer audio for a day, or null: only the signed-in
  * tester's own reader, following their first Bible, never another edition.
  *
- * @param int    $user_id  Participant the reader is rendered for.
- * @param string $forced   Forced language (the public pages), or ''.
- * @param array  $choice   The first Bible's jlife_scripture_reader_choice_for().
- * @param array  $passages Plan day passages.
+ * @param int    $user_id     Participant the reader is rendered for.
+ * @param string $forced      Forced language (the public pages), or ''.
+ * @param array  $choice      The first Bible's jlife_scripture_reader_choice_for().
+ * @param array  $passages    Plan day passages.
+ * @param int    $campaign_id The reading's campaign (0 = none).
  * @return array|null array{ edition: array, references: string[], payload: string }.
  */
-function jlife_scripture_audio_for_reader( $user_id, $forced, $choice, $passages ) {
-	if ( '' !== $forced || get_current_user_id() !== (int) $user_id || ! jlife_scripture_audio_allowed( $user_id ) || ! $choice['native'] ) {
+function jlife_scripture_audio_for_reader( $user_id, $forced, $choice, $passages, $campaign_id = 0 ) {
+	if ( '' !== $forced || get_current_user_id() !== (int) $user_id || ! jlife_scripture_audio_allowed( $user_id, $campaign_id ) || ! $choice['native'] ) {
 		return null;
 	}
 	$bible      = (string) $choice['version']['key'];
@@ -418,7 +466,7 @@ function jlife_scripture_audio_for_reader( $user_id, $forced, $choice, $passages
 	return array(
 		'edition'    => $edition,
 		'references' => $references,
-		'payload'    => jlife_scripture_audio_payload( $user_id, $bible, $references ),
+		'payload'    => jlife_scripture_audio_payload( $user_id, $bible, $references, $campaign_id ),
 	);
 }
 

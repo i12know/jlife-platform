@@ -332,6 +332,168 @@ class Test_Audio_Admin extends Jlife_Scripture_TestCase {
 	}
 
 	/**
+	 * Settings saved before there were modes, as the earlier code stored them.
+	 *
+	 * @param bool $on Audio on.
+	 */
+	private function store_old( $on ) {
+		$nonce = random_bytes( 24 );
+		$json  = wp_json_encode(
+			array(
+				'key'   => self::KEY,
+				'on'    => $on,
+				'users' => array( $this->tester ),
+			)
+		);
+		update_option( JLIFE_SCRIPTURE_AUDIO_OPTION, 'v1:' . base64_encode( $nonce . sodium_crypto_aead_xchacha20poly1305_ietf_encrypt( $json, jlife_scripture_audio_seal_site(), $nonce, jlife_scripture_audio_seal_key() ) ), false ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- the storage format.
+	}
+
+	/**
+	 * Who may listen, as the reader and the endpoint see it, for a reading of
+	 * campaign 3 unless another is named. The endpoint gets a payload signed
+	 * for that person and campaign, as the reader would give them.
+	 *
+	 * @param int $user_id  User.
+	 * @param int $campaign The reading's campaign.
+	 * @return array{ 0: bool, 1: bool } Buttons on their own reader; the endpoint's permission.
+	 */
+	private function access( $user_id, $campaign = 3 ) {
+		$manager = get_current_user_id();
+		wp_set_current_user( $user_id );
+		$buttons = false !== strpos( jlife_scripture_render_day( $this->day( 'Mark 1:15' ), $user_id, array( 'campaign' => $campaign ) ), 'class="jls-listen"' );
+		$request = new WP_REST_Request( 'POST', '/jlife/v1/scripture-audio' );
+		$request->set_header( 'X-WP-Nonce', wp_create_nonce( 'wp_rest' ) );
+		$request->set_param( 'payload', jlife_scripture_audio_payload( $user_id, 'BSB', array( 'Mark 1:15' ), $campaign ) );
+		$allowed = true === jlife_scripture_audio_permission( $request );
+		wp_set_current_user( $manager );
+		return array( $buttons, $allowed );
+	}
+
+	/**
+	 * After the upgrade, settings saved earlier keep doing what they did.
+	 */
+	public function test_saved_settings_keep_their_access() {
+		$other = $this->participant( 'en' );
+		add_filter( 'jlife_scripture_audio_eligible', '__return_true' );
+		$this->store_old( true );
+		$this->assertSame( 'testers', jlife_scripture_audio_saved()['mode'] );
+		$this->assertSame( array( true, true ), $this->access( $this->tester ) );
+		$this->assertSame( array( false, false ), $this->access( $other ), 'Enrolled, but not a tester.' );
+		$this->store_old( false );
+		$this->assertSame( 'off', jlife_scripture_audio_mode() );
+		$this->assertSame( array( false, false ), $this->access( $this->tester ) );
+		delete_option( JLIFE_SCRIPTURE_AUDIO_OPTION );
+		$this->assertSame( 'off', jlife_scripture_audio_mode(), 'Nothing saved: off.' );
+	}
+
+	/**
+	 * The beta: every participant enrolled in the reading's campaign, now and
+	 * later, in the reader and at the endpoint alike; nobody else, no other
+	 * campaign, and nobody signed out. The testers stay listed through every
+	 * change and keep access.
+	 */
+	public function test_all_enrolled_participants() {
+		$enrolled = array(); // Enrolled in campaign 3.
+		add_filter(
+			'jlife_scripture_audio_eligible',
+			function ( $ok, $id, $campaign ) use ( &$enrolled ) {
+				return 3 === $campaign && in_array( $id, $enrolled, true );
+			},
+			10,
+			3
+		);
+		$reader   = $this->participant( 'en' );
+		$outsider = $this->participant( 'en' );
+
+		$this->assertSame( 'need_key', $this->submit( 'save', array( 'mode' => 'all' ) ) );
+		$this->assertSame( 'saved', $this->submit( 'save', array( 'key' => self::KEY, 'mode' => 'all' ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- short.
+		$this->assertSame( array( 'all', array() ), array( jlife_scripture_audio_mode(), jlife_scripture_audio_users() ) );
+		$this->assertSame( array( false, false ), $this->access( $reader ), 'Not enrolled yet.' );
+		$enrolled[] = $reader;
+		$this->assertSame( array( true, true ), $this->access( $reader ), 'Joined later: no approval needed.' );
+		$this->assertSame( array( false, false ), $this->access( $reader, 4 ), 'Not for a campaign they are not in.' );
+		$this->assertSame( array( false, false ), $this->access( $reader, 0 ), 'Not for a reading outside a campaign.' );
+		$this->assertSame( array( false, false ), $this->access( $outsider ) );
+		$this->assertSame( array( false, false ), $this->access( 0 ) );
+		$this->assertStringContainsString( 'On for all enrolled participants (beta), from this page', jlife_scripture_audio_admin_section( '' ) );
+
+		// Testers mode, then off, then the beta again: the list stays.
+		$this->assertSame( 'saved', $this->submit( 'save', array( 'mode' => 'testers', 'users' => array( $this->tester ) ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- short.
+		$this->assertSame( array( false, false ), $this->access( $reader ), 'Testers only.' );
+		$this->assertSame( array( true, true ), $this->access( $this->tester ) );
+		$this->assertSame( 'saved', $this->submit( 'save', array( 'mode' => 'off', 'users' => array( $this->tester ) ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- short.
+		$this->assertSame( array( false, false ), $this->access( $this->tester ) );
+		$this->assertSame( array( $this->tester ), jlife_scripture_audio_saved()['users'] );
+		$this->assertSame( 'saved', $this->submit( 'save', array( 'mode' => 'all', 'users' => array( $this->tester ) ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- short.
+		$this->assertSame( array( true, true ), $this->access( $this->tester ), 'A tester who is not enrolled keeps access.' );
+		$this->assertSame( array( true, true ), $this->access( $this->tester, 4 ), 'On any reading.' );
+		$this->assertSame( array( true, true ), $this->access( $reader ) );
+		$this->assertStringContainsString( 'value="all" checked', jlife_scripture_audio_admin_section( '' ) );
+
+		// Removing the key turns it off and keeps the list.
+		$this->assertSame( 'removed', $this->submit( 'remove' ) );
+		$this->assertSame( array( 'off', array( $this->tester ) ), array( jlife_scripture_audio_mode(), jlife_scripture_audio_saved()['users'] ) );
+		$this->assertSame( array( false, false ), $this->access( $reader ) );
+		$this->assertSame( 'forbidden', $this->submit( 'save', array( 'mode' => 'everyone' ) ) );
+	}
+
+	/**
+	 * The page is shown while the person is enrolled; by the time they press
+	 * play they have left. The endpoint asks again and refuses.
+	 */
+	public function test_enrollment_ending_after_the_page() {
+		$enrolled = true;
+		add_filter(
+			'jlife_scripture_audio_eligible',
+			function () use ( &$enrolled ) {
+				return $enrolled;
+			}
+		);
+		$this->submit( 'save', array( 'key' => self::KEY, 'mode' => 'all' ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- short.
+		$reader = $this->participant( 'en' );
+		wp_set_current_user( $reader );
+		$html = jlife_scripture_render_day( $this->day( 'Mark 1:15' ), $reader, array( 'campaign' => 3 ) );
+		$this->assertSame( 1, preg_match( '/data-jls-audio="([^"]+)"/', $html, $m ) );
+		$payload = json_decode( html_entity_decode( $m[1] ), true )['payload'];
+		$this->assertSame( array( get_current_blog_id(), 3 ), array( jlife_scripture_audio_open_payload( $payload )['s'], jlife_scripture_audio_open_payload( $payload )['c'] ), 'Signed for this site and campaign.' );
+		$request = new WP_REST_Request( 'POST', '/jlife/v1/scripture-audio' );
+		$request->set_header( 'X-WP-Nonce', wp_create_nonce( 'wp_rest' ) );
+		$request->set_param( 'payload', $payload );
+		$this->assertTrue( jlife_scripture_audio_permission( $request ) );
+		$enrolled = false;
+		$this->assertWPError( jlife_scripture_audio_permission( $request ), 'Left after the page was shown.' );
+		$request->set_param( 'payload', '' );
+		$enrolled = true;
+		$this->assertWPError( jlife_scripture_audio_permission( $request ), 'No payload, no audio.' );
+	}
+
+	/**
+	 * A payload signed on one site of the network is refused on another, even
+	 * though the sites share salts and the person qualifies on both.
+	 */
+	public function test_payload_stays_on_its_site() {
+		if ( ! is_multisite() ) {
+			$this->markTestSkipped( 'Multisite only (CI runs this class with WP_MULTISITE=1).' );
+		}
+		add_filter( 'jlife_scripture_audio_eligible', '__return_true' );
+		add_filter( 'jlife_scripture_audio_mode', static fn() => 'all' );
+		$reader = $this->participant( 'en' );
+		wp_set_current_user( $reader );
+		$payload = jlife_scripture_audio_payload( $reader, 'BSB', array( 'Mark 1:15' ), 3 );
+		$request = new WP_REST_Request( 'POST', '/jlife/v1/scripture-audio' );
+		$request->set_header( 'X-WP-Nonce', wp_create_nonce( 'wp_rest' ) );
+		$request->set_param( 'payload', $payload );
+		$this->assertTrue( jlife_scripture_audio_permission( $request ) );
+		$other = self::factory()->blog->create();
+		switch_to_blog( $other );
+		$this->assertNull( jlife_scripture_audio_open_payload( $payload ) );
+		$this->assertWPError( jlife_scripture_audio_permission( $request ) );
+		$this->assertWPError( jlife_scripture_audio_rest( $request ) );
+		restore_current_blog();
+		$this->assertTrue( jlife_scripture_audio_permission( $request ), 'Still good at home.' );
+	}
+
+	/**
 	 * A temporary file's filter wins, and the page says so without its key.
 	 */
 	public function test_temporary_file_wins() {
@@ -358,11 +520,15 @@ class Test_Audio_Admin extends Jlife_Scripture_TestCase {
 		$this->assertSame( 'saved', $this->submit( 'save', array( 'key' => 'another-key' ) ) );
 		$this->assertSame( self::KEY, jlife_scripture_audio_saved()['key'] );
 		$this->turn_on();
+		$this->submit( 'save', array( 'mode' => 'all' ) );
+		add_filter( 'jlife_scripture_audio_eligible', '__return_true' );
 		define( 'JLIFE_SCRIPTURE_AUDIO_USERS', array() );
 		$this->assertSame( array(), jlife_scripture_audio_users(), 'An empty list is off.' );
+		$this->assertSame( 'testers', jlife_scripture_audio_mode(), 'A host list means testers, even over a saved beta.' );
+		$this->assertFalse( jlife_scripture_audio_allowed( $this->tester ) );
 		$page = jlife_scripture_audio_admin_section( '' );
 		$this->assertStringContainsString( 'Set, from the server configuration', $page );
-		foreach ( array( 'name="jls_key"', 'name="jls_on"', 'value="save"', 'made-up-host-key', self::KEY ) as $text ) {
+		foreach ( array( 'name="jls_key"', 'name="jls_mode"', 'value="save"', 'made-up-host-key', self::KEY ) as $text ) {
 			$this->assertStringNotContainsString( $text, $page );
 		}
 	}
@@ -419,6 +585,33 @@ class Test_Audio_Admin extends Jlife_Scripture_TestCase {
 		$this->assertSame( array(), $request( false ), 'After removing it.' );
 		define( 'JLIFE_SCRIPTURE_AUDIO_USERS', array( 9 ) );
 		$this->assertSame( array( 9 ), $request( true ), 'The check finds a server override too.' );
+	}
+
+	/**
+	 * The QA loader's own key and tester (file mode) keep audio to that tester,
+	 * even when the page says all enrolled participants. In "admin" mode the
+	 * page decides.
+	 *
+	 * @runInSeparateProcess
+	 * @preserveGlobalState disabled
+	 */
+	public function test_qa_loader_and_the_beta() {
+		$base = $this->qa_host( '"tester":7,"key":"made-up-file-key","live":true' );
+		add_filter( 'jlife_scripture_audio_eligible', '__return_true' );
+		$this->submit( 'save', array( 'key' => self::KEY, 'mode' => 'all' ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- short.
+		require $base . '/qa-audio-settings.php';
+		$this->assertSame( 'testers', jlife_scripture_audio_mode() );
+		$this->assertTrue( jlife_scripture_audio_allowed( 7 ) );
+		$this->assertFalse( jlife_scripture_audio_allowed( $this->tester ) );
+		$this->assertStringContainsString( 'On for testers: 1, from a temporary file on this server', jlife_scripture_audio_admin_section( '' ) );
+
+		// The file in "admin" mode leaves the choice to the page.
+		remove_all_filters( 'jlife_scripture_audio_mode' );
+		remove_all_filters( 'jlife_scripture_audio_users' );
+		file_put_contents( $base . '/qa-audio/audio.json', '{"until":"' . gmdate( 'c', time() + 600 ) . '","tester":0,"key":"","live":"admin"}' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- private test file.
+		require $base . '/qa-audio-settings.php';
+		$this->assertSame( 'all', jlife_scripture_audio_mode() );
+		$this->assertTrue( jlife_scripture_audio_allowed( $this->tester, 3 ) );
 	}
 
 	/**
