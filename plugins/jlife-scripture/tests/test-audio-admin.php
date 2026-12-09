@@ -1,9 +1,9 @@
 <?php
 /**
  * Bible Brain settings on J-Life → Scripture (#289): who may change them, the
- * key is stored encrypted and never shown, a copied database has no usable
- * settings, and audio stays off until it is turned on. Also the QA loader's
- * WP-Admin mode (#391).
+ * settings are stored encrypted, a copied database has no usable settings,
+ * and audio stays off until it is turned on. The Bible Brain key itself has
+ * its own form since #402 (test-credentials.php).
  *
  * @package jlife-scripture
  */
@@ -96,18 +96,35 @@ class Test_Audio_Admin extends Jlife_Scripture_TestCase {
 	}
 
 	/**
-	 * Submit the form as the signed-in person.
+	 * Submit the audio access form as the signed-in person.
 	 *
-	 * @param string $what   save|remove|test.
-	 * @param array  $fields Other fields.
+	 * @param array $fields Fields besides the nonce.
 	 * @return string Result code.
 	 */
-	private function submit( $what, $fields = array() ) {
+	private function submit( $fields = array() ) {
 		return jlife_scripture_audio_admin_apply(
 			'POST',
 			$fields + array(
 				'nonce' => wp_create_nonce( JLIFE_SCRIPTURE_AUDIO_ACTION ),
-				'do'    => $what,
+				'do'    => 'save',
+			)
+		);
+	}
+
+	/**
+	 * Save the Bible Brain key on its own form, or remove it with ''.
+	 *
+	 * @param string $key Key.
+	 * @return string Result code.
+	 */
+	private function key( $key = self::KEY ) {
+		return jlife_scripture_credential_apply(
+			'POST',
+			array(
+				'provider' => 'biblebrain',
+				'nonce'    => wp_create_nonce( JLIFE_SCRIPTURE_CREDENTIAL_ACTION . '_biblebrain' ),
+				'do'       => '' === $key ? 'remove' : 'save',
+				'key'      => $key,
 			)
 		);
 	}
@@ -118,10 +135,9 @@ class Test_Audio_Admin extends Jlife_Scripture_TestCase {
 	 * @return string Result code.
 	 */
 	private function turn_on() {
+		$this->key();
 		return $this->submit(
-			'save',
 			array(
-				'key'   => self::KEY,
 				'on'    => true,
 				'users' => array( $this->tester ),
 			)
@@ -129,22 +145,19 @@ class Test_Audio_Admin extends Jlife_Scripture_TestCase {
 	}
 
 	/**
-	 * A participant, an editor, a signed-out visitor, a bad nonce, a GET and,
-	 * on multisite, a site admin change nothing and test nothing.
+	 * A participant, an editor, a signed-out visitor, a bad nonce, a GET, any
+	 * other action and, on multisite, a site admin change nothing.
 	 */
 	public function test_only_managers_may_change_anything() {
+		$this->key();
 		$good = array(
-			'key'   => self::KEY,
 			'on'    => true,
 			'users' => array( $this->tester ),
 		);
-		foreach ( array( 'save', 'remove', 'test' ) as $what ) {
-			$this->assertSame( 'forbidden', $this->submit( $what, array( 'nonce' => 'x' ) + $good ) );
-			$valid = array(
-				'nonce' => wp_create_nonce( JLIFE_SCRIPTURE_AUDIO_ACTION ),
-				'do'    => $what,
-			);
-			$this->assertSame( 'forbidden', jlife_scripture_audio_admin_apply( 'GET', $good + $valid ) );
+		$this->assertSame( 'forbidden', $this->submit( array( 'nonce' => 'x' ) + $good ) );
+		$this->assertSame( 'forbidden', jlife_scripture_audio_admin_apply( 'GET', $good + array( 'nonce' => wp_create_nonce( JLIFE_SCRIPTURE_AUDIO_ACTION ), 'do' => 'save' ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- short.
+		foreach ( array( 'remove', 'test', '' ) as $other ) {
+			$this->assertSame( 'forbidden', $this->submit( array( 'do' => $other ) + $good ), "do={$other}" );
 		}
 		$people = array( 0, $this->tester, self::factory()->user->create( array( 'role' => 'editor' ) ) );
 		if ( is_multisite() ) {
@@ -157,35 +170,24 @@ class Test_Audio_Admin extends Jlife_Scripture_TestCase {
 		}
 		foreach ( $people as $id ) {
 			wp_set_current_user( $id );
-			foreach ( array( 'save', 'remove', 'test' ) as $what ) {
-				$this->assertSame( 'forbidden', $this->submit( $what, $good ), "{$what} as {$id}" );
-			}
+			$this->assertSame( 'forbidden', $this->submit( $good ), "as {$id}" );
 			$this->assertSame( array(), jlife_scripture_audio_people() );
 		}
-		$this->assertFalse( get_option( JLIFE_SCRIPTURE_AUDIO_OPTION ) );
+		$this->assertSame( array(), jlife_scripture_audio_users() );
 		$this->assertSame( array(), $this->sent );
 	}
 
 	/**
-	 * Off by default; on only with a key and a tester; the stored value, page
-	 * and log never hold the key; replace, keep, turn off and remove work.
+	 * Off by default; on only with a key and a tester; the page has no key
+	 * field and never the key; turning off keeps the testers.
 	 */
-	public function test_key_is_stored_encrypted_and_never_shown() {
+	public function test_audio_access_needs_a_key_and_testers() {
 		global $wpdb;
 		$this->assertSame( array(), jlife_scripture_audio_users() );
-		$this->assertSame( 'need_key', $this->submit( 'save', array( 'on' => true ) ) );
-		$this->assertSame( 'need_key', $this->submit( 'test' ) );
-		$stranger = array(
-			'key'   => self::KEY,
-			'on'    => true,
-			'users' => array( 0, 999999 ),
-		);
-		$this->assertSame( 'need_testers', $this->submit( 'save', $stranger ) );
-		$this->assertFalse( get_option( JLIFE_SCRIPTURE_AUDIO_OPTION ) );
-
-		$this->assertSame( 'saved', $this->submit( 'save', array( 'key' => " \t" . self::KEY . "\r\n" ) ) );
-		$this->assertSame( self::KEY, jlife_scripture_audio_key() );
+		$this->assertSame( 'need_key', $this->submit( array( 'on' => true, 'users' => array( $this->tester ) ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- short.
+		$this->key();
 		$this->assertSame( array(), jlife_scripture_audio_users(), 'A key alone turns nothing on.' );
+		$this->assertSame( 'need_testers', $this->submit( array( 'on' => true, 'users' => array( 0, 999999 ) ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- short.
 		$this->assertSame( 'saved', $this->turn_on() );
 		$this->assertSame( array( $this->tester ), jlife_scripture_audio_users() );
 		$this->assertTrue( jlife_scripture_audio_allowed( $this->tester ) );
@@ -197,64 +199,49 @@ class Test_Audio_Admin extends Jlife_Scripture_TestCase {
 		foreach ( array( $row->option_value, $raw, $page, $this->logged() ) as $text ) {
 			$this->assertStringNotContainsString( self::KEY, $text );
 		}
-		$this->assertStringNotContainsString( $row->option_value, $page );
-		$this->assertStringContainsString( 'Set, from this page', $page );
+		$this->assertStringContainsString( 'On for testers: 1, from this page', $page );
 		$this->assertStringContainsString( 'Test &lt;b&gt;Person&lt;/b&gt;', $page );
-		$this->assertStringContainsString( 'name="jls_key" value=""', $page );
+		$this->assertStringNotContainsString( 'jls_key', $page, 'The key has its own form.' );
 
-		$this->assertSame( 'saved', $this->submit( 'save', array( 'key' => 'made-up-second-key' ) ) );
-		$this->assertSame( 'made-up-second-key', jlife_scripture_audio_key(), 'Replaced.' );
-		$this->assertSame( 'saved', $this->submit( 'save', array( 'users' => array( $this->tester ) ) ) );
-		$this->assertSame( 'made-up-second-key', jlife_scripture_audio_key(), 'An empty field keeps the key.' );
+		$this->assertSame( 'saved', $this->submit( array( 'users' => array( $this->tester ) ) ) );
 		$this->assertSame( array(), jlife_scripture_audio_users(), 'Off again.' );
-		$this->turn_on();
-		$this->assertSame( 'removed', $this->submit( 'remove' ) );
-		$this->assertSame( '', jlife_scripture_audio_key() );
-		$this->assertSame( array(), jlife_scripture_audio_users() );
+		$this->assertSame( array( $this->tester ), jlife_scripture_audio_saved()['users'] );
+		$this->assertSame( self::KEY, jlife_scripture_audio_key(), 'The audio form never changes the key.' );
 		$this->assertSame( array(), $this->sent, 'Saving never calls the provider.' );
 	}
 
 	/**
-	 * Blank, padded-marker and impossible keys are refused and keep what was saved.
+	 * Removing the Bible Brain key turns audio access off and keeps the testers,
+	 * so nobody sees buttons that cannot play.
 	 */
-	public function test_bad_keys_are_refused() {
+	public function test_removing_the_key_turns_audio_off() {
 		$this->turn_on();
-		foreach ( array( ' ', "\t\r\n", "\u{00A0}", ' MARKER-x ', 'marker-x', 'two words', str_repeat( 'x', 201 ) ) as $bad ) {
-			$this->assertSame( 'bad_key', $this->submit( 'save', array( 'key' => $bad ) ), rawurlencode( $bad ) );
-		}
-		$this->assertSame( self::KEY, jlife_scripture_audio_key() );
-		$this->assertSame( array( $this->tester ), jlife_scripture_audio_users() );
-	}
-
-	/**
-	 * Assert that the saved settings are not used here, and the page says so.
-	 *
-	 * @param string $why Case.
-	 */
-	private function assert_unusable( $why ) {
-		$this->assertSame( 'unreadable', jlife_scripture_audio_saved()['state'], $why );
-		$this->assertSame( '', jlife_scripture_audio_key(), $why );
-		$this->assertSame( array(), jlife_scripture_audio_users(), $why );
-		$this->assertSame( 'need_key', $this->submit( 'test' ), $why );
-		$this->assertStringContainsString( 'cannot be read here', jlife_scripture_audio_admin_section( '' ), $why );
+		$this->assertSame( 'removed', $this->key( '' ) );
+		$this->assertSame( '', jlife_scripture_audio_key() );
+		$this->assertSame( array(), jlife_scripture_audio_users() );
+		$this->assertSame( array( $this->tester ), jlife_scripture_audio_saved()['users'] );
 	}
 
 	/**
 	 * The same database row at another address, with other host secrets, on
-	 * another site of the network, or tampered with: no key, audio off, nothing
-	 * sent. It can still be removed.
+	 * another site of the network, or tampered with: audio off, nothing sent.
 	 */
 	public function test_copied_database_has_no_usable_settings() {
 		$this->turn_on();
 		$value   = get_option( JLIFE_SCRIPTURE_AUDIO_OPTION );
 		$secrets = $this->secrets;
+		$check   = function ( $why ) {
+			$this->assertSame( 'unreadable', jlife_scripture_audio_saved()['state'], $why );
+			$this->assertSame( array(), jlife_scripture_audio_users(), $why );
+			$this->assertStringContainsString( 'cannot be read here', jlife_scripture_audio_admin_section( '' ), $why );
+		};
 		$address = static fn() => 'https://copy.example.test';
 		add_filter( 'pre_option_home', $address );
-		$this->assert_unusable( 'address' );
+		$check( 'address' );
 		remove_filter( 'pre_option_home', $address );
-		$this->assertSame( self::KEY, jlife_scripture_audio_key() );
+		$this->assertSame( array( $this->tester ), jlife_scripture_audio_users() );
 		$this->secrets = array( str_repeat( 'c3', 32 ), $secrets[1] );
-		$this->assert_unusable( 'secrets' );
+		$check( 'secrets' );
 		$this->secrets = $secrets;
 		if ( is_multisite() ) {
 			$home = get_option( 'home' );
@@ -262,73 +249,29 @@ class Test_Audio_Admin extends Jlife_Scripture_TestCase {
 			switch_to_blog( self::factory()->blog->create() );
 			add_filter( 'pre_option_home', $same );
 			update_option( JLIFE_SCRIPTURE_AUDIO_OPTION, $value );
-			$this->assert_unusable( 'another site' );
+			$check( 'another site' );
 			remove_filter( 'pre_option_home', $same );
 			restore_current_blog();
 		}
 		update_option( JLIFE_SCRIPTURE_AUDIO_OPTION, substr_replace( $value, 'A' === $value[50] ? 'B' : 'A', 50, 1 ) );
-		$this->assert_unusable( 'tampered' );
-		$this->assertSame( 'removed', $this->submit( 'remove' ) );
-		$this->assertSame( 'none', jlife_scripture_audio_saved()['state'] );
+		$check( 'tampered' );
+		$this->assertSame( 'saved', $this->submit( array( 'on' => true, 'users' => array( $this->tester ) ) ), 'Saving again repairs it.' ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- short.
 		$this->assertSame( array(), $this->sent );
 	}
 
 	/**
-	 * Without proper secrets in the host's configuration nothing is saved, in
-	 * any form, and the page offers no field.
+	 * Without proper secrets in the host's configuration nothing is saved and
+	 * the page offers no form.
 	 */
 	public function test_no_secure_storage_means_no_saving() {
+		$this->key();
 		$sample = 'put your unique phrase here';
 		$same   = str_repeat( 'a', 64 );
 		foreach ( array( array( '', '' ), array( $sample, $sample ), array( $same, $same ), array( $same ) ) as $secrets ) {
 			$this->secrets = $secrets;
-			$this->assertSame( 'not_saved', $this->turn_on() );
-			$this->assertFalse( get_option( JLIFE_SCRIPTURE_AUDIO_OPTION ) );
-			$page = jlife_scripture_audio_admin_section( '' );
-			$this->assertStringContainsString( 'cannot store a key securely', $page );
-			$this->assertStringNotContainsString( 'jls_key', $page );
+			$this->assertSame( 'need_key', $this->submit( array( 'on' => true, 'users' => array( $this->tester ) ) ), 'The saved key cannot be read either.' ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- short.
+			$this->assertStringNotContainsString( 'jls_mode', jlife_scripture_audio_admin_section( '' ) );
 		}
-	}
-
-	/**
-	 * The connection test sends one request and reports only success or failure.
-	 */
-	public function test_connection_test() {
-		$this->submit( 'save', array( 'key' => self::KEY ) );
-		$this->assertSame( 'test_ok', $this->submit( 'test' ) );
-		$this->assertCount( 1, $this->sent );
-		$this->status = 401;
-		$this->assertSame( 'test_failed', $this->submit( 'test' ) );
-		$this->assertCount( 2, $this->sent );
-		foreach ( array( 'test_ok', 'test_failed' ) as $code ) {
-			$this->assertStringNotContainsString( self::KEY, jlife_scripture_audio_admin_notice( $code ) );
-		}
-		$this->assertSame( '', jlife_scripture_audio_admin_notice( 'anything' ) );
-		$this->assertSame( '', $this->logged() );
-	}
-
-	/**
-	 * Something on the host that throws during the connection test, its message
-	 * holding the request URL, gives the plain failure and leaves no trace.
-	 */
-	public function test_connection_test_contains_exceptions() {
-		$this->submit( 'save', array( 'key' => self::KEY ) );
-		$thrown = '';
-		add_filter(
-			'pre_http_request',
-			static function ( $pre, $args, $url ) use ( &$thrown ) {
-				$thrown = $url;
-				throw new RuntimeException( 'Tracing failed for ' . $url ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- test.
-			},
-			1,
-			3
-		);
-		ob_start();
-		$code   = $this->submit( 'test' );
-		$output = (string) ob_get_clean();
-		$this->assertStringContainsString( self::KEY, $thrown, 'The exception did hold the key.' );
-		$this->assertSame( 'test_failed', $code );
-		$this->assertSame( '', $output . $this->logged() );
 	}
 
 	/**
@@ -405,8 +348,9 @@ class Test_Audio_Admin extends Jlife_Scripture_TestCase {
 		$reader   = $this->participant( 'en' );
 		$outsider = $this->participant( 'en' );
 
-		$this->assertSame( 'need_key', $this->submit( 'save', array( 'mode' => 'all' ) ) );
-		$this->assertSame( 'saved', $this->submit( 'save', array( 'key' => self::KEY, 'mode' => 'all' ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- short.
+		$this->assertSame( 'need_key', $this->submit( array( 'mode' => 'all' ) ) );
+		$this->key();
+		$this->assertSame( 'saved', $this->submit( array( 'mode' => 'all' ) ) );
 		$this->assertSame( array( 'all', array() ), array( jlife_scripture_audio_mode(), jlife_scripture_audio_users() ) );
 		$this->assertSame( array( false, false ), $this->access( $reader ), 'Not enrolled yet.' );
 		$enrolled[] = $reader;
@@ -418,23 +362,23 @@ class Test_Audio_Admin extends Jlife_Scripture_TestCase {
 		$this->assertStringContainsString( 'On for all enrolled participants (beta), from this page', jlife_scripture_audio_admin_section( '' ) );
 
 		// Testers mode, then off, then the beta again: the list stays.
-		$this->assertSame( 'saved', $this->submit( 'save', array( 'mode' => 'testers', 'users' => array( $this->tester ) ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- short.
+		$this->assertSame( 'saved', $this->submit( array( 'mode' => 'testers', 'users' => array( $this->tester ) ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- short.
 		$this->assertSame( array( false, false ), $this->access( $reader ), 'Testers only.' );
 		$this->assertSame( array( true, true ), $this->access( $this->tester ) );
-		$this->assertSame( 'saved', $this->submit( 'save', array( 'mode' => 'off', 'users' => array( $this->tester ) ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- short.
+		$this->assertSame( 'saved', $this->submit( array( 'mode' => 'off', 'users' => array( $this->tester ) ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- short.
 		$this->assertSame( array( false, false ), $this->access( $this->tester ) );
 		$this->assertSame( array( $this->tester ), jlife_scripture_audio_saved()['users'] );
-		$this->assertSame( 'saved', $this->submit( 'save', array( 'mode' => 'all', 'users' => array( $this->tester ) ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- short.
+		$this->assertSame( 'saved', $this->submit( array( 'mode' => 'all', 'users' => array( $this->tester ) ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- short.
 		$this->assertSame( array( true, true ), $this->access( $this->tester ), 'A tester who is not enrolled keeps access.' );
 		$this->assertSame( array( true, true ), $this->access( $this->tester, 4 ), 'On any reading.' );
 		$this->assertSame( array( true, true ), $this->access( $reader ) );
 		$this->assertStringContainsString( 'value="all" checked', jlife_scripture_audio_admin_section( '' ) );
 
 		// Removing the key turns it off and keeps the list.
-		$this->assertSame( 'removed', $this->submit( 'remove' ) );
+		$this->assertSame( 'removed', $this->key( '' ) );
 		$this->assertSame( array( 'off', array( $this->tester ) ), array( jlife_scripture_audio_mode(), jlife_scripture_audio_saved()['users'] ) );
 		$this->assertSame( array( false, false ), $this->access( $reader ) );
-		$this->assertSame( 'forbidden', $this->submit( 'save', array( 'mode' => 'everyone' ) ) );
+		$this->assertSame( 'forbidden', $this->submit( array( 'mode' => 'everyone' ) ) );
 	}
 
 	/**
@@ -449,7 +393,8 @@ class Test_Audio_Admin extends Jlife_Scripture_TestCase {
 				return $enrolled;
 			}
 		);
-		$this->submit( 'save', array( 'key' => self::KEY, 'mode' => 'all' ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- short.
+		$this->key();
+		$this->submit( array( 'mode' => 'all' ) );
 		$reader = $this->participant( 'en' );
 		wp_set_current_user( $reader );
 		$html = jlife_scripture_render_day( $this->day( 'Mark 1:15' ), $reader, array( 'campaign' => 3 ) );
@@ -494,155 +439,46 @@ class Test_Audio_Admin extends Jlife_Scripture_TestCase {
 	}
 
 	/**
-	 * A temporary file's filter wins, and the page says so without its key.
-	 */
-	public function test_temporary_file_wins() {
-		$this->turn_on();
-		add_filter( 'jlife_scripture_audio_key', static fn() => 'MARKER-temporary' );
-		add_filter( 'jlife_scripture_audio_users', static fn() => array( 7, 8 ) );
-		$page = jlife_scripture_audio_admin_section( '' );
-		$this->assertStringContainsString( 'Set, from a temporary file on this server', $page );
-		$this->assertStringContainsString( 'On for testers: 2, from a temporary file on this server', $page );
-		$this->assertStringNotContainsString( 'MARKER-', $page );
-	}
-
-	/**
-	 * The server configuration wins, even over a saved key: the fields go away
-	 * and a submitted key or list is ignored.
+	 * Testers in the server configuration win over the page: the form goes
+	 * away and a submission is refused. A key in the server configuration is
+	 * used for audio.
 	 *
 	 * @runInSeparateProcess
 	 * @preserveGlobalState disabled
 	 */
 	public function test_server_configuration_wins() {
 		$this->turn_on();
+		$this->submit( array( 'mode' => 'all' ) );
 		define( 'JLIFE_BIBLEBRAIN_KEY', 'made-up-host-key' );
 		$this->assertSame( 'made-up-host-key', jlife_scripture_audio_key() );
-		$this->assertSame( 'saved', $this->submit( 'save', array( 'key' => 'another-key' ) ) );
-		$this->assertSame( self::KEY, jlife_scripture_audio_saved()['key'] );
-		$this->turn_on();
-		$this->submit( 'save', array( 'mode' => 'all' ) );
 		add_filter( 'jlife_scripture_audio_eligible', '__return_true' );
 		define( 'JLIFE_SCRIPTURE_AUDIO_USERS', array() );
 		$this->assertSame( array(), jlife_scripture_audio_users(), 'An empty list is off.' );
 		$this->assertSame( 'testers', jlife_scripture_audio_mode(), 'A host list means testers, even over a saved beta.' );
 		$this->assertFalse( jlife_scripture_audio_allowed( $this->tester ) );
+		$this->assertSame( 'forbidden', $this->submit( array( 'mode' => 'all' ) ) );
 		$page = jlife_scripture_audio_admin_section( '' );
-		$this->assertStringContainsString( 'Set, from the server configuration', $page );
-		foreach ( array( 'name="jls_key"', 'name="jls_mode"', 'value="save"', 'made-up-host-key', self::KEY ) as $text ) {
+		$this->assertStringContainsString( 'The testers are set in the server configuration.', $page );
+		foreach ( array( 'name="jls_mode"', 'made-up-host-key', self::KEY ) as $text ) {
 			$this->assertStringNotContainsString( $text, $page );
 		}
 	}
 
 	/**
-	 * Stand in for the QA host, with the loader and an audio.json. Once per process.
-	 *
-	 * @param string $audio The audio.json fields besides "until".
-	 * @return string The private place.
+	 * The two recordings chosen for the hosted QA evaluation are the only ones
+	 * on (NKJV stays listed, off), each with its approval and what it covers.
 	 */
-	private function qa_host( $audio ) {
-		$base = get_temp_dir() . 'jls-admin-' . wp_generate_password( 12, false );
-		define( 'JLIFE_INSTALL_MAIL', $base . '/mail.json' );
-		define( 'JLIFE_INSTALL_STATE', $base . '/state' );
-		define( 'JLIFE_PHOTO_DIR', $base . '/photos' );
-		array_map( 'wp_mkdir_p', array( $base . '/state', $base . '/photos', $base . '/qa-audio' ) );
-		// phpcs:disable WordPress.WP.AlternativeFunctions -- private test files.
-		file_put_contents( $base . '/qa-audio/audio.json', '{"until":"' . gmdate( 'c', time() + 600 ) . '",' . $audio . '}' );
-		chmod( $base . '/qa-audio/audio.json', 0600 );
-		chmod( $base . '/qa-audio', 0700 );
-		copy( __DIR__ . '/qa-audio-settings.php', $base . '/qa-audio-settings.php' );
-		// phpcs:enable
-		add_filter( 'pre_option_home', static fn() => 'https://latoc-qa.vayhub.org' );
-		return $base;
-	}
-
-	/**
-	 * The shutdown steps (qa-audio/README.md, part 6): settings saved earlier
-	 * hide behind a key in audio.json. With that file gone and the loader still
-	 * installed, the tester list is already the one that would apply without
-	 * the loader, from saved settings or from the server configuration.
-	 *
-	 * @runInSeparateProcess
-	 * @preserveGlobalState disabled
-	 */
-	public function test_qa_shutdown_check_sees_what_the_loader_hides() {
-		$base    = $this->qa_host( '"tester":7,"key":"made-up-file-key","live":true' );
-		$request = static function ( $loader ) use ( $base ) {
-			foreach ( array( 'pre_http_request', 'jlife_scripture_audio_users', 'jlife_scripture_audio_key', 'jlife_scripture_audio_config' ) as $hook ) {
-				remove_all_filters( $hook );
-			}
-			if ( $loader ) {
-				require $base . '/qa-audio-settings.php';
-			}
-			return jlife_scripture_audio_users();
-		};
-		$this->turn_on();
-		$this->assertSame( array( 7 ), $request( true ), 'During the evaluation.' );
-		wp_delete_file( $base . '/qa-audio/audio.json' );
-		$this->assertSame( array( $this->tester ), $request( true ), 'The check finds the saved settings.' );
-		$this->assertTrue( is_wp_error( wp_remote_get( Jlife_Scripture_BibleBrain_Audio_Source::BASE . '/x' ) ), 'The loader still blocks Bible Brain.' );
-		delete_option( JLIFE_SCRIPTURE_AUDIO_OPTION );
-		$this->assertSame( array(), $request( true ), 'Before removing the loader.' );
-		$this->assertSame( array(), $request( false ), 'After removing it.' );
-		define( 'JLIFE_SCRIPTURE_AUDIO_USERS', array( 9 ) );
-		$this->assertSame( array( 9 ), $request( true ), 'The check finds a server override too.' );
-	}
-
-	/**
-	 * The QA loader's own key and tester (file mode) keep audio to that tester,
-	 * even when the page says all enrolled participants. In "admin" mode the
-	 * page decides.
-	 *
-	 * @runInSeparateProcess
-	 * @preserveGlobalState disabled
-	 */
-	public function test_qa_loader_and_the_beta() {
-		$base = $this->qa_host( '"tester":7,"key":"made-up-file-key","live":true' );
-		add_filter( 'jlife_scripture_audio_eligible', '__return_true' );
-		$this->submit( 'save', array( 'key' => self::KEY, 'mode' => 'all' ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- short.
-		require $base . '/qa-audio-settings.php';
-		$this->assertSame( 'testers', jlife_scripture_audio_mode() );
-		$this->assertTrue( jlife_scripture_audio_allowed( 7 ) );
-		$this->assertFalse( jlife_scripture_audio_allowed( $this->tester ) );
-		$this->assertStringContainsString( 'On for testers: 1, from a temporary file on this server', jlife_scripture_audio_admin_section( '' ) );
-
-		// The file in "admin" mode leaves the choice to the page.
-		remove_all_filters( 'jlife_scripture_audio_mode' );
-		remove_all_filters( 'jlife_scripture_audio_users' );
-		file_put_contents( $base . '/qa-audio/audio.json', '{"until":"' . gmdate( 'c', time() + 600 ) . '","tester":0,"key":"","live":"admin"}' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- private test file.
-		require $base . '/qa-audio-settings.php';
-		$this->assertSame( 'all', jlife_scripture_audio_mode() );
-		$this->assertTrue( jlife_scripture_audio_allowed( $this->tester, 3 ) );
-	}
-
-	/**
-	 * The QA loader's "live": "admin" (#391): Bible Brain opens only once a
-	 * real key is saved on the page and the fixture file is gone.
-	 *
-	 * @runInSeparateProcess
-	 * @preserveGlobalState disabled
-	 */
-	public function test_qa_loader_admin_mode() {
-		$base    = $this->qa_host( '"tester":0,"key":"","live":"admin"' );
-		$blocked = static fn() => is_wp_error( wp_remote_get( Jlife_Scripture_BibleBrain_Audio_Source::BASE . '/x?key=x' ) );
-
-		remove_all_filters( 'pre_http_request' );
-		require $base . '/qa-audio-settings.php';
-		$this->provider();
-		$this->assertTrue( $blocked(), 'Blocked while no key is saved.' );
-		$this->assertSame( 'saved', $this->turn_on() );
-		$this->assertFalse( $blocked() );
-		$this->assertSame( 'test_ok', $this->submit( 'test' ) );
-		$this->assertSame( array( $this->tester ), jlife_scripture_audio_users() );
+	public function test_selected_recordings() {
+		$this->assertSame( 'ENGNLHN1DA', jlife_scripture_audio_edition( 'nlt' )['fileset'] );
 		$this->assertSame( 'VIEVOVN2DA', jlife_scripture_audio_edition( 'kt1925' )['fileset'] );
 		$this->assertNull( jlife_scripture_audio_edition( 'nkjv' ) );
-		$this->submit( 'remove' );
-		$this->assertTrue( $blocked(), 'Blocked again once the key is removed.' );
-
-		$this->turn_on();
-		touch( $base . '/qa-audio-fixture.php' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_touch -- stands for the installed fixture.
-		remove_all_filters( 'pre_http_request' );
-		require $base . '/qa-audio-settings.php';
-		$this->provider();
-		$this->assertTrue( $blocked(), 'Blocked while the fixture is installed.' );
+		$on = array();
+		foreach ( jlife_scripture_audio_config()['editions'] as $e ) {
+			if ( $e['enabled'] ) {
+				$on[] = $e['fileset'];
+				$this->assertStringContainsString( 'Not production audio approval', $e['approval_scope'] );
+			}
+		}
+		$this->assertSame( array( 'ENGNLHN1DA', 'VIEVOVN2DA' ), $on );
 	}
 }

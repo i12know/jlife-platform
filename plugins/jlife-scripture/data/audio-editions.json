@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "description": "Audio recordings for the on-page reader (#289), kept apart from bible-versions.json because audio rights are not text rights. A recording plays only when enabled is true and approval_evidence is recorded, only for the tester accounts the host lists in JLIFE_SCRIPTURE_AUDIO_USERS, and only for the books listed. Turning a recording on is an edit here. bin/validate-scripture.js checks the rules.",
+  "description": "Audio recordings for the on-page reader (#289), kept apart from bible-versions.json because audio rights are not text rights. A recording can play only when enabled is true and approval_evidence is recorded, only for the books listed, only when this site has its own Bible Brain key, and only for the people J-Life → Scripture → Scripture audio access allows (Off / Selected testers / All enrolled participants (beta)). approval_scope says what the recorded approval covers. Turning a recording on is an edit here. bin/validate-scripture.js checks the rules.",
   "terms_url": "https://www.faithcomesbyhearing.com/bible-brain/terms-conditions",
   "editions": [
     {
@@ -11,7 +11,8 @@
       "name_vi": "New Living Translation, her.BIBLE (giọng nữ)",
       "books": ["MAT", "MRK", "LUK", "JHN", "ACT"],
       "enabled": true,
-      "approval_evidence": "Bible Brain Support's written reply of 2026-12-07, as summarized on #289: NLT audio is available for streaming only. Tester preview only: whether our own player and verse-range playback are allowed is still unanswered."
+      "approval_evidence": "J-Life has Bible Brain API access (owner, 2026-12-09). Bible Brain Support's written reply of 2026-12-07, as summarized on #289: NLT audio is available for streaming only. Selected by the owner for the hosted QA evaluation on 2026-12-08 (#391). Open questions to Bible Brain about our own player and verse-range playback are tracked on #289; they do not stop this beta.",
+      "approval_scope": "Restricted beta on J-Life's own hosted QA site, for the people Scripture audio access allows. Not production audio approval and not permission to redistribute the recording: streamed from Bible Brain only, never stored or shipped. Each other installation needs its own Bible Brain access."
     },
     {
       "bible": "nkjv",
@@ -20,8 +21,9 @@
       "name": "New King James Version, New Testament (Hosanna)",
       "name_vi": "New King James Version, Tân Ước (Hosanna)",
       "books": ["MAT", "MRK", "LUK", "JHN", "ACT"],
-      "enabled": true,
-      "approval_evidence": "Bible Brain Support's written reply of 2026-12-07, as summarized on #289: NKJV New Testament audio is available for streaming only. Tester preview only: whether our own player and verse-range playback are allowed is still unanswered."
+      "enabled": false,
+      "approval_evidence": "Bible Brain Support's written reply of 2026-12-07, as summarized on #289: NKJV New Testament audio is available for streaming only. Not selected for the hosted QA evaluation; kept here, off, for later configuration (#402).",
+      "approval_scope": null
     },
     {
       "bible": "kt1925",
@@ -30,8 +32,9 @@
       "name": "Vietnamese Old Version, dramatized (Hosanna)",
       "name_vi": "Vietnamese Old Version, bản đọc kịch hóa (Hosanna)",
       "books": ["MAT", "MRK", "LUK", "JHN", "ACT"],
-      "enabled": false,
-      "approval_evidence": null
+      "enabled": true,
+      "approval_evidence": "J-Life has Bible Brain API access (owner, 2026-12-09). Selected by the owner on 2026-12-08 as the recording for Kinh Thánh 1925 readers in the hosted QA evaluation (#391). It is Bible Brain's Vietnamese Old Version, dramatized (Hosanna); its copyright notice comes from Bible Brain and is shown with it.",
+      "approval_scope": "Restricted beta on J-Life's own hosted QA site, for the people Scripture audio access allows. Not production audio approval and not permission to redistribute the recording: streamed from Bible Brain only, never stored or shipped. Each other installation needs its own Bible Brain access."
     }
   ]
 }

@@ -137,6 +137,8 @@ function validateAudio() {
     check(`${name} says whether it is enabled`, typeof e.enabled === 'boolean');
     check(`${name}: approval_evidence is null or text, and recorded when enabled`,
       e.approval_evidence === null ? e.enabled !== true : nonEmpty(e.approval_evidence));
+    check(`${name}: approval_scope is null or text, and says what an enabled recording's approval covers`,
+      e.approval_scope === undefined || e.approval_scope === null ? e.enabled !== true : nonEmpty(e.approval_scope));
   }
 }
 
