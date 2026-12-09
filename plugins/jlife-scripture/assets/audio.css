@@ -1,0 +1,13 @@
+/* Listening buttons in the on-page reader (#289). Printed only when audio is on. */
+.jls-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.jls-head .jls-ref { flex: 1; min-width: 0; padding-bottom: .75rem; }
+.jls-listen { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; border: 1px solid var(--jls-rule); border-radius: 50%; background: transparent; color: inherit; cursor: pointer; }
+.jls-listen[hidden] { display: none; }
+.jls-listen svg { width: 24px; height: 24px; }
+.jls-listen:focus-visible { outline: 3px solid var(--accent, #14487a); outline-offset: 2px; }
+.jls-listen .jls-icon-pause, .jls-listen.jls-playing .jls-icon-listen { display: none; }
+.jls-listen.jls-playing .jls-icon-pause { display: block; }
+.jls-listen.jls-playing { border-width: 2px; border-color: currentColor; }
+.jls-audio-status:empty { margin: 0; }
+.jls-audio-info p { margin: .25rem 0; white-space: pre-line; overflow-wrap: anywhere; }
+.jls-audio-info a { color: inherit; }

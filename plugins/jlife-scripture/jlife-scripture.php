@@ -33,6 +33,9 @@ require_once __DIR__ . '/includes/local-import.php';
 require_once __DIR__ . '/includes/cache.php';
 require_once __DIR__ . '/includes/apibible.php';
 require_once __DIR__ . '/includes/preferences.php';
+require_once __DIR__ . '/includes/interface-jlife-scripture-audio-source.php';
+require_once __DIR__ . '/includes/class-jlife-scripture-biblebrain-audio-source.php';
+require_once __DIR__ . '/includes/audio.php';
 require_once __DIR__ . '/includes/render.php';
 
 if ( defined( 'WP_CLI' ) && WP_CLI ) {
