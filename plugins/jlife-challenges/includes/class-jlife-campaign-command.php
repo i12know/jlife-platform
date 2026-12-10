@@ -269,6 +269,9 @@ class Jlife_Campaign_Command {
 			}
 			WP_CLI::success( 'The plan is valid. Nothing was written.' );
 		} elseif ( 'execute' === $mode ) {
+			if ( $r['membership_errors'] > 0 ) {
+				WP_CLI::error( 'Some memberships could not be completed. Keep the site closed and rerun the same plan before verifying.' );
+			}
 			WP_CLI::success( sprintf( 'Created %d group(s); added %d membership(s). Valid invite codes were kept; codes of groups added by hand are in the .codes.csv file next to the plan (mode 0600; not shown here).', $r['groups_created'], $r['memberships_added'] ) );
 		} elseif ( $r['ok'] ) {
 			WP_CLI::success( 'Verified: every planned group and membership is in place.' );
