@@ -16,11 +16,12 @@ defined( 'ABSPATH' ) || exit;
  * @param int    $object_id     Object ID.
  * @param int    $campaign_id   Campaign ID (0 if none).
  * @param array  $detail        Small, non-sensitive details (IDs, statuses). Never SOAP text.
+ * @return bool Whether the audit row was inserted.
  */
 function jlife_challenges_audit( $actor_user_id, $action, $object_type, $object_id, $campaign_id = 0, $detail = array() ) {
 	global $wpdb;
 	// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom table; no WP API exists.
-	$wpdb->insert(
+	return 1 === $wpdb->insert(
 		jlife_challenges_table( 'audit_log' ),
 		array(
 			'actor_user_id' => (int) $actor_user_id,

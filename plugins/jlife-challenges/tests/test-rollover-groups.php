@@ -402,6 +402,81 @@ class Test_Rollover_Groups extends JLife_Challenges_TestCase {
 	}
 
 	/**
+	 * A failed join audit leaves the roster closed to that membership until rerun.
+	 */
+	public function test_rollover_join_audit_failure_cannot_expose_a_withdrawn_name() {
+		global $wpdb;
+		$actor   = $this->u['organizer'];
+		$source  = (int) $this->pg['friday']['id'];
+		$carried = $this->p['starter'];
+		$peer    = $this->p['multi'];
+		$v       = JLIFE_CHALLENGES_ROSTER_VERSION;
+		update_user_meta( $carried, 'first_name', 'Withdrawn Cedar' );
+		update_user_meta( $peer, 'first_name', 'Roster Fern' );
+		$this->assertTrue( jlife_challenges_set_roster_choice( $carried, $source, 'agree_site', $v ) );
+		$this->assertTrue( jlife_challenges_set_roster_choice( $carried, $source, 'remove_group', '' ) );
+		$this->assertTrue( jlife_challenges_set_roster_choice( $peer, $source, 'agree_site', $v ) );
+		if ( function_exists( 'jlife_auth_record_consent' ) ) {
+			jlife_auth_record_consent( $peer );
+		}
+		$this->write_plan();
+		$enrollment = jlife_challenges_active_enrollment( $this->official, $carried );
+		$ids        = ', ' . (int) $enrollment['id'] . ', ' . $this->official . ', ';
+		$table      = jlife_challenges_table( 'audit_log' );
+		$attempts   = 0;
+		$fail       = static function ( $sql ) use ( $table, $ids, &$attempts ) {
+			if ( str_starts_with( $sql, "INSERT INTO `{$table}`" ) && str_contains( $sql, "'group_joined'" ) && str_contains( $sql, $ids ) && str_contains( $sql, 'rollover' ) ) {
+				++$attempts;
+				return 'SELECT missing_rollover_audit_fixture_column';
+			}
+			return $sql;
+		};
+		$prior      = $wpdb->suppress_errors( true );
+		add_filter( 'query', $fail );
+		try {
+			$failed = jlife_challenges_rollover_groups_execute( $actor, $this->pilot, $this->official, $this->plan );
+		} finally {
+			remove_filter( 'query', $fail );
+			$wpdb->suppress_errors( $prior );
+		}
+		$this->assertSame( 1, $attempts );
+		$this->assertSame( 1, $failed['membership_errors'] );
+		$dest = $this->official_groups()['Friday Friends'];
+		$this->assertSame( 'rollover_pending', jlife_challenges_get_membership( $dest, $carried )['status'] );
+		$this->assertFalse( jlife_challenges_rollover_groups_verify( $actor, $this->pilot, $this->official, $this->plan )['ok'] );
+		$this->assertWPError( jlife_challenges_join_with_code( $carried, $this->pg['friday']['invite_code'], 'adult' ) );
+		$roster = function () use ( $peer, $dest ) {
+			$previous = get_current_user_id();
+			wp_set_current_user( $peer );
+			try {
+				$request = new WP_REST_Request( 'POST', '/jlife/v1/group/roster' );
+				$request->set_body_params(
+					array(
+						'campaign_id' => $this->official,
+						'group_id'    => $dest,
+					)
+				);
+				$request->set_header( 'X-WP-Nonce', wp_create_nonce( 'wp_rest' ) );
+				$response = rest_get_server()->dispatch( $request );
+				$this->assertSame( 200, $response->get_status(), (string) wp_json_encode( $response->get_data() ) );
+				return $response->get_data()['html'];
+			} finally {
+				wp_set_current_user( $previous );
+			}
+		};
+		$this->assertStringContainsString( 'Roster Fern', $roster() );
+		$this->assertStringNotContainsString( 'Withdrawn Cedar', $roster() );
+
+		$retry = jlife_challenges_rollover_groups_execute( $actor, $this->pilot, $this->official, $this->plan );
+		$this->assertSame( 0, $retry['membership_errors'] );
+		$this->assertSame( 1, $retry['memberships_added'] );
+		$this->assertTrue( jlife_challenges_rollover_groups_verify( $actor, $this->pilot, $this->official, $this->plan )['ok'] );
+		$this->assertSame( 'active', jlife_challenges_get_membership( $dest, $carried )['status'] );
+		$this->assertContains( $carried, jlife_challenges_roster_carried_users( $this->official, $dest ) );
+		$this->assertStringNotContainsString( 'Withdrawn Cedar', $roster() );
+	}
+
+	/**
 	 * A second execute with the same plan adds nothing and issues no new code.
 	 */
 	public function test_rerun_adds_nothing() {
