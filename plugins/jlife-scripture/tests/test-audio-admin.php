@@ -465,7 +465,7 @@ class Test_Audio_Admin extends Jlife_Scripture_TestCase {
 	}
 
 	/**
-	 * The two recordings chosen for the hosted QA evaluation are the only ones
+	 * The two recordings chosen for the LATOC beta are the only ones
 	 * on (NKJV stays listed, off), each with its approval and what it covers.
 	 */
 	public function test_selected_recordings() {
@@ -476,7 +476,9 @@ class Test_Audio_Admin extends Jlife_Scripture_TestCase {
 		foreach ( jlife_scripture_audio_config()['editions'] as $e ) {
 			if ( $e['enabled'] ) {
 				$on[] = $e['fileset'];
-				$this->assertStringContainsString( 'Not production audio approval', $e['approval_scope'] );
+				$this->assertStringContainsString( 'proposed LATOC production beta', $e['approval_scope'] );
+				$this->assertStringContainsString( 'Streaming only', $e['approval_scope'] );
+				$this->assertSame( array( 'MAT', 'MRK', 'LUK', 'JHN', 'ACT' ), $e['books'] );
 			}
 		}
 		$this->assertSame( array( 'ENGNLHN1DA', 'VIEVOVN2DA' ), $on );

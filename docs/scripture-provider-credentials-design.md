@@ -6,7 +6,7 @@ Author: HP Claude C. Target branch: **`latoc-ux`** (based on 290934f). Tracking 
 **Revision 3 (implementation) records:**
 - The effective sources on QA were verified read-only before planning migration (§7).
 - Only the two selected QA recordings are on; NKJV stays listed and off for later configuration (§7).
-- Each enabled recording carries `approval_scope`: a restricted QA beta, not production audio approval and not permission to redistribute (§7).
+- Each enabled recording records its approval scope in the audio registry. See §7 for the hosted QA decision and the subsequent production beta evidence.
 - Migration copies rather than moves, and keeps the old copy in step, so a code rollback keeps Bible Brain working (§5).
 - Removing the Bible Brain key still turns audio access off, as before: the reader shows buttons by access alone, so this stops buttons that cannot play. No new restriction is added.
 - A constant counts only when it holds a usable key (an empty or placeholder constant falls through to the page).
