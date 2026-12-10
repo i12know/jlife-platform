@@ -182,7 +182,7 @@ function jlife_mail_fluentsmtp_assess( array $facts ) {
 }
 
 /**
- * Legacy is selected, but FluentSMTP still defines wp_mail(), so it still carries mail.
+ * Legacy is selected, but FluentSMTP still defines wp_mail() and nothing refuses, so it still carries mail.
  *
  * This is left alone (an installation may rely on an independently configured
  * mail plugin); it is only reported accurately. Deactivate FluentSMTP to roll back.
@@ -190,7 +190,17 @@ function jlife_mail_fluentsmtp_assess( array $facts ) {
  * @return bool
  */
 function jlife_mail_legacy_overridden() {
-	return 'legacy' === jlife_mail_transport() && jlife_mail_fluentsmtp_owns_wp_mail();
+	return 'legacy' === jlife_mail_transport() && jlife_mail_fluentsmtp_owns_wp_mail() && 'legacy' === jlife_mail_verdict();
+}
+
+/**
+ * Legacy is selected, FluentSMTP still defines wp_mail(), and a legacy transport is enabled:
+ * ownership of wp_mail() is not delivery, because the conflict guard refuses every message.
+ *
+ * @return bool
+ */
+function jlife_mail_legacy_blocked() {
+	return 'legacy' === jlife_mail_transport() && 'conflicting_transport' === jlife_mail_verdict();
 }
 
 /**
@@ -318,7 +328,7 @@ function jlife_mail_reasons() {
  * Store the route choice.
  *
  * @param string $choice legacy|fluentsmtp.
- * @return string saved|saved_fluentsmtp_active|bad_choice
+ * @return string saved|saved_fluentsmtp_active|saved_blocked|bad_choice
  */
 function jlife_mail_save_selection( $choice ) {
 	if ( 'fluentsmtp' === $choice ) {
@@ -327,7 +337,10 @@ function jlife_mail_save_selection( $choice ) {
 	}
 	if ( 'legacy' === $choice ) {
 		delete_option( 'jlife_mail_transport' );
-		return jlife_mail_fluentsmtp_owns_wp_mail() ? 'saved_fluentsmtp_active' : 'saved';
+		if ( jlife_mail_legacy_blocked() ) {
+			return 'saved_blocked';
+		}
+		return jlife_mail_legacy_overridden() ? 'saved_fluentsmtp_active' : 'saved';
 	}
 	return 'bad_choice';
 }

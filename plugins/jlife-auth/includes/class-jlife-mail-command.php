@@ -29,8 +29,10 @@ class Jlife_Mail_Command {
 				'enabled_here'             => jlife_mail_is_enabled(),
 				'configured'               => jlife_mail_is_configured(),
 				'private_config'           => defined( 'JLIFE_MAIL_CONFIG_LOADED' ) && JLIFE_MAIL_CONFIG_LOADED,
-				// True when FluentSMTP is still active and carrying mail although legacy is selected.
+				// Legacy is selected but FluentSMTP still defines wp_mail(): either it still carries
+				// mail, or the conflict guard blocks all delivery. Ownership is not delivery.
 				'fluentsmtp_still_sending' => jlife_mail_legacy_overridden(),
+				'delivery_blocked'         => jlife_mail_legacy_blocked(),
 			);
 		}
 		// "accepted" means wp_mail() returned success, not that an inbox received the message.

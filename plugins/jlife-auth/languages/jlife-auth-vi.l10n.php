@@ -170,5 +170,7 @@ return array(
 		'J-Life email: the last sending attempt failed. Check the FluentSMTP connection and the provider delivery events.' => 'Email J-Life: lần gửi gần nhất đã thất bại. Hãy kiểm tra kết nối FluentSMTP và các sự kiện gửi thư của nhà cung cấp.',
 		'The existing route (legacy) is selected, but FluentSMTP is still active and is still sending this site\'s mail. Deactivate FluentSMTP to return to the existing route.' => 'Đã chọn đường gửi hiện có (cũ), nhưng FluentSMTP vẫn đang hoạt động và vẫn gửi thư của trang này. Hãy tắt FluentSMTP để quay lại đường gửi hiện có.',
 		'Saved, but FluentSMTP is still active and still sends this site\'s mail until it is deactivated.' => 'Đã lưu, nhưng FluentSMTP vẫn đang hoạt động và vẫn gửi thư của trang này cho đến khi bị tắt.',
+		'The existing route (legacy) is selected, but FluentSMTP is still active, so sending is blocked and no mail is going out. Deactivate FluentSMTP to restore the existing route.' => 'Đã chọn đường gửi hiện có (cũ), nhưng FluentSMTP vẫn đang hoạt động nên việc gửi bị chặn và không có thư nào được gửi đi. Hãy tắt FluentSMTP để khôi phục đường gửi hiện có.',
+		'Saved, but sending is blocked: FluentSMTP is still active alongside the existing route, so no mail goes out until FluentSMTP is deactivated.' => 'Đã lưu, nhưng việc gửi bị chặn: FluentSMTP vẫn đang hoạt động cùng đường gửi hiện có nên không có thư nào được gửi đi cho đến khi FluentSMTP bị tắt.',
 	),
 );

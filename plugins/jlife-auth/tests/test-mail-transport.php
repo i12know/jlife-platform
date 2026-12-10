@@ -303,6 +303,22 @@ class Test_Mail_Transport_Guard extends WP_UnitTestCase {
 	}
 
 	/**
+	 * With a legacy transport enabled, owning wp_mail() is not delivery: say sending is blocked.
+	 */
+	public function test_legacy_rollback_conflict_is_reported_as_blocked() {
+		define( 'JLIFE_MAIL_ENABLED', true );
+		$this->install_fluentsmtp();
+		$this->assertSame( 'saved_blocked', jlife_mail_save_selection( 'legacy' ) );
+		$this->assertTrue( jlife_mail_legacy_blocked() );
+		$this->assertFalse( jlife_mail_legacy_overridden(), 'it is not still sending' );
+		$text = jlife_mail_status_text();
+		$this->assertStringContainsString( 'sending is blocked', $text );
+		$this->assertStringNotContainsString( 'still sending', $text );
+		$this->assertFalse( $this->send(), 'and the guard refuses the message' );
+		$this->assertSame( array(), $this->mailer->mock_sent );
+	}
+
+	/**
 	 * Without FluentSMTP the legacy rollback is a plain save.
 	 */
 	public function test_legacy_rollback_without_fluentsmtp_is_plain() {
@@ -522,6 +538,7 @@ class Test_Mail_Transport_Guard extends WP_UnitTestCase {
 		$this->assertSame( 'legacy', $legacy['transport'] );
 		$this->assertArrayHasKey( 'configured', $legacy );
 		$this->assertFalse( $legacy['fluentsmtp_still_sending'] );
+		$this->assertFalse( $legacy['delivery_blocked'] );
 
 		$this->install_fluentsmtp( array( 'provider' => 'default' ) );
 		$command->status();
@@ -534,5 +551,19 @@ class Test_Mail_Transport_Guard extends WP_UnitTestCase {
 
 		$this->expectException( RuntimeException::class );
 		$command->probe();
+	}
+
+	/**
+	 * WP-CLI status tells a blocked rollback apart from FluentSMTP still sending.
+	 */
+	public function test_cli_status_distinguishes_a_blocked_rollback() {
+		eval( 'class WP_CLI { public static $out = array(); public static function line( $s ) { self::$out[] = $s; } }' ); // phpcs:ignore Squiz.PHP.Eval.Discouraged -- WP-CLI is not loaded under PHPUnit.
+		require_once dirname( __DIR__ ) . '/includes/class-jlife-mail-command.php';
+		define( 'JLIFE_MAIL_ENABLED', true );
+		define( 'FLUENTMAIL_PLUGIN_FILE', ( new ReflectionFunction( 'wp_mail' ) )->getFileName() );
+		( new Jlife_Mail_Command() )->status();
+		$status = json_decode( WP_CLI::$out[0], true );
+		$this->assertTrue( $status['delivery_blocked'] );
+		$this->assertFalse( $status['fluentsmtp_still_sending'] );
 	}
 }

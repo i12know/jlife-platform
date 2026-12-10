@@ -42,6 +42,9 @@ add_action( 'admin_post_jlife_mail_transport', 'jlife_mail_admin_post' );
  */
 function jlife_mail_status_text() {
 	$verdict = jlife_mail_verdict();
+	if ( jlife_mail_legacy_blocked() ) {
+		return __( 'The existing route (legacy) is selected, but FluentSMTP is still active, so sending is blocked and no mail is going out. Deactivate FluentSMTP to restore the existing route.', 'jlife-auth' );
+	}
 	if ( jlife_mail_legacy_overridden() ) {
 		return __( 'The existing route (legacy) is selected, but FluentSMTP is still active and is still sending this site\'s mail. Deactivate FluentSMTP to return to the existing route.', 'jlife-auth' );
 	}
@@ -93,6 +96,9 @@ function jlife_mail_admin_page() {
 	echo '<div class="wrap"><h1>' . esc_html__( 'J-Life email', 'jlife-auth' ) . '</h1>';
 	if ( 'saved' === $result ) {
 		echo '<div class="notice notice-success"><p>' . esc_html__( 'Saved.', 'jlife-auth' ) . '</p></div>';
+	}
+	if ( 'saved_blocked' === $result ) {
+		echo '<div class="notice notice-error"><p>' . esc_html__( 'Saved, but sending is blocked: FluentSMTP is still active alongside the existing route, so no mail goes out until FluentSMTP is deactivated.', 'jlife-auth' ) . '</p></div>';
 	}
 	if ( 'saved_fluentsmtp_active' === $result ) {
 		echo '<div class="notice notice-warning"><p>' . esc_html__( 'Saved, but FluentSMTP is still active and still sends this site\'s mail until it is deactivated.', 'jlife-auth' ) . '</p></div>';
