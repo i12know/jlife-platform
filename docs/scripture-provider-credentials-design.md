@@ -141,7 +141,7 @@ Other parts of the PR:
 3. **Separate GO:** move the loader aside, then check NLT text, both recordings and the unchanged audio access. Rollback = put the loader back.
 4. Later, with GO, delete the private `qa-audio/` folder.
 
-**Authorization evidence and its scope.** NLT her.BIBLE: J-Life's Bible Brain access and Bible Brain Support's 2026-12-07 reply (streaming only), selected by the owner 2026-12-08. Vietnamese Old Version: J-Life's Bible Brain access, selected by the owner 2026-12-08. Both carry `approval_scope`: a restricted beta on J-Life's hosted QA site for the people audio access allows, not production audio approval, and not permission to redistribute recordings (streamed only, never stored or shipped). Another installation needs its own Bible Brain access; the open questions on #289 do not stop this beta.
+**Authorization evidence for the December 9 QA evaluation.** NLT her.BIBLE and the Vietnamese Old Version were selected for hosted QA. The December 10 provider and participant evidence and the proposed production beta scope are recorded on [#289](https://github.com/i12know/jlife-platform/issues/289#issuecomment-7588087089) and in the [audio registry](../plugins/jlife-scripture/data/audio-editions.json).
 
 **Timing:** the loader stops by itself on **Dec 13 08:00 UTC**. If the PR is not on QA by then, QA loses NLT text and Vietnamese audio until it is.
 

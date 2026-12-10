@@ -252,23 +252,10 @@ class Test_Audio extends Jlife_Scripture_TestCase {
 	}
 
 	/**
-	 * Kinh Thánh 1925 turns on by editing the data file; labels and the
-	 * recording are then its own.
+	 * The kt1925 pairing uses the enabled recording and its bilingual attribution.
 	 */
-	public function test_vietnamese_once_enabled() {
+	public function test_vietnamese_recording_attribution() {
 		$this->use_tones();
-		add_filter(
-			'jlife_scripture_audio_config',
-			static function ( $config ) {
-				foreach ( $config['editions'] as $i => $e ) {
-					if ( 'kt1925' === $e['bible'] ) {
-						$config['editions'][ $i ]['enabled']           = true;
-						$config['editions'][ $i ]['approval_evidence'] = 'Test only.';
-					}
-				}
-				return $config;
-			}
-		);
 		$force = static fn() => 'vi';
 		add_filter( 'determine_locale', $force, 99 );
 		add_filter( 'lang_dir_for_domain', static fn( $path, $domain ) => 'jlife-scripture' === $domain ? dirname( __DIR__ ) . '/languages/' : $path, 10, 2 );
@@ -280,9 +267,10 @@ class Test_Audio extends Jlife_Scripture_TestCase {
 		$this->assertStringContainsString( 'data-pause="Tạm dừng Mác 1:15"', $html );
 		$this->assertStringContainsString( 'data-loading="Đang tải Mác 1:15"', $html );
 		$this->assertStringContainsString( 'Phần đọc nghe trọn cả câu.', $html );
-		$this->assertStringContainsString( '<summary>Bản ghi âm: Vietnamese Old Version · <span>Bản quyền</span></summary><p>Vietnamese Old Version, bản đọc kịch hóa (Hosanna)</p>', $html );
+		$this->assertStringContainsString( '<summary>Bản ghi âm: UBS 1998 · Hosanna · <span>Bản quyền</span></summary><p>Kinh Thánh tiếng Việt bản cũ (UBS 1998), bản đọc kịch hóa do Hosanna thu âm năm 2007</p>', $html );
 		$this->assertSame( 200, $this->ask( jlife_scripture_audio_payload( $id, 'kt1925', array( 'Mark 1:15' ) ) )->get_status() );
 		$this->assertSame( array( 'VIEVOVN2DA' ), $this->tones->filesets );
+		$this->assertSame( 'Vietnamese Old Version (UBS 1998), dramatized, recorded by Hosanna in 2007', jlife_scripture_audio_edition( 'kt1925' )['name'] );
 
 		remove_filter( 'determine_locale', $force, 99 );
 		unload_textdomain( 'jlife-scripture', true );
