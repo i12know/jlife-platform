@@ -788,7 +788,10 @@ function jlife_challenges_add_membership( $actor, $enrollment, $group, $role = '
 	if ( $rollover ) {
 		// The private roster relies on this provenance. A pending row stays off
 		// every active-membership path until the event has been recorded.
-		if ( ! $audit_join() || 1 !== $wpdb->update(
+		$recorded = 'rollover_pending' === ( $existing['status'] ?? '' )
+			? jlife_challenges_rollover_join_recorded( (int) $enrollment['id'], $campaign_id, (int) $group['id'] )
+			: false;
+		if ( null === $recorded || ( ! $recorded && ! $audit_join() ) || 1 !== $wpdb->update(
 			$t,
 			array( 'status' => 'active' ),
 			array(
