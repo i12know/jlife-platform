@@ -477,6 +477,96 @@ class Test_Rollover_Groups extends JLife_Challenges_TestCase {
 	}
 
 	/**
+	 * Activation can retry without writing a second rollover join audit event.
+	 */
+	public function test_rollover_activation_failure_reuses_the_recorded_join() {
+		global $wpdb;
+		$actor   = $this->u['organizer'];
+		$source  = (int) $this->pg['friday']['id'];
+		$carried = $this->p['starter'];
+		$peer    = $this->p['multi'];
+		$v       = JLIFE_CHALLENGES_ROSTER_VERSION;
+		update_user_meta( $carried, 'first_name', 'Withdrawn Cedar' );
+		update_user_meta( $peer, 'first_name', 'Roster Fern' );
+		$this->assertTrue( jlife_challenges_set_roster_choice( $carried, $source, 'agree_site', $v ) );
+		$this->assertTrue( jlife_challenges_set_roster_choice( $carried, $source, 'remove_group', '' ) );
+		$this->assertTrue( jlife_challenges_set_roster_choice( $peer, $source, 'agree_site', $v ) );
+		$this->write_plan();
+		$enrollment = (int) jlife_challenges_active_enrollment( $this->official, $carried )['id'];
+		$audit      = jlife_challenges_table( 'audit_log' );
+		$members    = jlife_challenges_table( 'group_members' );
+		$ids        = ', ' . $enrollment . ', ' . $this->official . ', ';
+		$awaiting   = false;
+		$attempts   = 0;
+		$fail       = static function ( $sql ) use ( $audit, $members, $ids, &$awaiting, &$attempts ) {
+			if ( str_starts_with( $sql, "INSERT INTO `{$audit}`" ) && str_contains( $sql, "'group_joined'" ) && str_contains( $sql, $ids ) && str_contains( $sql, 'rollover' ) ) {
+				$awaiting = true;
+			} elseif ( $awaiting && str_starts_with( $sql, "UPDATE `{$members}`" ) && str_contains( $sql, "'rollover_pending'" ) && str_contains( $sql, "'active'" ) ) {
+				$awaiting = false;
+				++$attempts;
+				return 'SELECT missing_rollover_activation_fixture_column';
+			}
+			return $sql;
+		};
+		$prior      = $wpdb->suppress_errors( true );
+		add_filter( 'query', $fail );
+		try {
+			$failed = jlife_challenges_rollover_groups_execute( $actor, $this->pilot, $this->official, $this->plan );
+		} finally {
+			remove_filter( 'query', $fail );
+			$wpdb->suppress_errors( $prior );
+		}
+		$this->assertSame( 1, $attempts );
+		$this->assertSame( 1, $failed['membership_errors'] );
+		$dest    = $this->official_groups()['Friday Friends'];
+		$pending = jlife_challenges_get_membership( $dest, $carried );
+		$event   = wp_json_encode(
+			array(
+				'group_id' => $dest,
+				'role'     => 'starter',
+				'source'   => 'rollover',
+			)
+		);
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- count only the matching synthetic join audit.
+		$join_count = fn() => (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$audit} WHERE action = 'group_joined' AND object_type = 'enrollment' AND object_id = %d AND campaign_id = %d AND detail = %s", $enrollment, $this->official, $event ) );
+		$names      = fn() => array_column( jlife_challenges_group_roster( $peer, $this->official, $dest )['roster'], 'name' );
+		$this->assertSame( 'rollover_pending', $pending['status'] );
+		$this->assertSame( 1, $join_count() );
+		$this->assertContains( 'Roster Fern', $names() );
+		$this->assertNotContains( 'Withdrawn Cedar', $names() );
+		$this->assertFalse( jlife_challenges_rollover_groups_verify( $actor, $this->pilot, $this->official, $this->plan )['ok'] );
+
+		$other_group = $this->official_groups()['Evening'];
+		$this->assertTrue(
+			jlife_challenges_audit(
+				$actor,
+				'group_joined',
+				'enrollment',
+				$enrollment,
+				$this->official,
+				array(
+					'group_id' => $other_group,
+					'role'     => 'member',
+					'source'   => 'invite_code',
+				)
+			)
+		);
+		$this->assertFalse( jlife_challenges_rollover_join_recorded( $enrollment, $this->official, $other_group ), 'Neither an ordinary join to this group nor a rollover join to another group qualifies.' );
+
+		$retry = jlife_challenges_rollover_groups_execute( $actor, $this->pilot, $this->official, $this->plan );
+		$this->assertSame( 0, $retry['membership_errors'] );
+		$this->assertSame( 1, $retry['memberships_added'] );
+		$this->assertSame( 1, $join_count() );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- count the synthetic destination membership.
+		$this->assertSame( 1, (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$members} WHERE group_id = %d AND user_id = %d", $dest, $carried ) ) );
+		$active = jlife_challenges_get_membership( $dest, $carried );
+		$this->assertSame( $pending['id'], $active['id'] );
+		$this->assertSame( 'active', $active['status'] );
+		$this->assertTrue( jlife_challenges_rollover_groups_verify( $actor, $this->pilot, $this->official, $this->plan )['ok'] );
+		$this->assertNotContains( 'Withdrawn Cedar', $names() );
+	}
+
+	/**
 	 * A second execute with the same plan adds nothing and issues no new code.
 	 */
 	public function test_rerun_adds_nothing() {
