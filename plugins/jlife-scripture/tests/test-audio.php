@@ -210,23 +210,35 @@ class Test_Audio extends Jlife_Scripture_TestCase {
 	}
 
 	/**
-	 * No icon for CSB, ERV, BPT or Kinh Thánh 1925; with two Bibles, audio
-	 * follows the first and never switches.
+	 * No icon for CSB, ERV or BPT; with two Bibles, audio follows the first
+	 * and never switches.
 	 */
 	public function test_which_bible_gets_audio() {
 		$id = $this->signed_in();
-		foreach ( array( 'csb', 'erv', 'bpt', 'kt1925' ) as $bible ) {
+		foreach ( array( 'csb', 'erv', 'bpt' ) as $bible ) {
 			$this->assertTrue( jlife_scripture_set_user_choice( $id, array( 'primary' => $bible ) ) );
 			$this->assertStringNotContainsString( 'jls-listen', jlife_scripture_render_day( $this->day16(), $id ), $bible );
 		}
 		jlife_scripture_set_user_choice(
 			$id,
 			array(
-				'primary'   => 'kt1925',
+				'primary'   => 'csb',
 				'secondary' => 'nlt',
 			)
 		);
 		$this->assertStringNotContainsString( 'jls-listen', jlife_scripture_render_day( $this->day16(), $id ), 'the first Bible has none' );
+		// NKJV is listed but off (#402); turned on here as a site could.
+		add_filter(
+			'jlife_scripture_audio_config',
+			static function ( $config ) {
+				foreach ( $config['editions'] as $i => $e ) {
+					if ( 'nkjv' === $e['bible'] ) {
+						$config['editions'][ $i ]['enabled'] = true;
+					}
+				}
+				return $config;
+			}
+		);
 		jlife_scripture_set_user_choice(
 			$id,
 			array(
@@ -240,23 +252,10 @@ class Test_Audio extends Jlife_Scripture_TestCase {
 	}
 
 	/**
-	 * Kinh Thánh 1925 turns on by editing the data file; labels and the
-	 * recording are then its own.
+	 * The kt1925 pairing uses the enabled recording and its bilingual attribution.
 	 */
-	public function test_vietnamese_once_enabled() {
+	public function test_vietnamese_recording_attribution() {
 		$this->use_tones();
-		add_filter(
-			'jlife_scripture_audio_config',
-			static function ( $config ) {
-				foreach ( $config['editions'] as $i => $e ) {
-					if ( 'kt1925' === $e['bible'] ) {
-						$config['editions'][ $i ]['enabled']           = true;
-						$config['editions'][ $i ]['approval_evidence'] = 'Test only.';
-					}
-				}
-				return $config;
-			}
-		);
 		$force = static fn() => 'vi';
 		add_filter( 'determine_locale', $force, 99 );
 		add_filter( 'lang_dir_for_domain', static fn( $path, $domain ) => 'jlife-scripture' === $domain ? dirname( __DIR__ ) . '/languages/' : $path, 10, 2 );
@@ -268,9 +267,10 @@ class Test_Audio extends Jlife_Scripture_TestCase {
 		$this->assertStringContainsString( 'data-pause="Tạm dừng Mác 1:15"', $html );
 		$this->assertStringContainsString( 'data-loading="Đang tải Mác 1:15"', $html );
 		$this->assertStringContainsString( 'Phần đọc nghe trọn cả câu.', $html );
-		$this->assertStringContainsString( '<summary>Bản ghi âm: Vietnamese Old Version · <span>Bản quyền</span></summary><p>Vietnamese Old Version, bản đọc kịch hóa (Hosanna)</p>', $html );
+		$this->assertStringContainsString( '<summary>Bản ghi âm: UBS 1998 · Hosanna · <span>Bản quyền</span></summary><p>Kinh Thánh tiếng Việt bản cũ (UBS 1998), bản đọc kịch hóa do Hosanna thu âm năm 2007</p>', $html );
 		$this->assertSame( 200, $this->ask( jlife_scripture_audio_payload( $id, 'kt1925', array( 'Mark 1:15' ) ) )->get_status() );
 		$this->assertSame( array( 'VIEVOVN2DA' ), $this->tones->filesets );
+		$this->assertSame( 'Vietnamese Old Version (UBS 1998), dramatized, recorded by Hosanna in 2007', jlife_scripture_audio_edition( 'kt1925' )['name'] );
 
 		remove_filter( 'determine_locale', $force, 99 );
 		unload_textdomain( 'jlife-scripture', true );

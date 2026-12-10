@@ -386,13 +386,38 @@ function jlife_challenges_apibible_log( $version, $reason, $status ) {
 }
 
 /**
- * The transient name that holds a Bible after a failure.
+ * The transient name that holds a Bible after a failure, for the current
+ * scope or the one given.
  *
- * @param string $bible_id API.Bible bibleId.
+ * @param string      $bible_id API.Bible bibleId.
+ * @param string|null $scope    Scope; null for the current one.
  * @return string
  */
-function jlife_challenges_apibible_hold_key( $bible_id ) {
-	return 'jlife_apibible_hold_' . md5( (string) $bible_id );
+function jlife_challenges_apibible_hold_key( $bible_id, $scope = null ) {
+	$scope = null === $scope ? jlife_challenges_apibible_scope() : sanitize_key( (string) $scope );
+	return 'jlife_apibible_hold_' . md5( ( '' === $scope ? '' : $scope . '|' ) . (string) $bible_id );
+}
+
+/**
+ * Whose pauses and monthly count apply. '' (the default) is one set for the
+ * whole network, as for a key in the server configuration that every site
+ * shares. A site using its own key saved on J-Life → Scripture gets its own,
+ * so one site's refusals or usage never stop another's key (#402).
+ *
+ * @return string '' or a short key.
+ */
+function jlife_challenges_apibible_scope() {
+	return sanitize_key( (string) apply_filters( 'jlife_challenges_apibible_scope', '' ) );
+}
+
+/**
+ * The network option holding the current scope's monthly count.
+ *
+ * @return string
+ */
+function jlife_challenges_apibible_usage_option() {
+	$scope = jlife_challenges_apibible_scope();
+	return '' === $scope ? JLIFE_CHALLENGES_APIBIBLE_USAGE_OPTION : JLIFE_CHALLENGES_APIBIBLE_USAGE_OPTION . '_' . $scope;
 }
 
 /**
@@ -414,14 +439,16 @@ function jlife_challenges_apibible_hold( $bible_id, $reason ) {
 }
 
 /**
- * This month's usage (UTC calendar month), across the whole network: calls to
- * the REST API, and FUMS reports (kept apart: the docs don't say they count).
+ * This month's usage (UTC calendar month) for the key in use: across the whole
+ * network for a shared key, per site for a site's own key (see
+ * jlife_challenges_apibible_scope()). Calls to the REST API, and FUMS reports
+ * (kept apart: the docs don't say they count).
  *
  * @return array { month: string Y-m, calls: int, fums: int }
  */
 function jlife_challenges_apibible_usage() {
 	$month = gmdate( 'Y-m' );
-	$saved = get_site_option( JLIFE_CHALLENGES_APIBIBLE_USAGE_OPTION, array() );
+	$saved = get_site_option( jlife_challenges_apibible_usage_option(), array() );
 	if ( ! is_array( $saved ) || ( $saved['month'] ?? '' ) !== $month ) {
 		return array(
 			'month' => $month,
@@ -445,7 +472,7 @@ function jlife_challenges_apibible_usage() {
 function jlife_challenges_apibible_count( $what, $n = 1 ) {
 	$usage          = jlife_challenges_apibible_usage();
 	$usage[ $what ] = (int) ( $usage[ $what ] ?? 0 ) + (int) $n;
-	update_site_option( JLIFE_CHALLENGES_APIBIBLE_USAGE_OPTION, $usage );
+	update_site_option( jlife_challenges_apibible_usage_option(), $usage );
 }
 
 /**

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "description": "Audio recordings for the on-page reader (#289), kept apart from bible-versions.json because audio rights are not text rights. A recording plays only when enabled is true and approval_evidence is recorded, only for the tester accounts the host lists in JLIFE_SCRIPTURE_AUDIO_USERS, and only for the books listed. Turning a recording on is an edit here. bin/validate-scripture.js checks the rules.",
+  "description": "Audio recordings for the on-page reader (#289), kept apart from bible-versions.json because audio rights are not text rights. A recording can play only when enabled is true and approval_evidence is recorded, only for the books listed, only when this site has its own Bible Brain key, and only for the people J-Life → Scripture → Scripture audio access allows (Off / Selected testers / All enrolled participants (beta)). approval_scope says what the recorded approval covers. Turning a recording on is an edit here. bin/validate-scripture.js checks the rules.",
   "terms_url": "https://www.faithcomesbyhearing.com/bible-brain/terms-conditions",
   "editions": [
     {
@@ -11,7 +11,8 @@
       "name_vi": "New Living Translation, her.BIBLE (giọng nữ)",
       "books": ["MAT", "MRK", "LUK", "JHN", "ACT"],
       "enabled": true,
-      "approval_evidence": "Bible Brain Support's written reply of 2026-12-07, as summarized on #289: NLT audio is available for streaming only. Tester preview only: whether our own player and verse-range playback are allowed is still unanswered."
+      "approval_evidence": "J-Life has Bible Brain API access. Bible Brain Support confirmed selected verse-range playback on 2026-12-09 (ticket #102844, reviewed by EVA). Evidence: https://github.com/i12know/jlife-platform/issues/289#issuecomment-7588087089. Support confirmed NLT audio for streaming on 2026-12-07. The owner selected this her.BIBLE recording for LATOC.",
+      "approval_scope": "LATOC hosted QA and the proposed LATOC production beta, for signed-in listeners allowed by Scripture audio access. Streaming only with provider attribution and terms. Each other installation needs its own Bible Brain access."
     },
     {
       "bible": "nkjv",
@@ -20,18 +21,20 @@
       "name": "New King James Version, New Testament (Hosanna)",
       "name_vi": "New King James Version, Tân Ước (Hosanna)",
       "books": ["MAT", "MRK", "LUK", "JHN", "ACT"],
-      "enabled": true,
-      "approval_evidence": "Bible Brain Support's written reply of 2026-12-07, as summarized on #289: NKJV New Testament audio is available for streaming only. Tester preview only: whether our own player and verse-range playback are allowed is still unanswered."
+      "enabled": false,
+      "approval_evidence": "Bible Brain Support's written reply of 2026-12-07, as summarized on #289: NKJV New Testament audio is available for streaming only. Not selected for the hosted QA evaluation; kept here, off, for later configuration (#402).",
+      "approval_scope": null
     },
     {
       "bible": "kt1925",
       "fileset": "VIEVOVN2DA",
-      "short": "Vietnamese Old Version",
-      "name": "Vietnamese Old Version, dramatized (Hosanna)",
-      "name_vi": "Vietnamese Old Version, bản đọc kịch hóa (Hosanna)",
+      "short": "UBS 1998 · Hosanna",
+      "name": "Vietnamese Old Version (UBS 1998), dramatized, recorded by Hosanna in 2007",
+      "name_vi": "Kinh Thánh tiếng Việt bản cũ (UBS 1998), bản đọc kịch hóa do Hosanna thu âm năm 2007",
       "books": ["MAT", "MRK", "LUK", "JHN", "ACT"],
-      "enabled": false,
-      "approval_evidence": null
+      "enabled": true,
+      "approval_evidence": "J-Life has Bible Brain API access. Bible Brain Support confirmed selected verse-range playback on 2026-12-09 (ticket #102844, reviewed by EVA). Evidence: https://github.com/i12know/jlife-platform/issues/289#issuecomment-7588087089. Support identified this streaming-only recording as Vietnamese Old Version (UBS 1998), dramatized, recorded by Hosanna in 2007. On 2026-12-10, native Vietnamese participant Dien confirmed that the audio matches the Kinh Thánh 1925 text used in LATOC, supporting the existing kt1925 pairing.",
+      "approval_scope": "LATOC hosted QA and the proposed LATOC production beta, for signed-in listeners allowed by Scripture audio access. Streaming only with provider attribution and terms. Each other installation needs its own Bible Brain access."
     }
   ]
 }

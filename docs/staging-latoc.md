@@ -34,6 +34,32 @@ Status: development/pilot staging for the 104-Day SOAP Bible Marathon ([#49](htt
 
 **Logs are public** because the repository is public. The workflow never prints secrets, and GitHub masks secret values. Don't add debugging that echoes settings.
 
+## Closed production release window
+
+HP Claude A applies this LATOC-only Apache restriction during an authorized release. The deployment workflow checks the restriction and leaves reopening to the operator.
+
+1. Save the production document root’s existing `.htaccess` in protected storage outside the web root and retain its permissions. Confirm it has the existing J-Life multisite marker so deploy keeps the current rules. Add a temporary block at the top using the example below. Replace the documentation address with the owner-approved operator’s actual public IP and the appropriate single-address prefix (IPv4 `/32`, IPv6 `/128`). Do not allow a proxy address or shared participant network. Keep the original file and shell access available. Do not activate the WordPress `.maintenance` file for this release.
+
+   ```apache
+   # BEGIN LATOC closed release window
+   ErrorDocument 503 "LATOC maintenance in progress"
+   RewriteEngine On
+   RewriteCond expr "! -R '192.0.2.10/32'"
+   RewriteRule ^ - [R=503,L]
+   # END LATOC closed release window
+   ```
+
+2. Before dispatching, verify from **both** connections. On the authorized network, sign in as the operator and confirm WP-Admin and the reader are usable. On an independent unauthorized network (such as cellular), confirm the exact HTTP 503 with `LATOC maintenance in progress` for the home page, a direct participant page, WP-Admin, `/wp-json/`, `/?rest_route=/` and `/wp-admin/admin-ajax.php`. Check with an already signed-in participant session as well. Use read-only probes. If the operator is blocked, an unauthorized request reaches WordPress, or a proxy/cache makes isolation uncertain, stop before deployment and restore the original rules to recover access if needed. Never broaden the restriction to include a proxy.
+3. Pause production cron and any other scheduled writers, allow in-flight requests to drain, and verify no participant writers remain. Take a fresh private backup and verify scratch restore readiness. Run **Deploy LATOC Production** on the authorized, green integrated `main` commit with **closed_window** checked and both campaign inputs set to `none`. The workflow checks the public hold before upload/install and again after a successful install. A green run confirms installation and the outside maintenance response. It leaves the site closed and public acceptance pending. Investigate any failure while closed before making release changes.
+4. While closed, publish both approved Privacy paragraphs, seed roster eligibility, verify production Scripture configuration with audio Off, and run restricted operator smoke checks using the PR handoff. Enable the audio beta only with owner authorization and successful checks. On failure, keep the site closed and follow the [rollback procedure](#rollback). After reopening, protect new participant activity and withdrawals before any data recovery.
+5. When authorized to reopen, remove the temporary Apache block, confirm the original rules are restored, resume cron, and run the **same public smoke checks** from an external connection. From the release checkout on the operator workstation, copy the deployment’s `~/.latoc/landing-state` from the production host to a local file using the established SSH access. Then run:
+
+   ```bash
+   bash bin/deploy/latoc-production-smoke.sh https://latoc.vayhub.org /path/to/copied-landing-state
+   ```
+
+   Check public access from a second connection and complete the owner’s participant acceptance. A failed public check is a release failure. Reapply the restriction if needed and coordinate recovery without erasing new participant activity or withdrawals. Do not dispatch a second deploy just to run public smoke.
+
 ## Public landing pages (EN / VI)
 
 Issue [#110](https://github.com/i12know/jlife-platform/issues/110). Spike and conditions: [`docs/spikes/2026-11-18-polylang-latoc-landing.md`](spikes/2026-11-18-polylang-latoc-landing.md). English is at `/`, Vietnamese at `/vi/`. The app screens (`/join/`, `/signin/`, `/today/`, ...) are unprefixed and untouched.
