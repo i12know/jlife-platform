@@ -42,3 +42,4 @@ require "{$_tests_dir}/includes/bootstrap.php";
 // Shared fixtures (needs WP_UnitTestCase, defined by the suite bootstrap above).
 require_once __DIR__ . '/class-jlife-scripture-fake-source.php';
 require_once __DIR__ . '/class-jlife-scripture-testcase.php';
+require_once __DIR__ . '/class-jlife-scripture-tone-audio-source.php';

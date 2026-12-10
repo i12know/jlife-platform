@@ -80,6 +80,7 @@ function jlife_challenges_join_prompt( $error = '' ) {
 		. '<form method="post" action="' . esc_url( home_url( '/group/' ) ) . '">' . wp_nonce_field( 'jlife_join_group', '_jlife_join', true, false )
 		. '<label for="jl-invite">' . esc_html__( 'Group invitation code (letters and numbers)', 'jlife-challenges' ) . '</label>'
 		. '<input id="jl-invite" type="text" name="jl_invite_code" autocapitalize="characters" autocomplete="off" required>'
+		. jlife_challenges_roster_agreement_field()
 		. '<button type="submit" class="jl-button">' . esc_html__( 'Join a group', 'jlife-challenges' ) . '</button></form></section>';
 }
 
@@ -362,7 +363,39 @@ function jlife_challenges_start_form( $error = '', $name = '' ) {
 		. '<input type="hidden" name="jl_group_action" value="start"><input type="hidden" name="jl_start_token" value="' . esc_attr( wp_generate_password( 16, false ) ) . '">'
 		. '<label for="jl-group-name">' . esc_html__( 'Group name', 'jlife-challenges' ) . '</label>'
 		. '<input id="jl-group-name" type="text" name="jl_group_name" value="' . esc_attr( $name ) . '" maxlength="' . (int) JLIFE_CHALLENGES_GROUP_NAME_MAX . '" autocomplete="off" required>'
+		. jlife_challenges_roster_agreement_field()
 		. '<button type="submit" class="jl-button">' . esc_html__( 'Start a group', 'jlife-challenges' ) . '</button></form></section>';
+}
+
+/**
+ * The same versioned EN/VI agreement on group entry and for existing members.
+ *
+ * @return string Escaped HTML.
+ */
+function jlife_challenges_roster_agreement_field() {
+	return '<label class="jl-roster-agreement"><input type="checkbox" name="jl_roster_agree" value="' . esc_attr( JLIFE_CHALLENGES_ROSTER_VERSION ) . '" required> '
+		. esc_html__( 'I agree that members of the groups I belong to on this site can see my first name and, if I started the group, my role as group starter, even if I have not shared a reflection. My reflections stay private unless I choose to share them.', 'jlife-challenges' )
+		. '</label>';
+}
+
+/**
+ * Current roster agreement value on a nonce-verified form.
+ *
+ * @return string
+ */
+function jlife_challenges_posted_roster_agreement() {
+	// phpcs:disable WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- nonce verified by callers; the unslashed scalar must match the entire version exactly.
+	return isset( $_POST['jl_roster_agree'] ) && is_string( $_POST['jl_roster_agree'] ) && JLIFE_CHALLENGES_ROSTER_VERSION === wp_unslash( $_POST['jl_roster_agree'] ) ? JLIFE_CHALLENGES_ROSTER_VERSION : '';
+	// phpcs:enable WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+}
+
+/**
+ * A missing or stale group roster agreement.
+ *
+ * @return string
+ */
+function jlife_challenges_roster_agreement_required_message() {
+	return __( 'Please read and tick the group roster agreement to continue.', 'jlife-challenges' );
 }
 
 /**
@@ -429,9 +462,10 @@ function jlife_challenges_invite_anchor( $group_id ) {
  *
  * @param array $view       Group view (state ok).
  * @param bool  $has_invite The page renders this group's invite section.
+ * @param bool  $open       Open the roster after saving its agreement.
  * @return string Escaped HTML ('' without a group name).
  */
-function jlife_challenges_group_head_html( $view, $has_invite ) {
+function jlife_challenges_group_head_html( $view, $has_invite, $open = false ) {
 	if ( '' === (string) $view['group_name'] ) {
 		return '';
 	}
@@ -441,8 +475,75 @@ function jlife_challenges_group_head_html( $view, $has_invite ) {
 		$icon  = '<a class="jl-invite-icon" href="#' . esc_attr( jlife_challenges_invite_anchor( (int) $view['group_id'] ) ) . '" aria-label="' . esc_attr( $label ) . '" title="' . esc_attr( $label ) . '">'
 			. '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0M19 8v6M16 11h6"/></svg></a>';
 	}
-	return '<div class="jl-group-head"><details class="jl-group-name"><summary>' . esc_html( (string) $view['group_name'] ) . '</summary></details>'
-		. jlife_challenges_member_count_html( (int) $view['member_count'] ) . $icon . '</div>';
+	$name = (string) $view['group_name'];
+	return '<div class="jl-group-head"><details class="jl-group-roster"' . ( $open ? ' open' : '' ) . '><summary><span class="jl-group-name" title="' . esc_attr( $name ) . '">' . esc_html( $name ) . '</span>'
+		. jlife_challenges_member_count_html( (int) $view['member_count'] )
+		. '</summary>'
+		. '<div class="jl-roster-list" data-roster-url="' . esc_url( add_query_arg( '_locale', 'user', rest_url( 'jlife/v1/group/roster' ) ) ) . '" data-roster-nonce="' . esc_attr( wp_create_nonce( 'wp_rest' ) ) . '" data-roster-campaign="' . (int) $view['campaign']['id'] . '" data-roster-group="' . (int) $view['group_id'] . '">'
+		. '<p data-roster-loading role="status" hidden>' . esc_html__( 'Loading group members…', 'jlife-challenges' ) . '</p>'
+		. '<p data-roster-status role="status">' . esc_html__( 'Group member names are unavailable. Close and reopen the list to try again.', 'jlife-challenges' ) . '</p><div data-roster-names></div>' . jlife_challenges_roster_controls( $view ) . '</div>'
+		. '</details>' . $icon . '</div>';
+}
+
+/**
+ * A primary group agreement and three other choices in a native disclosure.
+ *
+ * @param array $view Authorized group view.
+ * @return string
+ */
+function jlife_challenges_roster_controls( $view ) {
+	if ( empty( $view['user_id'] ) ) {
+		return '';
+	}
+	return '<form class="jl-roster-controls" method="post" action="' . esc_url( jlife_challenges_open_roster_url( (int) $view['group_id'] ) ) . '">'
+		. '<input type="hidden" name="_jlife_group" value="' . esc_attr( wp_create_nonce( 'jlife_group_manage' ) ) . '">'
+		. '<input type="hidden" name="jl_group_action" value="roster_agree"><input type="hidden" name="jl_group_id" value="' . (int) $view['group_id'] . '">'
+		. '<input type="hidden" name="jl_roster_agree" value="' . esc_attr( JLIFE_CHALLENGES_ROSTER_VERSION ) . '">'
+		. '<button type="submit" name="jl_roster_choice" value="agree_group" class="jl-button">' . esc_html__( 'Agree to visibility in this group', 'jlife-challenges' ) . '</button>'
+		. '<details><summary aria-label="' . esc_attr__( 'More roster visibility choices', 'jlife-challenges' ) . '">▾</summary>'
+		. '<button type="submit" name="jl_roster_choice" value="agree_site" class="jl-button">' . esc_html__( 'Agree to visibility in all my groups on this site', 'jlife-challenges' ) . '</button>'
+		. '<button type="submit" name="jl_roster_choice" value="remove_group" class="jl-button">' . esc_html__( 'Remove my visibility in this group', 'jlife-challenges' ) . '</button>'
+		. '<button type="submit" name="jl_roster_choice" value="remove_site" class="jl-button">' . esc_html__( 'Remove my visibility in all my groups on this site', 'jlife-challenges' ) . '</button></details></form>';
+}
+
+/**
+ * Return to the selected group with its roster open.
+ *
+ * @param int $group_id Group.
+ * @return string
+ */
+function jlife_challenges_open_roster_url( $group_id ) {
+	return add_query_arg(
+		array(
+			'g'      => $group_id,
+			'roster' => 1,
+		),
+		home_url( '/group/' )
+	);
+}
+
+/**
+ * Render resolved names and an aggregate for withheld entries.
+ *
+ * @param array $view Authorized group view.
+ * @return string Escaped HTML.
+ */
+function jlife_challenges_group_roster_html( $view ) {
+	$roster  = (array) ( $view['roster'] ?? array() );
+	$missing = (int) $view['member_count'] - count( $roster );
+	$html    = '';
+	foreach ( $roster as $member ) {
+		$html .= '<li>' . esc_html( $member['name'] )
+			. ( $member['starter'] ? ' <span>(' . esc_html__( 'Group starter', 'jlife-challenges' ) . ')</span>' : '' ) . '</li>';
+	}
+	if ( '' !== $html ) {
+		$html = '<ul>' . $html . '</ul>';
+	}
+	if ( $missing > 0 ) {
+		/* translators: %d: Count of group members whose names are not displayed. */
+		$html .= '<p>' . esc_html( sprintf( _n( '%d additional member not displayed', '%d additional members not displayed', $missing, 'jlife-challenges' ), $missing ) ) . '</p>';
+	}
+	return $html;
 }
 
 /**
@@ -691,7 +792,7 @@ function jlife_challenges_group_body( $view, $error = '', $joined = '', $more = 
 	// Plain blocks on phones; keep the feed and all its descendants together (#315).
 	$invite = jlife_challenges_group_invite_html( $view );
 	$body  .= '<div class="jl-group-layout"><div class="jl-group-main">' . $picker
-		. jlife_challenges_group_head_html( $view, '' !== $invite )
+		. jlife_challenges_group_head_html( $view, '' !== $invite, ! empty( $more['roster_open'] ) )
 		. '<p>' . esc_html__( 'What members chose to share from their daily reading. Only this group can see this. Points are personal and never shown here.', 'jlife-challenges' ) . '</p>';
 	if ( ! $view['posts'] ) {
 		$body .= '<p class="jl-empty">' . esc_html__( 'Nothing shared with this group yet. When you save your SOAP, tick this group\'s box to post it here.', 'jlife-challenges' ) . '</p>';
@@ -711,9 +812,18 @@ function jlife_challenges_group_body( $view, $error = '', $joined = '', $more = 
  * @return string Escaped HTML, with its leading space.
  */
 function jlife_challenges_member_count_html( $count ) {
+	return ' <span class="jl-member-count">' . esc_html( jlife_challenges_member_count_label( $count ) ) . '</span>';
+}
+
+/**
+ * Localized count shared by the page and the fresh roster response.
+ *
+ * @param int $count Active members, the viewer included.
+ * @return string Plain text.
+ */
+function jlife_challenges_member_count_label( $count ) {
 	/* translators: %d: number of people in the group. */
-	$label = sprintf( _n( '(%d member)', '(%d members)', $count, 'jlife-challenges' ), $count );
-	return ' <span class="jl-member-count">' . esc_html( $label ) . '</span>';
+	return sprintf( _n( '(%d member)', '(%d members)', $count, 'jlife-challenges' ), $count );
 }
 
 /**
@@ -727,6 +837,10 @@ function jlife_challenges_handle_join_post( $user_id ) {
 		return '';
 	}
 	check_admin_referer( 'jlife_join_group', '_jlife_join' );
+	$version = jlife_challenges_posted_roster_agreement();
+	if ( '' === $version ) {
+		return jlife_challenges_roster_agreement_required_message();
+	}
 	$code = sanitize_text_field( wp_unslash( $_POST['jl_invite_code'] ) );
 	$pc   = jlife_challenges_participant_campaign( $user_id );
 	if ( ! $pc ) {
@@ -742,6 +856,7 @@ function jlife_challenges_handle_join_post( $user_id ) {
 	if ( is_wp_error( $r ) || ! $group ) {
 		return is_wp_error( $r ) ? $r->get_error_message() : jlife_challenges_denied()->get_error_message();
 	}
+	jlife_challenges_record_roster_agreement( $user_id, $version );
 	wp_safe_redirect(
 		add_query_arg(
 			array(
@@ -831,8 +946,14 @@ function jlife_challenges_handle_manage_post( $user_id ) {
 	$group_id = isset( $_POST['jl_group_id'] ) ? absint( wp_unslash( $_POST['jl_group_id'] ) ) : 0;
 
 	if ( 'start' === $action ) {
-		$token = isset( $_POST['jl_start_token'] ) ? sanitize_key( wp_unslash( $_POST['jl_start_token'] ) ) : '';
-		$name  = isset( $_POST['jl_group_name'] ) ? sanitize_text_field( wp_unslash( $_POST['jl_group_name'] ) ) : '';
+		$token   = isset( $_POST['jl_start_token'] ) ? sanitize_key( wp_unslash( $_POST['jl_start_token'] ) ) : '';
+		$name    = isset( $_POST['jl_group_name'] ) ? sanitize_text_field( wp_unslash( $_POST['jl_group_name'] ) ) : '';
+		$version = jlife_challenges_posted_roster_agreement();
+		if ( '' === $version ) {
+			$out['error']      = jlife_challenges_roster_agreement_required_message();
+			$out['start_name'] = $name;
+			return $out;
+		}
 		if ( '' === $token || get_transient( 'jlife_chal_start_tok_' . $token ) ) {
 			// A reload or a second tap of a form that already worked: never a second group.
 			$out['error'] = __( 'That group was already started. Open My Group to see it.', 'jlife-challenges' );
@@ -844,11 +965,24 @@ function jlife_challenges_handle_manage_post( $user_id ) {
 			$out['start_name'] = $name;
 			return $out;
 		}
+		jlife_challenges_record_roster_agreement( $user_id, $version );
 		set_transient( 'jlife_chal_start_tok_' . $token, 1, DAY_IN_SECONDS );
 		$out['body'] = '<h1>' . esc_html__( 'Your group is ready', 'jlife-challenges' ) . '</h1>'
 			. '<p>' . esc_html__( 'Share the invitation code or the link with the people you want to invite.', 'jlife-challenges' ) . '</p>'
 			. jlife_challenges_invite_reveal_html( $r['name'], $r['invite_code'], (int) $r['id'] )
 			. '<p><a class="jl-button jl-primary" href="' . esc_url( add_query_arg( 'g', (int) $r['id'], home_url( '/group/' ) ) ) . '">' . esc_html__( 'Go to My Group', 'jlife-challenges' ) . '</a></p>';
+	} elseif ( 'roster_agree' === $action ) {
+		$pc     = jlife_challenges_participant_campaign( $user_id );
+		$group  = jlife_challenges_get_group( $group_id );
+		$choice = isset( $_POST['jl_roster_choice'] ) ? sanitize_key( wp_unslash( $_POST['jl_roster_choice'] ) ) : '';
+		if ( ! $pc || ! $group || (int) $group['campaign_id'] !== (int) $pc['campaign']['id'] ||
+			! jlife_challenges_can_read_feed( $user_id, $group_id ) ) {
+			$out['error'] = jlife_challenges_denied()->get_error_message();
+		} elseif ( jlife_challenges_set_roster_choice( $user_id, $group_id, $choice, jlife_challenges_posted_roster_agreement() ) ) {
+			$out['redirect'] = add_query_arg( 'roster_saved', 1, jlife_challenges_open_roster_url( $group_id ) );
+		} else {
+			$out['error'] = jlife_challenges_roster_agreement_required_message();
+		}
 	} elseif ( 'reset' === $action ) {
 		// Through /group only the group's own starter; organizers use WP-CLI.
 		$group   = jlife_challenges_get_group( $group_id );
@@ -936,13 +1070,15 @@ function jlife_challenges_screen_group() {
 	if ( isset( $_GET['joined'] ) && 'ok' === $view['state'] ) {
 		$joined = (string) $view['group_name'];
 	}
-	$confirm = isset( $_GET['confirm'] ) ? sanitize_key( wp_unslash( $_GET['confirm'] ) ) : '';
-	$left    = isset( $_GET['left'] );
-	$enc     = isset( $_GET['enc'] ) ? sanitize_key( wp_unslash( $_GET['enc'] ) ) : '';
-	$rep     = isset( $_GET['rep'] ) ? sanitize_key( wp_unslash( $_GET['rep'] ) ) : '';
-	$rpt     = isset( $_GET['rpt'] ) ? sanitize_key( wp_unslash( $_GET['rpt'] ) ) : '';
-	$opened  = isset( $_GET['reply'] ) ? absint( wp_unslash( $_GET['reply'] ) ) : 0;
-	$fresh   = isset( $_GET['invite'] ) && 'new' === sanitize_key( wp_unslash( $_GET['invite'] ) ) && 'ok' === $view['state'] && 'starter' === $view['role'];
+	$confirm      = isset( $_GET['confirm'] ) ? sanitize_key( wp_unslash( $_GET['confirm'] ) ) : '';
+	$left         = isset( $_GET['left'] );
+	$enc          = isset( $_GET['enc'] ) ? sanitize_key( wp_unslash( $_GET['enc'] ) ) : '';
+	$rep          = isset( $_GET['rep'] ) ? sanitize_key( wp_unslash( $_GET['rep'] ) ) : '';
+	$rpt          = isset( $_GET['rpt'] ) ? sanitize_key( wp_unslash( $_GET['rpt'] ) ) : '';
+	$opened       = isset( $_GET['reply'] ) ? absint( wp_unslash( $_GET['reply'] ) ) : 0;
+	$fresh        = isset( $_GET['invite'] ) && 'new' === sanitize_key( wp_unslash( $_GET['invite'] ) ) && 'ok' === $view['state'] && 'starter' === $view['role'];
+	$roster_open  = isset( $_GET['roster'] ) && '1' === sanitize_key( wp_unslash( $_GET['roster'] ) );
+	$roster_saved = $roster_open && isset( $_GET['roster_saved'] ) && '1' === sanitize_key( wp_unslash( $_GET['roster_saved'] ) ) && 'ok' === $view['state'];
 	// phpcs:enable WordPress.Security.NonceVerification.Recommended
 	if ( $opened > 0 && 'ok' === $view['state'] ) {
 		// Back from a reply: that post's replies open (only on a card the gate already let through).
@@ -960,12 +1096,13 @@ function jlife_challenges_screen_group() {
 	$starting = isset( $_POST['jl_group_action'] ) && 'start' === sanitize_key( wp_unslash( $_POST['jl_group_action'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- the nonce was checked in the handler above.
 	$more     = array(
 		'left'        => $left,
+		'roster_open' => $roster_open,
 		'start_error' => $starting ? $managed['error'] : '',
 		'notice'      => $starting ? '' : $managed['error'] . jlife_challenges_encourage_notice( $enc ) . jlife_challenges_reply_notice( $rep ) . ( 'ok' !== $rpt ? jlife_challenges_report_notice( $rpt ) : '' ),
-		'done'        => ( 'ok' === $rpt ? jlife_challenges_report_notice( $rpt ) : '' ) . ( $fresh ? __( 'New invitation code made. Links and codes you sent before no longer work.', 'jlife-challenges' ) : '' ),
+		'done'        => ( 'ok' === $rpt ? jlife_challenges_report_notice( $rpt ) : '' ) . ( $fresh ? __( 'New invitation code made. Links and codes you sent before no longer work.', 'jlife-challenges' ) : '' ) . ( $roster_saved ? __( 'Roster visibility updated.', 'jlife-challenges' ) : '' ),
 		'start_name'  => $managed['start_name'],
 	);
-	jlife_challenges_send_page( __( 'My Group', 'jlife-challenges' ), jlife_challenges_group_body( $view, $error, $joined, $more ), 'group' );
+	jlife_challenges_send_page( __( 'My Group', 'jlife-challenges' ), jlife_challenges_group_body( $view, $error, $joined, $more ), 'group', 'ok' === $view['state'] ? 'roster' : '' );
 }
 
 /**

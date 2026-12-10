@@ -738,6 +738,10 @@ function jlife_challenges_add_membership( $actor, $enrollment, $group, $role = '
 	$user_id     = (int) $enrollment['user_id'];
 	$campaign_id = (int) $enrollment['campaign_id'];
 	$existing    = jlife_challenges_get_membership( (int) $group['id'], $user_id );
+	$rollover    = 'rollover' === $source;
+	if ( $existing && 'rollover_pending' === $existing['status'] && ! $rollover ) {
+		return jlife_challenges_denied();
+	}
 	if ( $existing && 'active' === $existing['status'] ) {
 		return new WP_Error( 'jlife_already_enrolled', __( 'You are already in this group.', 'jlife-challenges' ) );
 	}
@@ -753,12 +757,15 @@ function jlife_challenges_add_membership( $actor, $enrollment, $group, $role = '
 		'user_id'       => $user_id,
 		'group_id'      => (int) $group['id'],
 		'role'          => $role,
-		'status'        => 'active',
+		'status'        => $rollover ? 'rollover_pending' : 'active',
 		'joined_at'     => jlife_challenges_now_mysql(),
 		'left_at'       => null,
 	);
 	if ( $existing ) {
-		$wpdb->update( $t, $data, array( 'id' => (int) $existing['id'] ) );
+		$updated = $wpdb->update( $t, $data, array( 'id' => (int) $existing['id'] ) );
+		if ( $rollover && false === $updated ) {
+			return new WP_Error( 'jlife_db', 'Could not prepare carried group membership.' );
+		}
 		$id = (int) $existing['id'];
 	} elseif ( false === $wpdb->insert( $t, $data ) ) {
 		// UNIQUE (group_id, user_id): a concurrent request just added them.
@@ -766,32 +773,50 @@ function jlife_challenges_add_membership( $actor, $enrollment, $group, $role = '
 	} else {
 		$id = (int) $wpdb->insert_id;
 	}
+	$audit_join = static fn() => jlife_challenges_audit(
+		$actor,
+		'group_joined',
+		'enrollment',
+		(int) $enrollment['id'],
+		$campaign_id,
+		array(
+			'group_id' => (int) $group['id'],
+			'role'     => $role,
+			'source'   => $source,
+		)
+	);
+	if ( $rollover ) {
+		// The private roster relies on this provenance. A pending row stays off
+		// every active-membership path until the event has been recorded.
+		$recorded = 'rollover_pending' === ( $existing['status'] ?? '' )
+			? jlife_challenges_rollover_join_recorded( (int) $enrollment['id'], $campaign_id, (int) $group['id'] )
+			: false;
+		if ( null === $recorded || ( ! $recorded && ! $audit_join() ) || 1 !== $wpdb->update(
+			$t,
+			array( 'status' => 'active' ),
+			array(
+				'id'     => $id,
+				'status' => 'rollover_pending',
+			)
+		) ) {
+			return new WP_Error( 'jlife_db', 'Could not complete carried group membership. Rerun the rollover.' );
+		}
+	}
 	// Two requests can both pass the count above; whoever finishes over the limit backs out.
 	$after = count( jlife_challenges_active_memberships( $campaign_id, $user_id ) );
 	if ( $after > jlife_challenges_max_groups() ) {
 		$wpdb->update(
 			$t,
 			array(
-				'status'  => 'left',
+				'status'  => $rollover ? 'rollover_pending' : 'left',
 				'left_at' => jlife_challenges_now_mysql(),
 			),
 			array( 'id' => $id )
 		);
 		return jlife_challenges_group_limit_error();
 	}
-	if ( 'move' !== $source ) {
-		jlife_challenges_audit(
-			$actor,
-			'group_joined',
-			'enrollment',
-			(int) $enrollment['id'],
-			$campaign_id,
-			array(
-				'group_id' => (int) $group['id'],
-				'role'     => $role,
-				'source'   => $source,
-			)
-		);
+	if ( ! $rollover && 'move' !== $source ) {
+		$audit_join();
 	}
 	return $id;
 }

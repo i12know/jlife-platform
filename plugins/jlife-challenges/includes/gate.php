@@ -179,10 +179,18 @@ function jlife_challenges_can_read_feed( $viewer_user_id, $group_id ) {
  * @return bool
  */
 function jlife_challenges_needs_guardian_consent( $enrollment ) {
+	return jlife_challenges_guardian_consent_required() && 'minor' === $enrollment['age_band'] && empty( $enrollment['guardian_consent'] );
+}
+
+/**
+ * Does this deployment require a recorded guardian permission (D19)?
+ *
+ * @return bool
+ */
+function jlife_challenges_guardian_consent_required() {
 	// Option values are '1' or '0' (default); update_option( ..., false ) on a
 	// missing option is a no-op in WordPress, so booleans are not used.
-	$required = (bool) apply_filters( 'jlife_challenges_require_guardian_consent', '1' === (string) get_option( 'jlife_challenges_require_guardian_consent', '0' ) );
-	return $required && 'minor' === $enrollment['age_band'] && empty( $enrollment['guardian_consent'] );
+	return (bool) apply_filters( 'jlife_challenges_require_guardian_consent', '1' === (string) get_option( 'jlife_challenges_require_guardian_consent', '0' ) );
 }
 
 /**
@@ -248,11 +256,146 @@ function jlife_challenges_can_read_ahead( $user_id, $campaign ) {
  * @return int
  */
 function jlife_challenges_active_member_count( $group_id ) {
+	return (int) jlife_challenges_active_group_members( $group_id, true );
+}
+
+/**
+ * The canonical active membership set used by the count and the roster gate.
+ *
+ * @param int  $group_id Group ID.
+ * @param bool $count   Read just the total. Individual rows stay inside the gate.
+ * @return ($count is true ? int : list<array{user_id:string,role:string,age_band:string,guardian_consent:?string,campaign_id:string}>)
+ */
+function jlife_challenges_active_group_members( $group_id, $count ) {
 	global $wpdb;
 	$m = jlife_challenges_table( 'group_members' );
 	$e = jlife_challenges_table( 'enrollments' );
+	$g = jlife_challenges_table( 'groups' );
+	// The only selectable expressions are these two fixed SQL fragments.
+	$columns = $count ? 'COUNT(*)' : 'm.user_id, m.role, e.age_band, e.guardian_consent, e.campaign_id';
+	$order   = $count ? '' : 'ORDER BY m.joined_at, m.id';
 	// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- custom tables; names from $wpdb->prefix.
-	return (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$m} m JOIN {$e} e ON e.id = m.enrollment_id AND e.status = 'active' WHERE m.group_id = %d AND m.status = 'active'", (int) $group_id ) );
+	$sql = $wpdb->prepare( "SELECT {$columns} FROM {$m} m JOIN {$e} e ON e.id = m.enrollment_id AND e.user_id = m.user_id AND e.campaign_id = m.campaign_id AND e.status = 'active' JOIN {$g} g ON g.id = m.group_id AND g.campaign_id = m.campaign_id AND g.status = 'active' WHERE m.group_id = %d AND m.status = 'active' {$order}", (int) $group_id );
+	if ( $count ) {
+		return (int) $wpdb->get_var( $sql ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared -- prepared immediately above.
+	}
+	/**
+	 * Active member rows from the selected columns above.
+	 *
+	 * @var list<array{user_id:string,role:string,age_band:string,guardian_consent:?string,campaign_id:string}> $rows
+	 */
+	$rows = (array) $wpdb->get_results( $sql, ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared -- prepared immediately above.
+	return $rows;
+}
+
+/**
+ * The authorized disclosure only. Count and named subset come from one read.
+ *
+ * @param int $viewer      Signed-in group member.
+ * @param int $campaign_id Selected campaign.
+ * @param int $group_id    Selected group.
+ * @return array{member_count:int,roster:list<array{name:string,starter:bool}>}
+ */
+function jlife_challenges_group_roster( $viewer, $campaign_id, $group_id ) {
+	$empty = array(
+		'member_count' => 0,
+		'roster'       => array(),
+	);
+	if ( $viewer < 1 || ! jlife_challenges_can_read_feed( $viewer, $group_id ) ) {
+		return $empty;
+	}
+	$members = jlife_challenges_active_group_members( $group_id, false );
+	if ( ! in_array( (int) $viewer, array_map( 'intval', array_column( $members, 'user_id' ) ), true ) ||
+		array( (int) $campaign_id ) !== array_values( array_unique( array_map( 'intval', array_column( $members, 'campaign_id' ) ) ) ) ) {
+		return $empty;
+	}
+	update_meta_cache( 'user', array_map( 'intval', array_column( $members, 'user_id' ) ) );
+	$source_group = jlife_challenges_roster_source_group( $campaign_id, $group_id );
+	$carried      = $source_group ? jlife_challenges_roster_carried_users( $campaign_id, $group_id ) : array();
+	if ( is_wp_error( $carried ) ) {
+		$empty['member_count'] = count( $members );
+		return $empty;
+	}
+	$roster       = array();
+	$guardian     = jlife_challenges_guardian_consent_required();
+	$viewer_named = false;
+	foreach ( $members as $member ) {
+		$user   = (int) $member['user_id'];
+		$access = jlife_challenges_roster_eligible( $user, $group_id, in_array( $user, $carried, true ) ? $source_group : 0 );
+		if ( '' === $access || ! in_array( $member['age_band'], array( 'adult', 'minor' ), true ) ) {
+			continue;
+		}
+		if ( $guardian && 'minor' === $member['age_band'] &&
+			( empty( $member['guardian_consent'] ) || ! jlife_challenges_roster_permission_current( 'jlife_roster_guardian_' . $campaign_id, $user ) ) ) {
+			continue;
+		}
+		$name = trim( (string) get_user_meta( $user, 'first_name', true ) );
+		// A legacy or malformed first name must never expose contact information.
+		if ( '' === $name || preg_match( '/[@\d]|https?:|www\./iu', $name ) ) {
+			continue;
+		}
+		$viewer_named = $viewer_named || (int) $viewer === $user;
+		$roster[]     = array(
+			'name'    => $name,
+			'starter' => 'explicit' === $access && 'starter' === $member['role'],
+		);
+	}
+
+	return array(
+		'member_count' => count( $members ),
+		'roster'       => $viewer_named ? $roster : array(),
+	);
+}
+
+/**
+ * Version of the roster-only agreement. Participation consent is independent.
+ */
+const JLIFE_CHALLENGES_ROSTER_VERSION = '2026-12-08';
+
+/**
+ * Has the participant agreed to roster disclosure on this site?
+ *
+ * @param int $user_id Participant.
+ * @return bool
+ */
+function jlife_challenges_has_roster_agreement( $user_id ) {
+	$prefs = jlife_challenges_roster_preferences( get_user_meta( $user_id, jlife_challenges_roster_option_key(), true ) );
+	return JLIFE_CHALLENGES_ROSTER_VERSION === $prefs['site'];
+}
+
+/**
+ * Read a versioned site-scoped user option without falling back to network-wide user meta.
+ *
+ * @param string $option Option key.
+ * @param int    $user_id Participant.
+ * @return bool
+ */
+function jlife_challenges_roster_permission_current( $option, $user_id ) {
+	global $wpdb;
+	return JLIFE_CHALLENGES_ROSTER_VERSION === get_user_meta( $user_id, $wpdb->get_blog_prefix() . $option, true );
+}
+
+/**
+ * Record an explicit agreement after the caller checks its form nonce.
+ *
+ * @param int    $user_id Participant consenting for themselves.
+ * @param string $version The submitted checkbox value.
+ * @return bool
+ */
+function jlife_challenges_record_roster_agreement( $user_id, $version ) {
+	if ( $user_id < 1 || JLIFE_CHALLENGES_ROSTER_VERSION !== $version ) {
+		return false;
+	}
+	// A join or start confirmation cannot undo a saved site withdrawal or clear group choices.
+	return jlife_challenges_update_roster_preferences(
+		$user_id,
+		static function ( $prefs ) {
+			if ( 'withdraw' !== $prefs['site'] ) {
+				$prefs['site'] = JLIFE_CHALLENGES_ROSTER_VERSION;
+			}
+			return $prefs;
+		}
+	);
 }
 
 /**

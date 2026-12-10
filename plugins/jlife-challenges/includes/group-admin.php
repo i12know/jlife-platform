@@ -42,6 +42,9 @@ function jlife_challenges_list_groups( $actor, $campaign_id = 0 ) {
 	$where = (int) $campaign_id > 0 ? $wpdb->prepare( 'WHERE g.campaign_id = %d', (int) $campaign_id ) : '';
 	// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQL.NotPrepared -- custom tables; names from $wpdb->prefix; $where is prepared above.
 	$rows = $wpdb->get_results( "SELECT g.id, g.campaign_id, g.name, g.status, g.started_by, g.created, (SELECT COUNT(*) FROM {$m} m JOIN {$e} e ON e.id = m.enrollment_id AND e.status = 'active' WHERE m.group_id = g.id AND m.status = 'active') AS members FROM {$g} g {$where} ORDER BY g.id", ARRAY_A );
+	if ( '' !== $wpdb->last_error ) {
+		return new WP_Error( 'jlife_group_list_failed', __( 'Could not read the groups for this campaign.', 'jlife-challenges' ) );
+	}
 	return is_array( $rows ) ? $rows : array();
 }
 

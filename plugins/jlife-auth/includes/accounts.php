@@ -447,13 +447,17 @@ function jlife_auth_lock_confirm( $user_id ) {
  *
  * @param int    $user_id Signed-in participant.
  * @param string $shown   The `id` the form carried.
- * @param array  $typed   { first_name?, age_band? } as posted.
+ * @param array  $typed   { first_name?, age_band?, roster_agreement? } as posted.
  * @return array|WP_Error|null As jlife_auth_claim_pending_join(), or what to correct.
  */
 function jlife_auth_confirm_pending_join( $user_id, $shown, $typed ) {
 	$pending = jlife_auth_pending_join( $user_id );
 	if ( ! $pending || ! hash_equals( $pending['id'], (string) $shown ) ) {
 		return null;
+	}
+	$roster = in_array( $pending['mode'], array( 'invite', 'start' ), true );
+	if ( $roster && JLIFE_CHALLENGES_ROSTER_VERSION !== ( $typed['roster_agreement'] ?? '' ) ) {
+		return new WP_Error( 'jlife_roster_agreement', jlife_challenges_roster_agreement_required_message() );
 	}
 	$user  = get_userdata( $user_id );
 	$first = trim( mb_substr( (string) ( $typed['first_name'] ?? '' ), 0, 60 ) );
@@ -471,6 +475,7 @@ function jlife_auth_confirm_pending_join( $user_id, $shown, $typed ) {
 		return null;
 	}
 	$pending['payload']['age_band'] = $band;
+	$pending['roster_agreement']    = $roster ? JLIFE_CHALLENGES_ROSTER_VERSION : '';
 	if ( $asked && $user->first_name !== $first ) {
 		wp_update_user(
 			array(

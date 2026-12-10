@@ -394,6 +394,13 @@ return array(
 		'Add to this group' => 'Thêm vào nhóm này',
 		// Member count beside the group name (#360). DRAFT for native-speaker review.
 		"(%d member)\0(%d members)" => '(%d thành viên)',
+		"%d additional member not displayed\0%d additional members not displayed" => 'Không hiển thị tên của %d thành viên khác',
+		'Your name in the group roster' => 'Tên của bạn trong danh sách nhóm',
+		'Save roster agreement' => 'Lưu đồng ý hiển thị tên',
+		'Loading group members…' => 'Đang tải danh sách thành viên…',
+		'Group member names are unavailable. Close and reopen the list to try again.' => 'Chưa thể hiển thị tên thành viên. Hãy đóng rồi mở lại danh sách để thử lại.',
+		'Please read and tick the group roster agreement to continue.' => 'Vui lòng đọc và đánh dấu vào ô đồng ý hiển thị tên để tiếp tục.',
+		'I agree that members of the groups I belong to on this site can see my first name and, if I started the group, my role as group starter, even if I have not shared a reflection. My reflections stay private unless I choose to share them.' => 'Tôi đồng ý cho các thành viên trong những nhóm tôi tham gia trên trang này thấy tên gọi của tôi và vai trò người lập nhóm (nếu tôi lập nhóm đó), ngay cả khi tôi chưa chia sẻ bài suy ngẫm. Các bài suy ngẫm của tôi vẫn riêng tư trừ khi tôi chọn chia sẻ.',
 		"%d day\0%d days" => '%d ngày',
 		// J-Life → Daily view and the CSV download (#64 part 2). DRAFT, like the rest: for the organizer, to be reviewed by the translator.
 		'Daily view' => 'Xem theo ngày',
@@ -831,6 +838,13 @@ return array(
 		'This server cannot use the libsodium XChaCha20-Poly1305 cipher.' => 'Máy chủ này không dùng được thuật toán mã hóa libsodium XChaCha20-Poly1305.',
 		'J-Life: group invitations are in one-time mode.' => 'J-Life: lời mời vào nhóm đang ở chế độ chỉ hiển thị một lần.',
 		'Starters see a new invitation code only once and cannot share it again later. Set the key as described in the invitation-key runbook, then check with: wp jlife invite-key status' => 'Người lập nhóm chỉ thấy mã tự mời mới một lần và không thể chia sẻ lại sau đó. Hãy đặt khóa theo hướng dẫn vận hành khóa lời mời, rồi kiểm tra bằng: wp jlife invite-key status',
+		'Agree to visibility in this group' => 'Đồng ý hiển thị tên trong nhóm này',
+		'Agree to visibility in all my groups on this site' => 'Đồng ý hiển thị tên trong tất cả các nhóm của tôi trên trang này',
+		'Remove my visibility in this group' => 'Ẩn tên tôi khỏi danh sách nhóm này',
+		'Remove my visibility in all my groups on this site' => 'Ẩn tên tôi khỏi danh sách tất cả các nhóm của tôi trên trang này',
+		'More roster visibility choices' => 'Thêm lựa chọn hiển thị tên trong danh sách nhóm',
+		'Could not read the groups for this campaign.' => 'Không thể đọc danh sách nhóm của chiến dịch này.',
+		'Roster visibility updated.' => 'Đã cập nhật cách hiển thị tên trong danh sách nhóm.',
 		// My Group jump links (#323 item 2). Wording approved by the owner.
 		'Join with an invitation code' => 'Tham gia bằng mã tự mời nhóm',
 		// Group members can share the invitation (#372). DRAFT for native-speaker review.

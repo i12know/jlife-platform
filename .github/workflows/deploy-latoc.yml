@@ -5,6 +5,10 @@ name: Deploy LATOC Production
 on:
   workflow_dispatch:
     inputs:
+      closed_window:
+        description: Verify a pre-existing Apache maintenance hold instead of running public smoke
+        type: boolean
+        default: false
       test_campaign:
         description: >-
           Test drive: "create" makes a TEST Bible Marathon starting today and
@@ -66,6 +70,10 @@ jobs:
             -C "$GITHUB_WORKSPACE/bin/deploy" latoc-landing.php latoc-landing-content.php
           tar -tzf "$RUNNER_TEMP/jlife-plugins.tgz" | head -50
 
+      - name: Verify the Apache hold before uploading or installing
+        if: ${{ inputs.closed_window }}
+        run: bash bin/deploy/latoc-production-smoke.sh "$SITE_URL" --closed
+
       - name: Configure SSH
         env:
           SSH_KEY: ${{ secrets.LATOC_SSH_KEY }}
@@ -118,53 +126,15 @@ jobs:
       - name: Install or update on the server
         run: ssh latoc 'bash ~/.latoc/latoc-remote.sh'
 
+      - name: Verify the Apache hold after installation
+        if: ${{ inputs.closed_window }}
+        run: bash bin/deploy/latoc-production-smoke.sh "$SITE_URL" --closed
+
       - name: Smoke test over HTTPS
+        if: ${{ !inputs.closed_window }}
         run: |
-          code="$(curl -sS -o /dev/null -w '%{http_code}' -L "$SITE_URL/")"
-          echo "Front page: HTTP $code"
-          [ "$code" = "200" ]
-          # Magic links (jlife-bridge) must stay off until #37/#38 (#57).
-          if curl -sS -L "$SITE_URL/?jlife_token=deploy-probe" | grep -q "Please ask your huddle leader for a new one"; then
-            echo "::error::The magic-link route answered; jlife-bridge must be inactive."
-            exit 1
-          fi
-          echo "Magic-link route: off"
-
-          # Public landing pages (#110). They are seeded as DRAFTS and the owner
-          # publishes them in wp-admin, so what to expect depends on their state.
-          # The server script writes that state (statuses and slugs, no secrets).
-          state="$(ssh latoc 'cat ~/.latoc/landing-state' 2>/dev/null || true)"
-          val() { printf '%s\n' "$state" | sed -n "s/^$1=//p" | head -n 1; }
-          en_status="$(val en_status)"; vi_status="$(val vi_status)"
-          en_slug="$(val en_slug)"; vi_slug="$(val vi_slug)"; front="$(val front)"
-          echo "Landing pages: EN ${en_status:-unknown}, VI ${vi_status:-unknown}, front page ${front:-unknown}"
-
-          # /vi/ must never fail or loop (curl stops after 5 redirects and errors).
-          vi_code="$(curl -sS -o "$RUNNER_TEMP/vi.html" -w '%{http_code}' --max-redirs 5 -L "$SITE_URL/vi/")"
-          echo "/vi/: HTTP $vi_code"
-          case "$vi_code" in 200|404) ;; *) echo "::error::/vi/ answered HTTP $vi_code"; exit 1 ;; esac
-
-          # A draft must not be public, by its slug or through the language URL.
-          if [ "$en_status" = "draft" ] && [ -n "$en_slug" ]; then
-            c="$(curl -sS -o /dev/null -w '%{http_code}' -L "$SITE_URL/$en_slug/")"
-            echo "Draft EN page /$en_slug/: HTTP $c (expect 404)"
-            [ "$c" = "404" ]
-          fi
-          if [ "$vi_status" = "draft" ] && [ -n "$vi_slug" ]; then
-            c="$(curl -sS -o /dev/null -w '%{http_code}' -L "$SITE_URL/vi/$vi_slug/")"
-            echo "Draft VI page /vi/$vi_slug/: HTTP $c (expect 404)"
-            [ "$c" = "404" ]
-          fi
-
-          # Both published and the EN page is the front page: check the pair.
-          if [ "$en_status" = "publish" ] && [ "$vi_status" = "publish" ] && [ "$front" = "en-landing" ]; then
-            curl -sS -L -o "$RUNNER_TEMP/en.html" "$SITE_URL/"
-            [ "$vi_code" = "200" ] || { echo "::error::/vi/ should serve the Vietnamese page"; exit 1; }
-            grep -Eq '<html[^>]* lang="vi' "$RUNNER_TEMP/vi.html" || { echo "::error::/vi/ is not lang=vi"; exit 1; }
-            grep -Eq '<html[^>]* lang="en' "$RUNNER_TEMP/en.html" || { echo "::error::/ is not lang=en"; exit 1; }
-            grep -Eq 'hreflang="vi"' "$RUNNER_TEMP/en.html" || { echo "::error::/ has no hreflang=vi alternate"; exit 1; }
-            echo "Landing pair: / is English, /vi/ is Vietnamese, hreflang present"
-          fi
+          ssh latoc 'cat ~/.latoc/landing-state' > "$RUNNER_TEMP/landing-state" 2>/dev/null || true
+          bash bin/deploy/latoc-production-smoke.sh "$SITE_URL" "$RUNNER_TEMP/landing-state"
 
       - name: Remove SSH material
         if: always()

@@ -927,6 +927,9 @@ function jlife_auth_signed_in_join_form( $mode, $user_id, $in, $error = '', $pen
 	if ( ! $pending && '' === jlife_auth_stored_age_band( $user_id ) ) {
 		$fields .= jlife_auth_age_field( (string) ( $in['age_band'] ?? '' ) );
 	}
+	if ( in_array( $mode, array( 'invite', 'start' ), true ) ) {
+		$fields .= jlife_challenges_roster_agreement_field();
+	}
 	return $head
 		. '<p class="jl-hint">' . esc_html( $who ) . ' <a href="' . esc_url( $logout ) . '">' . esc_html__( 'Not you? Sign out and continue with your own email.', 'jlife-auth' ) . '</a></p>'
 		. jlife_auth_box( $error )
@@ -1018,6 +1021,10 @@ function jlife_auth_handle_join_signed_in() {
 	if ( is_wp_error( $payload ) ) {
 		jlife_auth_send_page( $title, jlife_auth_signed_in_join_form( $mode, $user_id, $in, $payload->get_error_message() ) );
 	}
+	$version = jlife_challenges_posted_roster_agreement();
+	if ( '' === $version ) {
+		jlife_auth_send_page( $title, jlife_auth_signed_in_join_form( $mode, $user_id, $in, jlife_challenges_roster_agreement_required_message() ) );
+	}
 	$payload = (array) $payload;
 	if ( 'start' === $mode && '' === $token ) {
 		// A form without its token (not one this page made): nothing is done.
@@ -1050,6 +1057,9 @@ function jlife_auth_handle_join_signed_in() {
 	if ( is_wp_error( $done['error'] ) ) {
 		// A wrong code (counted as a wrong guess by jlife-challenges), the wrong-code limit, a closed campaign.
 		jlife_auth_send_page( $title, jlife_auth_signed_in_join_form( $mode, $user_id, $in, $done['error']->get_error_message() ) );
+	}
+	if ( '' === $done['notice'] ) {
+		jlife_challenges_record_roster_agreement( $user_id, $version );
 	}
 	$target = jlife_auth_needs_consent( $user_id )
 		? add_query_arg( 'redirect_to', rawurlencode( jlife_auth_redirect_target() ), home_url( '/consent/' ) )
@@ -1197,10 +1207,10 @@ function jlife_auth_page_consent() {
 /**
  * The name and age a confirm form sent, if it had them. The caller has verified the nonce.
  *
- * @return array { first_name?, age_band? }
+ * @return array { first_name?, age_band?, roster_agreement }
  */
 function jlife_auth_posted_details() {
-	$typed = array();
+	$typed = array( 'roster_agreement' => jlife_challenges_posted_roster_agreement() );
 	foreach ( array( 'first_name', 'age_band' ) as $k ) {
 		if ( isset( $_POST[ $k ] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing -- verified by caller.
 			$typed[ $k ] = sanitize_text_field( wp_unslash( $_POST[ $k ] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- as above.
@@ -1232,6 +1242,9 @@ function jlife_auth_finish_pending_join( $user_id, $pending ) {
 	$group = $done['started'] ? $done['started'] : $pending['group'];
 	$url   = $group ? jlife_auth_group_url( (int) $group['id'] ) : home_url( '/today/' );
 	if ( '' === $done['notice'] ) {
+		if ( in_array( $pending['mode'], array( 'invite', 'start' ), true ) ) {
+			jlife_challenges_record_roster_agreement( $user_id, (string) ( $pending['roster_agreement'] ?? '' ) );
+		}
 		set_transient( jlife_auth_joined_key( $user_id, $pending['id'] ), $url, DAY_IN_SECONDS ); // As long as the form's nonce can last.
 	}
 	if ( '' !== $done['notice'] || $done['started'] ) {
@@ -1377,20 +1390,21 @@ function jlife_auth_consent_body( $error = '', $pending = null, $typed = array()
 	$privacy = function_exists( 'jlife_challenges_help_page_url' ) ? jlife_challenges_help_page_url( 'privacy' ) : '';
 	$summary = '' === $privacy ? '' : '<p><a href="' . esc_url( $privacy ) . '">' . esc_html__( 'Read the full privacy summary', 'jlife-auth' ) . '</a></p>';
 	// With no saved join, accepting starts the Marathon only for someone enrolled or waiting for Dec 20.
-	$me    = get_current_user_id();
-	$in    = function_exists( 'jlife_challenges_user_enrollments' ) && ( jlife_challenges_user_enrollments( $me ) || jlife_challenges_is_waiting_for_official( $me ) );
-	$parts = $pending ? jlife_auth_pending_join_parts( $pending, $typed ) : array(
+	$me     = get_current_user_id();
+	$in     = function_exists( 'jlife_challenges_user_enrollments' ) && ( jlife_challenges_user_enrollments( $me ) || jlife_challenges_is_waiting_for_official( $me ) );
+	$parts  = $pending ? jlife_auth_pending_join_parts( $pending, $typed ) : array(
 		'line'   => '',
 		'fields' => '',
 		'button' => $in ? __( 'Start the Marathon', 'jlife-auth' ) : __( 'Continue', 'jlife-auth' ),
 	);
-	$skip  = $pending && 'solo' !== $pending['mode'] ? $parts['skip'] : ''; // Solo has no group to leave out.
+	$skip   = $pending && 'solo' !== $pending['mode'] ? $parts['skip'] : ''; // Solo has no group to leave out.
+	$roster = $pending && in_array( $pending['mode'], array( 'invite', 'start' ), true ) ? jlife_challenges_roster_agreement_field() : '';
 
 	// Name and age come before the terms, next to what they are for and to any message about them.
 	return '<h1>' . esc_html__( 'Before you start', 'jlife-auth' ) . '</h1>' . jlife_auth_box( $error ) . $parts['line']
 		. '<form method="post">' . wp_nonce_field( 'jlife_auth_consent', '_jlife_auth', true, false )
 		. '<input type="hidden" name="step" value="agree">' . $parts['fields'] . '<input type="hidden" name="redirect_to" value="' . esc_attr( jlife_auth_redirect_target() ) . '">'
-		. '<ul>' . $list . '</ul>' . $summary
+		. '<ul>' . $list . '</ul>' . $summary . $roster
 		. '<label><input type="checkbox" name="agree" value="1"' . checked( ! empty( $typed['agree'] ), true, false ) . ' required> ' . esc_html__( 'I am 13 or older, and I agree to take part on these terms.', 'jlife-auth' ) . '</label>'
 		. '<button type="submit">' . esc_html( $parts['button'] ) . '</button>' . $skip . '</form>';
 }

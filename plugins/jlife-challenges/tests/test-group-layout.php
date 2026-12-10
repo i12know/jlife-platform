@@ -21,6 +21,7 @@ class Test_Group_Layout extends Jlife_Challenges_TestCase {
 			if ( $two_groups ) {
 				$this->assertIsInt( jlife_challenges_enroll( $this->u['organizer'], $a, $this->g['g2'] ) );
 			}
+			$this->assertTrue( jlife_challenges_record_roster_agreement( $a, JLIFE_CHALLENGES_ROSTER_VERSION ) );
 			$view              = jlife_challenges_group_view( $a, $this->g['g1'] );
 			$view['can_start'] = true; // Exercise the existing form renderer without changing permissions.
 			$view['role']      = 'starter';
@@ -56,10 +57,11 @@ class Test_Group_Layout extends Jlife_Challenges_TestCase {
 			foreach ( $xpath->query( '//div[@class="jl-group-main"]/div[@class="jl-group-head"]/*' ) as $element ) {
 				$line[] = $element->nodeName; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM property.
 			}
-			$this->assertSame( array( 'details', 'span', 'a' ), $line, 'name, member count, invite icon' );
+			$this->assertSame( array( 'details', 'a' ), $line, 'roster disclosure and separate invite icon' );
+			$this->assertSame( 1, $xpath->query( '//details[@class="jl-group-roster" and not(@open)]/summary/span[@class="jl-group-name"]/following-sibling::span[@class="jl-member-count"]' )->length );
 			$this->assertSame( 1, $xpath->query( '//div[@class="jl-group-side"]/section[@class="jl-manage"]' )->length );
 			$this->assertSame( 2, $xpath->query( '//div[@class="jl-group-side"]//form' )->length );
-			$this->assertSame( 0, $xpath->query( '//div[@class="jl-group-main"]//form' )->length, 'own post has no report or reply form in this fixture' );
+			$this->assertSame( 0, $xpath->query( '//div[@class="jl-group-main"]//form[not(@class="jl-roster-controls")]' )->length, 'own post has no report or reply form in this fixture' );
 			$ids = array();
 			foreach ( $xpath->query( '//*[@id]' ) as $element ) {
 				$ids[] = $element->getAttribute( 'id' );
@@ -110,11 +112,13 @@ class Test_Group_Layout extends Jlife_Challenges_TestCase {
 	public function test_group_name_line_css() {
 		$css = (string) file_get_contents( dirname( __DIR__ ) . '/assets/screens.css' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- own stylesheet.
 		foreach ( array(
-			'.jl-group-head{display:flex;flex-wrap:wrap;',
-			'.jl-group-name{flex:1 1 6rem;min-width:0;max-width:max-content}',
+			'.jl-group-head{display:grid;grid-template-columns:minmax(0,max-content) auto;',
+			'.jl-group-name{min-width:0;overflow:hidden;',
+			'.jl-group-roster[open]>summary{display:flex;flex-wrap:wrap}',
 			'text-overflow:ellipsis;white-space:nowrap;',
-			'.jl-group-name[open]>summary{overflow:visible;white-space:normal;overflow-wrap:anywhere}',
-			'.jl-group-head .jl-member-count{flex:none}',
+			'.jl-group-roster[open] .jl-group-name{white-space:normal;overflow-wrap:anywhere}',
+			'.jl-group-roster>summary:focus-visible',
+			'@media (max-width:16em){.jl-group-head{grid-template-columns:minmax(0,1fr)}',
 			'.jl-invite-icon{flex:none;display:inline-flex;align-items:center;justify-content:center;width:2.75rem;height:2.75rem;',
 			'.jl-invite [data-share-url][hidden]{display:none}',
 		) as $rule ) {

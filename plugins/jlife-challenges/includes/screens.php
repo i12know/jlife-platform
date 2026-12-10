@@ -13,6 +13,25 @@
 
 defined( 'ABSPATH' ) || exit;
 
+const JLIFE_CHALLENGES_GROUP_CACHE_CONTROL = 'private, no-store, no-cache, must-revalidate, max-age=0';
+
+add_filter( 'wp_headers', 'jlife_challenges_group_headers', 10, 2 );
+
+/**
+ * Keep the actual My Group route private, including redirects and denied views.
+ *
+ * @param array $headers Response headers.
+ * @param WP    $request Current WordPress request.
+ * @return array
+ */
+function jlife_challenges_group_headers( $headers, WP $request ) {
+	if ( 'group' === ( $request->query_vars['jlife_screen'] ?? '' ) ) {
+		$headers['Cache-Control'] = JLIFE_CHALLENGES_GROUP_CACHE_CONTROL;
+		unset( $headers['ETag'], $headers['Last-Modified'] );
+	}
+	return $headers;
+}
+
 add_action( 'init', 'jlife_challenges_add_rewrites' );
 
 /**
@@ -64,6 +83,9 @@ function jlife_challenges_format_date( $ymd ) {
  */
 function jlife_challenges_send_page( $title, $body, $active = '', $script = '' ) {
 	nocache_headers();
+	if ( 'group' === $active ) {
+		header( 'Cache-Control: ' . JLIFE_CHALLENGES_GROUP_CACHE_CONTROL );
+	}
 	header( 'Content-Type: text/html; charset=utf-8' );
 	header( 'X-Robots-Tag: noindex, nofollow' );
 	echo jlife_challenges_page_html( $title, $body, $active, $script ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- built from escaped parts.
@@ -103,6 +125,7 @@ function jlife_challenges_page_html( $title, $body, $active = '', $script = '', 
 		'language' => 2,
 		'launcher' => 1,
 		'see-more' => 2,
+		'roster'   => 1,
 	);
 	if ( false !== strpos( $body, 'jl-launcher-hint' ) ) {
 		$script = array_merge( (array) $script, array( 'launcher' ) );
@@ -130,6 +153,13 @@ function jlife_challenges_page_html( $title, $body, $active = '', $script = '', 
 		$reader_css = (string) ob_get_clean();
 	}
 
+	// Likewise its listening script, enqueued only for audio testers (#289).
+	if ( wp_script_is( 'jlife-scripture-audio', 'enqueued' ) ) {
+		ob_start();
+		wp_print_scripts( 'jlife-scripture-audio' );
+		$scripts .= (string) ob_get_clean();
+	}
+
 	// A hook for per-screen layout (#314). The public page and screens with no nav item get none.
 	$body_class = ( ! $public && '' !== $active ) ? ' class="jl-screen-' . esc_attr( sanitize_html_class( $active ) ) . '"' : '';
 
@@ -137,7 +167,7 @@ function jlife_challenges_page_html( $title, $body, $active = '', $script = '', 
 		. '<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex, nofollow">'
 		. jlife_challenges_launcher_head_tags()
 		. '<title>' . esc_html( $title ) . '</title>'
-		. '<link rel="stylesheet" href="' . esc_url( $base . 'screens.css?v=40' ) . '">' // phpcs:ignore WordPress.WP.EnqueuedResources.NonEnqueuedStylesheet -- standalone page without wp_head.
+		. '<link rel="stylesheet" href="' . esc_url( $base . 'screens.css?v=44' ) . '">' // phpcs:ignore WordPress.WP.EnqueuedResources.NonEnqueuedStylesheet -- standalone page without wp_head.
 		. $reader_css
 		. ( $public ? '' : '<script>' . file_get_contents( dirname( __DIR__ ) . '/assets/busy.js' ) . '</script>' ) // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- a local file. Inline: ready before the first button and before the scripts that use it (#385).
 		. '</head><body' . $body_class . '>' . ( $public ? '' : '<nav class="jl-nav">' . $nav . '</nav>' ) . '<main>' . ( $public ? '' : jlife_challenges_practice_banner( get_current_user_id(), $active ) ) . $body . '</main>' . ( $public ? jlife_challenges_pilot_feedback_footer() : jlife_challenges_help_footer() ) . $dialog
@@ -482,8 +512,8 @@ function jlife_challenges_render_reader( $view ) {
 				return jlife_challenges_render_reading_language_links( (string) ( $view['reading']['url'] ?? '' ), $lang ) . $native;
 			}
 		} else {
-			// The viewer is the participant: these screens only ever show their own day.
-			$native = jlife_scripture_maybe_render_day( $day, get_current_user_id() );
+			// The viewer is the participant: these screens only ever show their own day, in this campaign.
+			$native = jlife_scripture_maybe_render_day( $day, get_current_user_id(), array( 'campaign' => (int) ( $view['campaign']['id'] ?? 0 ) ) );
 			if ( null !== $native ) {
 				return $native;
 			}
