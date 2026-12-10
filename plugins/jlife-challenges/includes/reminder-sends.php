@@ -500,6 +500,9 @@ function jlife_challenges_reminders_send_mail( $to, $message ) {
 	} finally {
 		remove_action( 'phpmailer_init', $alt, 5 );
 	}
+	if ( function_exists( 'jlife_mail_note_send' ) ) {
+		jlife_mail_note_send( $sent );
+	}
 	return true === $sent;
 }
 

@@ -104,7 +104,9 @@ function jlife_auth_send_staff_notice( $email, $payload = array() ) {
 			);
 		}
 	);
-	if ( ! wp_mail( $email, $subject, $body ) ) {
+	$sent                   = wp_mail( $email, $subject, $body );
+	jlife_mail_note_send( $sent );
+	if ( ! $sent ) {
 		error_log( 'jlife-auth: staff sign-in notice could not be sent.' ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- operational signal, no personal data.
 	}
 }

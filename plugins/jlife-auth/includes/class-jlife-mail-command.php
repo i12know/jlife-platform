@@ -25,10 +25,12 @@ class Jlife_Mail_Command {
 			$status['state'] = $verdict;
 		} else {
 			$status += array(
-				'provider'       => 'brevo',
-				'enabled_here'   => jlife_mail_is_enabled(),
-				'configured'     => jlife_mail_is_configured(),
-				'private_config' => defined( 'JLIFE_MAIL_CONFIG_LOADED' ) && JLIFE_MAIL_CONFIG_LOADED,
+				'provider'                 => 'brevo',
+				'enabled_here'             => jlife_mail_is_enabled(),
+				'configured'               => jlife_mail_is_configured(),
+				'private_config'           => defined( 'JLIFE_MAIL_CONFIG_LOADED' ) && JLIFE_MAIL_CONFIG_LOADED,
+				// True when FluentSMTP is still active and carrying mail although legacy is selected.
+				'fluentsmtp_still_sending' => jlife_mail_legacy_overridden(),
 			);
 		}
 		// "accepted" means wp_mail() returned success, not that an inbox received the message.

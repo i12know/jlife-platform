@@ -89,6 +89,19 @@ class Test_Mail_Transport_Assess extends WP_UnitTestCase {
 	}
 
 	/**
+	 * A connection with no provider has no FluentSMTP driver, so WordPress would use host PHP mail.
+	 */
+	public function test_connection_without_a_provider_is_not_a_route() {
+		$empty = array(
+			'connections' => array( 'k1' => array( 'provider_settings' => array() ) ),
+			'mappings'    => array(),
+			'misc'        => array(),
+		);
+		$this->assertSame( 'not_configured', jlife_mail_fluentsmtp_assess( $this->facts( array( 'settings' => $empty ) ) ) );
+		$this->assertSame( 'not_configured', jlife_mail_fluentsmtp_assess( $this->facts( array( 'settings' => $this->settings( array( 'provider' => '' ) ) ) ) ) );
+	}
+
+	/**
 	 * Fallback, extra connections, routing and simulation could deliver elsewhere or nowhere.
 	 */
 	public function test_alternate_delivery_is_refused() {
@@ -219,12 +232,34 @@ class Test_Mail_Transport_Guard extends WP_UnitTestCase {
 	public function test_ready_route_sends_once_and_records_status_only() {
 		$this->install_fluentsmtp();
 		$this->assertSame( 'ready', jlife_mail_verdict() );
-		$this->assertTrue( $this->send() );
+		$runs = 0;
+		add_filter(
+			'wp_mail',
+			static function ( $atts ) use ( &$runs ) {
+				++$runs;
+				return $atts;
+			}
+		);
+		$this->assertTrue( jlife_auth_send_code_mail( 'recipient@example.test', $this->code_message() ) );
 		$health = get_option( 'jlife_mail_health' );
 		$this->assertSame( 'accepted', $health['result'] );
 		$this->assertSame( array( 'result', 'at' ), array_keys( $health ) );
 		$this->assertCount( 1, $this->mailer->mock_sent );
+		$this->assertSame( 1, $runs, 'WordPress ran the send once; the guards do not send' );
 		$this->assertTrue( jlife_mail_delivery_ready() );
+	}
+
+	/**
+	 * A synthetic code email.
+	 *
+	 * @return array
+	 */
+	private function code_message() {
+		return array(
+			'subject' => 'Your code',
+			'html'    => '<p>Code 482913</p>',
+			'text'    => 'Code 482913 (plain text)',
+		);
 	}
 
 	/**
@@ -233,12 +268,46 @@ class Test_Mail_Transport_Guard extends WP_UnitTestCase {
 	public function test_failure_is_recorded_from_the_real_result() {
 		$this->install_fluentsmtp();
 		$this->use_mailer( new Jlife_Transport_Failing_Mailer( true ) );
-		$this->assertFalse( $this->send() );
+		$this->assertFalse( jlife_auth_send_code_mail( 'recipient@example.test', $this->code_message() ) );
 		do_action( 'wp_mail_succeeded', array() ); // FluentSMTP can fire this even though the provider did not accept the message.
 		$health = get_option( 'jlife_mail_health' );
 		$this->assertSame( 'send_failed', $health['result'] );
 		$this->assertStringNotContainsString( 'recipient@example.test', wp_json_encode( $health ) );
 		$this->assertStringNotContainsString( '482913', wp_json_encode( $health ) );
+		$this->assertTrue( jlife_mail_delivery_ready(), 'a failed send is not a configuration problem' );
+	}
+
+	/**
+	 * FluentSMTP simulates when its constant says so, even if the stored setting does not.
+	 */
+	public function test_simulate_constant_is_refused() {
+		define( 'FLUENTMAIL_SIMULATE_EMAILS', true );
+		$this->install_fluentsmtp();
+		$this->assertSame( 'simulated', jlife_mail_verdict() );
+		$this->assertFalse( jlife_auth_send_code_mail( 'recipient@example.test', $this->code_message() ) );
+		$this->assertSame( 'simulated', get_option( 'jlife_mail_health' )['reason'] );
+		$this->assertSame( array(), $this->mailer->mock_sent );
+	}
+
+	/**
+	 * Saving legacy while FluentSMTP still defines wp_mail() says so instead of reporting a rollback.
+	 */
+	public function test_legacy_rollback_is_reported_accurately() {
+		$this->install_fluentsmtp();
+		$this->assertTrue( jlife_mail_fluentsmtp_owns_wp_mail() );
+		$this->assertSame( 'saved_fluentsmtp_active', jlife_mail_save_selection( 'legacy' ) );
+		$this->assertTrue( jlife_mail_legacy_overridden() );
+		$this->assertStringContainsString( 'FluentSMTP is still active', jlife_mail_status_text() );
+		$this->assertSame( 'legacy', jlife_mail_verdict(), 'an independently configured mail plugin is left alone' );
+		$this->assertTrue( $this->send(), 'and still sends' );
+	}
+
+	/**
+	 * Without FluentSMTP the legacy rollback is a plain save.
+	 */
+	public function test_legacy_rollback_without_fluentsmtp_is_plain() {
+		$this->assertSame( 'saved', jlife_mail_save_selection( 'legacy' ) );
+		$this->assertFalse( jlife_mail_legacy_overridden() );
 	}
 
 	/**
@@ -362,6 +431,29 @@ class Test_Mail_Transport_Guard extends WP_UnitTestCase {
 	}
 
 	/**
+	 * A send started from a wp_mail_succeeded callback in a switched site is still refused.
+	 */
+	public function test_nested_switched_send_from_a_callback_is_refused() {
+		if ( ! is_multisite() ) {
+			$this->markTestSkipped( 'Also run this class with WP_MULTISITE=1.' );
+		}
+		$this->install_fluentsmtp();
+		$sibling = self::factory()->blog->create();
+		$nested  = null;
+		add_action(
+			'wp_mail_succeeded',
+			static function () use ( $sibling, &$nested ) {
+				switch_to_blog( $sibling );
+				$nested = wp_mail( 'other@example.test', 'Nested', 'Body' );
+				restore_current_blog();
+			}
+		);
+		$this->assertTrue( $this->send() );
+		$this->assertFalse( $nested, 'the nested switched send was refused' );
+		$this->assertCount( 1, $this->mailer->mock_sent );
+	}
+
+	/**
 	 * Installer blocked and capture modes still decide; an installer SMTP mode conflicts.
 	 */
 	public function test_installer_modes_are_preserved() {
@@ -429,6 +521,7 @@ class Test_Mail_Transport_Guard extends WP_UnitTestCase {
 		$legacy = json_decode( WP_CLI::$out[0], true );
 		$this->assertSame( 'legacy', $legacy['transport'] );
 		$this->assertArrayHasKey( 'configured', $legacy );
+		$this->assertFalse( $legacy['fluentsmtp_still_sending'] );
 
 		$this->install_fluentsmtp( array( 'provider' => 'default' ) );
 		$command->status();

@@ -146,10 +146,15 @@ function jlife_mail_fluentsmtp_connection_problem( $settings ) {
 			return 'multiple_connections';
 		}
 	}
-	if ( isset( $misc['simulate_emails'] ) && 'yes' === $misc['simulate_emails'] ) {
+	// FluentSMTP simulates when either the stored setting or the constant says so.
+	if ( ( isset( $misc['simulate_emails'] ) && 'yes' === $misc['simulate_emails'] ) || ( defined( 'FLUENTMAIL_SIMULATE_EMAILS' ) && FLUENTMAIL_SIMULATE_EMAILS ) ) {
 		return 'simulated';
 	}
+	// No provider means FluentSMTP has no driver and WordPress would fall back to host PHP mail.
 	$provider = $connections[ $key ]['provider_settings']['provider'] ?? '';
+	if ( ! is_string( $provider ) || '' === $provider ) {
+		return 'not_configured';
+	}
 	return 'default' === $provider ? 'php_mail' : '';
 }
 
@@ -174,6 +179,18 @@ function jlife_mail_fluentsmtp_assess( array $facts ) {
 	}
 	$problem = jlife_mail_fluentsmtp_connection_problem( $facts['settings'] ?? false );
 	return '' === $problem ? 'ready' : $problem;
+}
+
+/**
+ * Legacy is selected, but FluentSMTP still defines wp_mail(), so it still carries mail.
+ *
+ * This is left alone (an installation may rely on an independently configured
+ * mail plugin); it is only reported accurately. Deactivate FluentSMTP to roll back.
+ *
+ * @return bool
+ */
+function jlife_mail_legacy_overridden() {
+	return 'legacy' === jlife_mail_transport() && jlife_mail_fluentsmtp_owns_wp_mail();
 }
 
 /**
@@ -227,38 +244,38 @@ add_filter( 'pre_wp_mail', 'jlife_mail_guard_early', 0, 1 );
  * Last word, after every other pre_wp_mail callback.
  *
  * A later callback cannot clear a refusal or let an installer-managed message
- * fall through. When the FluentSMTP route is ready and nobody preempted, the
- * message is sent here so the real result of wp_mail() is known: FluentSMTP
- * fires wp_mail_succeeded even when the provider call did not succeed, so that
- * hook is not trusted.
+ * fall through. Otherwise the message proceeds untouched: WordPress sends it
+ * once, with these guards still registered. The send result is recorded where
+ * J-Life calls wp_mail() (jlife_mail_note_send()), because FluentSMTP fires
+ * wp_mail_succeeded even when the provider call did not succeed.
  *
- * @param null|bool $pre  Result so far.
- * @param array     $atts wp_mail() arguments.
+ * @param null|bool $pre Result so far.
  * @return null|bool
  */
-function jlife_mail_guard_final( $pre, $atts = array() ) {
+function jlife_mail_guard_final( $pre ) {
 	$verdict = jlife_mail_verdict();
 	if ( jlife_mail_verdict_blocks( $verdict ) || ( 'installer_managed' === $verdict && null === $pre ) ) {
 		return false;
 	}
-	if ( 'ready' !== $verdict || null !== $pre ) {
-		return $pre;
-	}
-	remove_filter( 'pre_wp_mail', 'jlife_mail_guard_early', 0 );
-	remove_filter( 'pre_wp_mail', 'jlife_mail_guard_final', PHP_INT_MAX );
-	try {
-		$sent = (bool) wp_mail( $atts['to'] ?? '', $atts['subject'] ?? '', $atts['message'] ?? '', $atts['headers'] ?? '', $atts['attachments'] ?? array(), $atts['embeds'] ?? array() );
-	} catch ( Throwable $error ) {
-		// Never log the exception: provider diagnostics can hold credentials or the body.
-		$sent = false;
-	} finally {
-		add_filter( 'pre_wp_mail', 'jlife_mail_guard_early', 0, 1 );
-		add_filter( 'pre_wp_mail', 'jlife_mail_guard_final', PHP_INT_MAX, 2 );
-	}
-	jlife_mail_record_result( $sent ? 'accepted' : 'send_failed' );
-	return $sent;
+	return $pre;
 }
-add_filter( 'pre_wp_mail', 'jlife_mail_guard_final', PHP_INT_MAX, 2 );
+add_filter( 'pre_wp_mail', 'jlife_mail_guard_final', PHP_INT_MAX, 1 );
+
+/**
+ * Record the real result of a J-Life wp_mail() call when the FluentSMTP route carried it.
+ *
+ * Called by the J-Life code that sends mail, with wp_mail()'s own return value.
+ * Refusals are already recorded by the guard, and the legacy route records
+ * its own results, so nothing is stored for them here.
+ *
+ * @param mixed $sent Return value of wp_mail().
+ * @return void
+ */
+function jlife_mail_note_send( $sent ) {
+	if ( 'fluentsmtp' === jlife_mail_transport() && 'ready' === jlife_mail_verdict() ) {
+		jlife_mail_record_result( true === $sent ? 'accepted' : 'send_failed' );
+	}
+}
 
 /**
  * Whether mail can go out on the selected route (what reminders and sign-in rely on).
@@ -301,7 +318,7 @@ function jlife_mail_reasons() {
  * Store the route choice.
  *
  * @param string $choice legacy|fluentsmtp.
- * @return string saved|bad_choice
+ * @return string saved|saved_fluentsmtp_active|bad_choice
  */
 function jlife_mail_save_selection( $choice ) {
 	if ( 'fluentsmtp' === $choice ) {
@@ -310,7 +327,7 @@ function jlife_mail_save_selection( $choice ) {
 	}
 	if ( 'legacy' === $choice ) {
 		delete_option( 'jlife_mail_transport' );
-		return 'saved';
+		return jlife_mail_fluentsmtp_owns_wp_mail() ? 'saved_fluentsmtp_active' : 'saved';
 	}
 	return 'bad_choice';
 }

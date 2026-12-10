@@ -42,6 +42,9 @@ add_action( 'admin_post_jlife_mail_transport', 'jlife_mail_admin_post' );
  */
 function jlife_mail_status_text() {
 	$verdict = jlife_mail_verdict();
+	if ( jlife_mail_legacy_overridden() ) {
+		return __( 'The existing route (legacy) is selected, but FluentSMTP is still active and is still sending this site\'s mail. Deactivate FluentSMTP to return to the existing route.', 'jlife-auth' );
+	}
 	if ( 'legacy' === $verdict ) {
 		return __( 'Using the existing route (legacy). Nothing has changed for this site.', 'jlife-auth' );
 	}
@@ -90,6 +93,9 @@ function jlife_mail_admin_page() {
 	echo '<div class="wrap"><h1>' . esc_html__( 'J-Life email', 'jlife-auth' ) . '</h1>';
 	if ( 'saved' === $result ) {
 		echo '<div class="notice notice-success"><p>' . esc_html__( 'Saved.', 'jlife-auth' ) . '</p></div>';
+	}
+	if ( 'saved_fluentsmtp_active' === $result ) {
+		echo '<div class="notice notice-warning"><p>' . esc_html__( 'Saved, but FluentSMTP is still active and still sends this site\'s mail until it is deactivated.', 'jlife-auth' ) . '</p></div>';
 	}
 	echo '<p>' . esc_html( jlife_mail_status_text() ) . '</p>';
 	$last = jlife_mail_last_attempt_text();

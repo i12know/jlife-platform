@@ -168,5 +168,7 @@ return array(
 		'The FluentSMTP connection is the host PHP mail option. Choose Brevo or SMTP.' => 'Kết nối FluentSMTP là tùy chọn PHP mail của máy chủ. Hãy chọn Brevo hoặc SMTP.',
 		'J-Life email: delivery is blocked. %s' => 'Email J-Life: việc gửi đang bị chặn. %s',
 		'J-Life email: the last sending attempt failed. Check the FluentSMTP connection and the provider delivery events.' => 'Email J-Life: lần gửi gần nhất đã thất bại. Hãy kiểm tra kết nối FluentSMTP và các sự kiện gửi thư của nhà cung cấp.',
+		'The existing route (legacy) is selected, but FluentSMTP is still active and is still sending this site\'s mail. Deactivate FluentSMTP to return to the existing route.' => 'Đã chọn đường gửi hiện có (cũ), nhưng FluentSMTP vẫn đang hoạt động và vẫn gửi thư của trang này. Hãy tắt FluentSMTP để quay lại đường gửi hiện có.',
+		'Saved, but FluentSMTP is still active and still sends this site\'s mail until it is deactivated.' => 'Đã lưu, nhưng FluentSMTP vẫn đang hoạt động và vẫn gửi thư của trang này cho đến khi bị tắt.',
 	),
 );

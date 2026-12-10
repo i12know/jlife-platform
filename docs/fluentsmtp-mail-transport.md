@@ -37,25 +37,27 @@ When FluentSMTP is selected, `pre_wp_mail` priority 0 and again at the last prio
 | FluentSMTP is active and is the code that defines `wp_mail()` | `plugin_inactive`, `wp_mail_not_owned` |
 | No other transport enabled: legacy Brevo constants, installer SMTP mode, WP Mail SMTP | `conflicting_transport` |
 | `FLUENTMAIL_LOG_OFF === true` | `log_not_off` |
-| One connection, no fallback, no per-address routing, not simulated, not the host PHP mail option | `not_configured`, `multiple_connections`, `simulated`, `php_mail` |
+| One connection that names a provider (a connection with none has no FluentSMTP driver, so WordPress would use host PHP mail), no fallback, no per-address routing, not the host PHP mail option; not simulated, by either the stored setting or the `FLUENTMAIL_SIMULATE_EMAILS` constant | `not_configured`, `multiple_connections`, `php_mail`, `simulated` |
 
 J-Life does **not** inspect credentials, sender, encryption or provider type; FluentSMTP and its Email Test own that.
 
-When the **legacy** route is selected but FluentSMTP defines `wp_mail()` and a legacy transport is enabled, the message is refused (`conflicting_transport`): the legacy route re-enters `wp_mail()`, so FluentSMTP would otherwise carry it instead of the route that was chosen. Installations without FluentSMTP are unaffected.
+When the **legacy** route is selected but FluentSMTP defines `wp_mail()` and a legacy J-Life transport (Brevo constants or installer smtp) is enabled, the message is refused (`conflicting_transport`): the legacy route re-enters `wp_mail()`, so FluentSMTP would otherwise carry it instead of the route that was chosen. Installations without FluentSMTP are unaffected.
+
+When legacy is selected and no J-Life legacy transport is enabled, but FluentSMTP still defines `wp_mail()`, J-Life does not interfere (an installation may rely on an independently configured mail plugin). It reports the state instead: saving legacy says FluentSMTP is still active and still sending, the settings page and `wp jlife mail status` (`fluentsmtp_still_sending`) say the same, and the way back is to deactivate FluentSMTP.
 
 The installer's **blocked** and **capture** modes still decide first (the guard defers and refuses if nobody answers). The installer's **smtp** mode is a conflicting transport until #331 adds a delegated mode.
 
 ## What is reported
 
 - `jlife_mail_health` holds a result (`accepted`, `send_failed`, `blocked`), an allowlisted reason code, and a time. It never holds a credential, recipient, body or provider error.
-- When FluentSMTP is ready and nobody else answered, J-Life performs the send and records `wp_mail()`'s **real return value**. FluentSMTP's `wp_mail_succeeded` action is deliberately not used: it fires even when the provider call did not succeed. `accepted` means the email service accepted the message, not that an inbox received it.
+- The guards only refuse; they never send. WordPress runs the one original `wp_mail()` with the guards still registered, so a send started from a callback inside a switched site is refused too. The result is recorded where J-Life calls `wp_mail()` (sign-in codes, the staff notice, reminders), from its **real return value**. FluentSMTP's `wp_mail_succeeded` action is deliberately not used: it fires even when the provider call did not succeed. `accepted` means the email service accepted the message, not that an inbox received it.
 - Settings → J-Life email shows the state and the last attempt in those words. `wp jlife mail status` prints the selected route and its state (`ready`, `state`), not Brevo facts, when FluentSMTP is selected; `wp jlife mail probe` (a Brevo TLS check) says it is not applicable then.
 
 ## Reminders
 
 - Reminder mail state is `configuration_missing` only when the selected route is not ready. Going **Live** needs a ready route (legacy Brevo keeps its existing behaviour); there is no extra confirmation step.
 - The 300-a-day cap is the Brevo free-plan default and applies only to the legacy route; with FluentSMTP no limit is assumed (the `jlife_challenges_reminder_daily_limit` filter can set one).
-- Recipients are normal participants: no allowlist, expiry or approval step. Unsubscribe and Reply-To are standard headers passed to `wp_mail()` and are not altered; the HTML code email keeps its plain-text alternative.
+- Recipients are normal participants: no allowlist, expiry or approval step. Unsubscribe and Reply-To are standard headers passed to `wp_mail()` and are not altered; the HTML code email keeps its plain-text alternative on SMTP connections. **Limit:** FluentSMTP's Brevo API driver sends `textContent` only for a `multipart/alternative` or `text/plain` message, so J-Life's HTML emails (which carry the plain-text part as PHPMailer's `AltBody`) reach Brevo as HTML only. This is FluentSMTP's native behaviour and is accepted; there is no J-Life adapter. Use an SMTP connection if a plain-text part is required.
 
 ## For #331 (installer packaging, separate change)
 
