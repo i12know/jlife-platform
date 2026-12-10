@@ -19,6 +19,8 @@
 defined( 'ABSPATH' ) || exit;
 
 require_once __DIR__ . '/includes/mail.php';
+require_once __DIR__ . '/includes/mail-transport.php';
+require_once __DIR__ . '/includes/mail-transport-admin.php';
 require_once __DIR__ . '/includes/eligibility.php';
 require_once __DIR__ . '/includes/codes.php';
 require_once __DIR__ . '/includes/accounts.php';

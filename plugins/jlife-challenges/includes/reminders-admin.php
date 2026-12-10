@@ -29,7 +29,8 @@ const JLIFE_CHALLENGES_REMINDERS_WHO_ACTION   = 'jlife_reminders_who';
 const JLIFE_CHALLENGES_REMINDERS_WHO_PER_PAGE = 50;
 
 /**
- * Brevo's free plan sends at most this many emails a day.
+ * Default daily cap, matching Brevo's free plan. It applies only to the legacy Brevo route;
+ * see jlife_challenges_reminders_daily_limit().
  */
 const JLIFE_CHALLENGES_REMINDER_DAILY_LIMIT = 300;
 
@@ -54,13 +55,27 @@ function jlife_challenges_reminders_admin_url() {
 }
 
 /**
- * Whether this site's mail goes through Brevo. Live needs it: only the Brevo
- * (SMTP) path keeps the one-click List-Unsubscribe header intact (#129).
+ * Emails a day this site is expected to send. 0 means no limit is assumed.
+ *
+ * The Brevo free-plan figure applies only to the legacy Brevo route; with FluentSMTP
+ * the provider's own quota is unknown, so none is assumed.
+ *
+ * @return int
+ */
+function jlife_challenges_reminders_daily_limit() {
+	$limit = function_exists( 'jlife_mail_transport' ) && 'fluentsmtp' === jlife_mail_transport() ? 0 : JLIFE_CHALLENGES_REMINDER_DAILY_LIMIT;
+	return max( 0, (int) apply_filters( 'jlife_challenges_reminder_daily_limit', $limit ) );
+}
+
+/**
+ * Whether the selected mail route is set up for reminders going Live: the legacy Brevo
+ * route (it keeps the one-click List-Unsubscribe header intact, #129), or a ready
+ * FluentSMTP route. The name is historical.
  *
  * @return bool
  */
 function jlife_challenges_reminders_brevo_enabled() {
-	$on = function_exists( 'jlife_mail_is_enabled' ) && jlife_mail_is_enabled();
+	$on = function_exists( 'jlife_mail_delivery_ready' ) ? jlife_mail_delivery_ready() : ( function_exists( 'jlife_mail_is_enabled' ) && jlife_mail_is_enabled() );
 	return (bool) apply_filters( 'jlife_challenges_reminder_brevo_enabled', $on );
 }
 
@@ -91,7 +106,7 @@ function jlife_challenges_reminders_action_links( $links ) {
  * Problems an admin should know about before (or while) sending. Pure: every
  * input is passed in.
  *
- * @param array $in Inputs: mode, next_run (0 = not scheduled), now (Unix time), mail_state, brevo_enabled (bool), test_addresses (count), recipients (opted in, all active campaigns).
+ * @param array $in Inputs: mode, next_run (0 = not scheduled), now (Unix time), mail_state, brevo_enabled (bool), test_addresses (count), recipients (opted in, all active campaigns), optional daily_limit (0 = none).
  * @return string[] Codes: cron_unscheduled, cron_stale, mail_unconfigured, brevo_disabled, test_no_addresses, over_daily_limit.
  */
 function jlife_challenges_reminders_health( array $in ) {
@@ -111,7 +126,8 @@ function jlife_challenges_reminders_health( array $in ) {
 	if ( 'test' === $in['mode'] && (int) $in['test_addresses'] < 1 ) {
 		$out[] = 'test_no_addresses';
 	}
-	if ( (int) $in['recipients'] > JLIFE_CHALLENGES_REMINDER_DAILY_LIMIT ) {
+	$limit = isset( $in['daily_limit'] ) ? (int) $in['daily_limit'] : JLIFE_CHALLENGES_REMINDER_DAILY_LIMIT;
+	if ( $limit > 0 && (int) $in['recipients'] > $limit ) {
 		$out[] = 'over_daily_limit';
 	}
 	return $out;
@@ -134,6 +150,7 @@ function jlife_challenges_reminders_admin_overview() {
 		'recipients'     => $recipients,
 		'mail_state'     => jlife_challenges_reminder_mail_state(),
 		'brevo_enabled'  => jlife_challenges_reminders_brevo_enabled(),
+		'daily_limit'    => jlife_challenges_reminders_daily_limit(),
 		'test_addresses' => count( jlife_challenges_reminder_test_recipients() ),
 		'next_run'       => (int) wp_next_scheduled( JLIFE_CHALLENGES_REMINDERS_HOOK ),
 	);
@@ -228,14 +245,14 @@ function jlife_challenges_reminders_warning_text( $code, array $o ) {
 		case 'cron_stale':
 			return __( 'The reminder check has not run for more than 15 minutes. Make sure the server cron job that runs WP-Cron every 5 minutes is working.', 'jlife-challenges' );
 		case 'mail_unconfigured':
-			return __( 'Brevo is turned on but its private settings are incomplete, so reminders cannot be sent.', 'jlife-challenges' );
+			return __( 'The email route is not ready (its settings are incomplete or blocked), so reminders cannot be sent. See Settings, J-Life email.', 'jlife-challenges' );
 		case 'brevo_disabled':
-			return __( 'Brevo is not turned on for this site. The one-click unsubscribe header is only added when mail goes through Brevo, so do not go live yet.', 'jlife-challenges' );
+			return __( 'Email delivery is not set up for reminders. Use Brevo through the existing route, or select FluentSMTP and make it ready under Settings, J-Life email, so the one-click unsubscribe header is kept. Do not go live yet.', 'jlife-challenges' );
 		case 'test_no_addresses':
 			return __( 'Test mode is selected but no test addresses are set up (JLIFE_REMINDER_TEST_RECIPIENTS is empty), so nobody will be emailed.', 'jlife-challenges' );
 		case 'over_daily_limit':
-			/* translators: 1: number of recipients, 2: Brevo's daily limit. */
-			return sprintf( __( '%1$d people have asked for reminders, more than the %2$d emails a day on Brevo\'s free plan. Some emails would not be sent.', 'jlife-challenges' ), (int) $o['recipients'], JLIFE_CHALLENGES_REMINDER_DAILY_LIMIT );
+			/* translators: 1: number of recipients, 2: this site's daily email limit. */
+			return sprintf( __( '%1$d people have asked for reminders, more than the %2$d emails a day this site is set to send. Some emails would not be sent.', 'jlife-challenges' ), (int) $o['recipients'], jlife_challenges_reminders_daily_limit() );
 	}
 	return '';
 }
@@ -524,7 +541,7 @@ function jlife_challenges_reminders_admin_notice( $code ) {
 	$errors = array(
 		'bad_mode'       => __( 'That mode is not available.', 'jlife-challenges' ),
 		'mail_not_ok'    => __( 'Live was not turned on: the mail settings are not ready. Fix the warning on this page first.', 'jlife-challenges' ),
-		'brevo_off'      => __( 'Live was not turned on: Brevo is not turned on for this site.', 'jlife-challenges' ),
+		'brevo_off'      => __( 'Live was not turned on: email delivery is not set up for reminders.', 'jlife-challenges' ),
 		'confirm_needed' => __( 'Live was not turned on: tick the box to confirm first.', 'jlife-challenges' ),
 	);
 	return isset( $errors[ $code ] ) ? '<div class="notice notice-error"><p>' . esc_html( $errors[ $code ] ) . '</p></div>' : '';

@@ -436,6 +436,21 @@ class Test_Reminders_Admin extends Jlife_Challenges_TestCase {
 		$this->assertSame( array(), jlife_challenges_reminders_health( $test_ok + $good ), 'test mode with addresses is fine' );
 		$this->assertSame( array(), jlife_challenges_reminders_health( array( 'recipients' => 300 ) + $good ), '300 is within the limit' );
 		$this->assertSame( array( 'over_daily_limit' ), jlife_challenges_reminders_health( array( 'recipients' => 301 ) + $good ) );
+		$this->assertSame( array(), jlife_challenges_reminders_health( array( 'recipients' => 5000, 'daily_limit' => 0 ) + $good ), '0 means no limit is assumed (non-Brevo providers)' ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- compact test data.
+		$this->assertSame( array( 'over_daily_limit' ), jlife_challenges_reminders_health( array( 'recipients' => 51, 'daily_limit' => 50 ) + $good ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- compact test data.
+	}
+
+	/**
+	 * The Brevo free-plan limit is only the default for the legacy route; a site can set its own.
+	 */
+	public function test_daily_limit_defaults_and_overrides() {
+		$this->assertSame( JLIFE_CHALLENGES_REMINDER_DAILY_LIMIT, jlife_challenges_reminders_daily_limit() );
+		add_filter( 'jlife_challenges_reminder_daily_limit', static fn() => 2000 );
+		$this->assertSame( 2000, jlife_challenges_reminders_daily_limit() );
+		remove_all_filters( 'jlife_challenges_reminder_daily_limit' );
+		add_filter( 'jlife_challenges_reminder_daily_limit', static fn() => -5 );
+		$this->assertSame( 0, jlife_challenges_reminders_daily_limit(), 'never negative' );
+		remove_all_filters( 'jlife_challenges_reminder_daily_limit' );
 	}
 
 	/**
@@ -446,9 +461,9 @@ class Test_Reminders_Admin extends Jlife_Challenges_TestCase {
 		$this->brevo      = false;
 		update_option( 'jlife_reminders_mode', 'test' );
 		$html = jlife_challenges_reminders_admin_html( jlife_challenges_reminders_admin_overview() );
-		$this->assertStringContainsString( 'private settings are incomplete', $html );
+		$this->assertStringContainsString( 'email route is not ready', $html );
 		$this->assertStringContainsString( 'JLIFE_REMINDER_TEST_RECIPIENTS is empty', $html );
-		$this->assertStringContainsString( 'Brevo is not turned on for this site', $html );
+		$this->assertStringContainsString( 'Email delivery is not set up for reminders', $html );
 		$this->assertStringNotContainsString( 'No problems found', $html );
 	}
 

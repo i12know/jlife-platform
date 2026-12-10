@@ -42,25 +42,34 @@ function jlife_mail_is_configured() {
  * Store only an allowlisted operational result; never a recipient, body or error.
  *
  * "accepted" means wp_mail succeeded, not that an inbox received the message.
+ * "blocked" carries an allowlisted reason code from jlife_mail_reasons().
  *
- * @param string $result accepted|configuration_missing|send_failed.
+ * @param string $result accepted|configuration_missing|send_failed|blocked.
+ * @param string $reason Reason code, only with "blocked".
  * @return void
  */
-function jlife_mail_record_result( $result ) {
-	if ( ! in_array( $result, array( 'accepted', 'configuration_missing', 'send_failed' ), true ) ) {
+function jlife_mail_record_result( $result, $reason = '' ) {
+	if ( ! in_array( $result, array( 'accepted', 'configuration_missing', 'send_failed', 'blocked' ), true ) ) {
 		return;
 	}
-	update_option(
-		'jlife_mail_health',
-		array(
-			'result' => $result,
-			'at'     => gmdate( 'c' ),
-		),
-		false
+	$health = array(
+		'result' => $result,
+		'at'     => gmdate( 'c' ),
 	);
-	if ( 'accepted' !== $result ) {
-		error_log( 'jlife-mail: ' . $result ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- allowlisted operational status only.
+	if ( 'blocked' === $result ) {
+		if ( ! function_exists( 'jlife_mail_reasons' ) || ! array_key_exists( $reason, jlife_mail_reasons() ) ) {
+			return;
+		}
+		$health['reason'] = $reason;
 	}
+	if ( 'accepted' !== $result ) {
+		error_log( 'jlife-mail: ' . $result . ( '' !== $reason ? ' ' . $reason : '' ) ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- allowlisted operational status only.
+	}
+	// A switched-in site must not receive this site's status.
+	if ( function_exists( 'ms_is_switched' ) && ms_is_switched() ) {
+		return;
+	}
+	update_option( 'jlife_mail_health', $health, false );
 }
 
 /**
@@ -157,10 +166,29 @@ add_filter( 'jlife_auth_email_site_name', 'jlife_mail_subject_name' );
  * @return void
  */
 function jlife_mail_admin_notice() {
-	if ( ! current_user_can( 'manage_options' ) || ! jlife_mail_is_enabled() ) {
+	if ( ! current_user_can( 'manage_options' ) ) {
 		return;
 	}
 	$health = get_option( 'jlife_mail_health', array() );
+	if ( 'fluentsmtp' === jlife_mail_transport() ) {
+		$verdict = jlife_mail_verdict();
+		$reasons = jlife_mail_reasons();
+		if ( ! jlife_mail_verdict_blocks( $verdict ) && 'send_failed' !== ( $health['result'] ?? '' ) ) {
+			return;
+		}
+		$message = jlife_mail_verdict_blocks( $verdict )
+			? sprintf(
+				/* translators: %s: why email delivery is blocked. */
+				__( 'J-Life email: delivery is blocked. %s', 'jlife-auth' ),
+				$reasons[ $verdict ] ?? ''
+			)
+			: __( 'J-Life email: the last sending attempt failed. Check the FluentSMTP connection and the provider delivery events.', 'jlife-auth' );
+		echo '<div class="notice notice-error"><p>' . esc_html( $message ) . '</p></div>';
+		return;
+	}
+	if ( ! jlife_mail_is_enabled() ) {
+		return;
+	}
 	if ( ! jlife_mail_is_configured() ) {
 		$message = __( 'J-Life email: Brevo is enabled but its private configuration is incomplete. Email delivery is blocked.', 'jlife-auth' );
 	} elseif ( in_array( $health['result'] ?? '', array( 'configuration_missing', 'send_failed' ), true ) ) {

@@ -481,7 +481,9 @@ function jlife_auth_send_code_mail( $email, $message ) {
 	};
 	add_action( 'phpmailer_init', $alt, 5 );
 	try {
-		return wp_mail( $email, $message['subject'], $message['html'], array( 'Content-Type: text/html; charset=UTF-8' ) );
+		$sent = wp_mail( $email, $message['subject'], $message['html'], array( 'Content-Type: text/html; charset=UTF-8' ) );
+		jlife_mail_note_send( $sent );
+		return $sent;
 	} finally {
 		remove_action( 'phpmailer_init', $alt, 5 );
 	}

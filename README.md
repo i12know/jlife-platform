@@ -22,6 +22,7 @@ This repository is starting as a planning and prototype space. The first source 
 - [Browser QA Work Records](docs/browser-qa.md) — location and handling of local reports, handoffs and screenshots outside the Git checkout
 - [Invitation key runbook](docs/invite-key.md) — `JLIFE_INVITE_KEY` for shareable group invite codes (#330): provisioning, backup apart from DB dumps, loss, restore, rotation
 - [Portable LATOC installer](docs/portable-latoc-installer.md) — bounded fresh Multisite profile, private configuration, recovery, matched scratch restore and the explicit guarded upgrade
+- [FluentSMTP mail transport](docs/fluentsmtp-mail-transport.md) — optional provider-neutral route for sign-in, invitation and reminder email (#200): pinned plugin, required settings, fail-closed checks
 - [Deploy LATOC QA runbook](docs/latoc-qa-deploy.md) — manual QA deployment of an exact reviewed `latoc-ux`/`main` commit, recovery handoff, `latoc-ux` → `main` promotion
 - [Integration Boundaries](docs/integration-boundaries.md) — data ownership and sync rules across ChMeetings, Disciple.Tools, and the study surface
 - [Framework Direction](docs/framework-direction.md) — provisional direction (2026-11-20) from the LATOC pilot to reusable J-Life: two frameworks, one-site Multisite per ministry pending a comparison test, account vs enrollment vs Disciple.Tools contact, D9 hosting decision, future ADRs 0002–0004
