@@ -389,6 +389,47 @@ dwp_cli plugin activate fluent-smtp --quiet
 installer verify --config="$DCFG"
 pass "delegated installation verifies again after restoring per-site activation"
 
+# Positive handoff (#413): with the FluentSMTP route selected and ready, delegated mode hands the installer's
+# validated message to FluentSMTP exactly once. The provider is mocked in-process: the pinned plugin's own Brevo
+# driver runs, but every HTTP request is answered by pre_http_request before any connection is opened, and the
+# only key is a synthetic constant. Nothing reaches a network, PHPMailer or PHP mail().
+dwp_cli option update jlife_mail_transport fluentsmtp --quiet
+dwp_cli option update fluentmail-settings --format=json --quiet '{"connections":{"ci-mock":{"title":"CI mock","provider_settings":{"provider":"sendinblue","sender_name":"Synthetic","sender_email":"sender@example.test","force_from_name":"no","force_from_email":"yes","return_path":"yes","key_store":"wp_config","api_key":""}}},"mappings":{"sender@example.test":"ci-mock"},"misc":{"default_connection":"ci-mock","fallback_connection":"","simulate_emails":"no","log_emails":"no"}}'
+cat > "$W/delegated-handoff.php" <<'PHP'
+<?php
+// Synthetic, test-only key: the request carrying it is answered below and never leaves this process.
+define( 'FLUENTMAIL_SENDINBLUE_API_KEY', 'synthetic-ci-not-a-key' );
+$seen = array( 'provider' => 0, 'other_http' => 0, 'phpmailer' => 0, 'to' => '', 'key' => '' );
+add_filter( 'pre_http_request', function ( $pre, $args, $url ) use ( &$seen ) {
+	if ( 'https://api.brevo.com/v3/smtp/email' !== $url ) {
+		++$seen['other_http'];
+		return new WP_Error( 'ci_blocked', 'unexpected outbound request' );
+	}
+	++$seen['provider'];
+	$body        = json_decode( (string) $args['body'], true );
+	$seen['to']  = (string) ( $body['to'][0]['email'] ?? '' );
+	$seen['key'] = (string) ( $args['headers']['Api-Key'] ?? '' );
+	return array( 'headers' => array(), 'body' => '{"messageId":"<ci-mock@example.test>"}', 'response' => array( 'code' => 201, 'message' => 'Created' ), 'cookies' => array(), 'filename' => null );
+}, PHP_INT_MAX, 3 );
+add_action( 'phpmailer_init', function () use ( &$seen ) { ++$seen['phpmailer']; } );
+$verdict = jlife_mail_verdict();
+$sent    = wp_mail( 'tester@example.test', 'CI handoff', 'Synthetic body.' );
+echo wp_json_encode( array( 'verdict' => $verdict, 'sent' => $sent ) + $seen ), "\n";
+PHP
+OUT="$(dwp_cli eval-file "$W/delegated-handoff.php" | tail -n 1)"
+[ "$(jq -r '.verdict' <<<"$OUT")" = ready ] || fail "FluentSMTP route not ready for the positive handoff: $OUT"
+[ "$(jq -r '.sent' <<<"$OUT")" = true ] || fail "delegated mode did not hand a ready message to FluentSMTP: $OUT"
+[ "$(jq -r '.provider' <<<"$OUT")" = 1 ] || fail "FluentSMTP handoff count is not exactly one: $OUT"
+[ "$(jq -r '.other_http' <<<"$OUT")" = 0 ] && [ "$(jq -r '.phpmailer' <<<"$OUT")" = 0 ] || fail "a send left the mocked provider: $OUT"
+[ "$(jq -r '.to' <<<"$OUT")" = tester@example.test ] && [ "$(jq -r '.key' <<<"$OUT")" = synthetic-ci-not-a-key ] || fail "mocked provider saw the wrong recipient or key: $OUT"
+pass "delegated mode hands one message to FluentSMTP's driver (mocked provider, synthetic key, no real send)"
+dmail "{\"site_url\":\"$DURL\",\"mode\":\"delegated\",\"recipient_policy\":\"allowlist\",\"approved_recipients\":[\"approved@example.test\"]}"
+OUT="$(dwp_cli eval-file "$W/delegated-handoff.php" | tail -n 1)"
+[ "$(jq -r '.sent' <<<"$OUT")" = false ] && [ "$(jq -r '.provider' <<<"$OUT")" = 0 ] && [ "$(jq -r '.other_http' <<<"$OUT")" = 0 ] || fail "a recipient outside the allowlist reached FluentSMTP: $OUT"
+pass "with the route ready, a recipient outside the allowlist still never reaches FluentSMTP"
+installer verify --config="$DCFG"
+pass "delegated installation verifies with the FluentSMTP route selected and ready"
+
 [ "$PRODUCTION_BEFORE" = "$(find "$W/production-root" -type f -exec sha256sum {} + | sort)" ] || fail "decoy live root changed"
 [ "$(mysql -uroot -proot -h127.0.0.1 -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='latoc_production'" 2>/dev/null)" = 0 ] || fail "decoy live database changed"
 pass "decoy live document root and database untouched"
