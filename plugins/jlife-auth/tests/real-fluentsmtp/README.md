@@ -10,28 +10,33 @@ It is a PHPUnit harness, **not** a live site: it never installs FluentSMTP into 
 - Brevo's HTTP API is mocked in-process. Any other HTTP request is refused.
 - PHPMailer is neutralised (`sendmail` at `/bin/false`) before it could use PHP mail or a socket. One test proves both blocks.
 - The ZIP is never committed. `fetch-fluentsmtp.js` checks its SHA-256 and deletes a file that does not match.
+- **Fail closed:** `pinned-release.json` pins both the ZIP hash and a hash of every extracted file. The fetcher deletes the extraction on any mismatch, and `bootstrap.php` re-hashes the extraction before it requires any plugin code, so a missing, stale, hand-edited or extended copy stops the run with a clear message. The pinned plugin is the only thing that can run.
+
+## Prerequisites
+
+- Docker running, Node 18+ (the fetcher uses the built-in `fetch`), and the repository's usual wp-env setup (`npm ci` at the root).
+- A host extractor: `unzip`, or a `tar` that reads ZIP files (bsdtar: Windows 10+ and macOS; GNU tar cannot).
+- Composer dependencies in both plugin directories (below).
 
 ## Run
 
-From the repository root, with Docker running:
+From the repository root. Each step must succeed before the next; the `&&` chain stops at the first failure, and nothing runs against an unverified plugin.
 
 ```
 npm ci
-node plugins/jlife-auth/tests/real-fluentsmtp/fetch-fluentsmtp.js
-npx wp-env start
-node bin/ensure-wp-tests.js
-npx wp-env run tests-cli --env-cwd=wp-content/plugins/jlife-auth env WP_MULTISITE=1 vendor/bin/phpunit -c tests/real-fluentsmtp/phpunit.xml --testdox
+(cd plugins/jlife-auth && composer install) && (cd plugins/jlife-challenges && composer install)
+node plugins/jlife-auth/tests/real-fluentsmtp/fetch-fluentsmtp.js && npx wp-env start && node bin/ensure-wp-tests.js && npx wp-env run tests-cli --env-cwd=wp-content/plugins/jlife-auth env WP_MULTISITE=1 vendor/bin/phpunit -c tests/real-fluentsmtp/phpunit.xml --testdox
 ```
 
-Offline: download `https://downloads.wordpress.org/plugin/fluent-smtp.2.5.0.zip` yourself and pass it with `--zip <file>`; it is still hash-checked.
+(Without a local Composer, the two installs can use the `composer:2` image with `--ignore-platform-reqs`.)
 
-`composer install` in `plugins/jlife-auth` and `plugins/jlife-challenges` is needed once, as for the normal suite.
+Offline: download `https://downloads.wordpress.org/plugin/fluent-smtp.2.5.0.zip` yourself and pass it with `--zip <file>`; it is still hash-checked.
 
 Without `WP_MULTISITE=1` the nested-blog-switch test is skipped and the other eight still run.
 
 ## Expected result
 
-`OK (9 tests, 28 assertions)` at the commit that added this folder (multisite run). Each test runs in its own process because some set runtime constants.
+`OK (9 tests, 28 assertions)` (multisite run). Each test runs in its own process because some set runtime constants, and each process re-verifies the ~900 extracted files before loading anything, so the run takes several minutes (about 5 on Docker Desktop for Windows).
 
 | Test | What it guards |
 |---|---|
@@ -45,9 +50,11 @@ Without `WP_MULTISITE=1` the nested-blog-switch test is skipped and the other ei
 | legacy selected while FluentSMTP is active | save result `saved_fluentsmtp_active` and honest status text |
 | real results recorded at the call site | Brevo 201 is `accepted`; a 400 is `send_failed` |
 
+If the run stops with "Refusing to run: the FluentSMTP extraction is missing, stale or modified", run the fetch step again; if that also fails, do not work around it.
+
 ## Changing the pinned version
 
-Change `VERSION` and `SHA256` in `fetch-fluentsmtp.js` and the path in `bootstrap.php`, then update `docs/fluentsmtp-mail-transport.md` and `THIRD_PARTY_NOTICES.md` in the same pull request, and re-run.
+In one pull request: update `pinned-release.json` (`version`, `zip_sha256`, and `tree_sha256`, which `node fetch-fluentsmtp.js --print-tree-hash` prints for a fresh, ZIP-verified extraction), then `docs/fluentsmtp-mail-transport.md` and `THIRD_PARTY_NOTICES.md`, and re-run.
 
 ## Not covered
 
