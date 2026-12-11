@@ -399,7 +399,7 @@ cat > "$W/delegated-handoff.php" <<'PHP'
 <?php
 // Synthetic, test-only key: the request carrying it is answered below and never leaves this process.
 define( 'FLUENTMAIL_SENDINBLUE_API_KEY', 'synthetic-ci-not-a-key' );
-$seen = array( 'provider' => 0, 'other_http' => 0, 'phpmailer' => 0, 'to' => '', 'key' => '' );
+$seen = array( 'provider' => 0, 'other_http' => 0, 'mailer_sends' => 0, 'smtp_connects' => 0, 'counted_mailer' => 0, 'to' => '', 'key' => '' );
 add_filter( 'pre_http_request', function ( $pre, $args, $url ) use ( &$seen ) {
 	if ( 'https://api.brevo.com/v3/smtp/email' !== $url ) {
 		++$seen['other_http'];
@@ -411,10 +411,22 @@ add_filter( 'pre_http_request', function ( $pre, $args, $url ) use ( &$seen ) {
 	$seen['key'] = (string) ( $args['headers']['Api-Key'] ?? '' );
 	return array( 'headers' => array(), 'body' => '{"messageId":"<ci-mock@example.test>"}', 'response' => array( 'code' => 201, 'message' => 'Created' ), 'cookies' => array(), 'filename' => null );
 }, PHP_INT_MAX, 3 );
-// FluentSMTP composes every message in a PHPMailer object even when its driver sends over HTTP, so building one
-// is expected. Route it to SMTP through a trap that counts connection attempts and never connects: any
-// PHPMailer send would be counted here and refused, so zero means FluentSMTP's driver carried the message.
+// FluentSMTP composes every message in the global PHPMailer even when its driver sends over HTTP, and reuses that
+// global when it is already a PHPMailer. Seed it with a subclass that counts and refuses at PHPMailer's delivery
+// boundary (send() and postSend()), before any transport is chosen, so zero means no PHPMailer delivery began.
+require_once ABSPATH . WPINC . '/PHPMailer/PHPMailer.php';
+require_once ABSPATH . WPINC . '/PHPMailer/SMTP.php';
+require_once ABSPATH . WPINC . '/PHPMailer/Exception.php';
+$GLOBALS['phpmailer'] = new class( $seen ) extends PHPMailer\PHPMailer\PHPMailer {
+	private $seen;
+	public function __construct( array &$seen ) { parent::__construct( true ); $this->seen = &$seen; }
+	public function send() { ++$this->seen['mailer_sends']; return false; }
+	public function postSend() { ++$this->seen['mailer_sends']; return false; }
+	public function countsSends() { return true; }
+};
+// Backstop: should a delivery still get past that boundary, route it to an SMTP trap that counts and never connects.
 add_action( 'phpmailer_init', function ( $mailer ) use ( &$seen ) {
+	$seen['counted_mailer'] = method_exists( $mailer, 'countsSends' ) ? 1 : 0;
 	$mailer->isSMTP();
 	$mailer->Host        = '127.0.0.1';
 	$mailer->Port        = 9;
@@ -422,7 +434,7 @@ add_action( 'phpmailer_init', function ( $mailer ) use ( &$seen ) {
 	$mailer->setSMTPInstance( new class( $seen ) extends PHPMailer\PHPMailer\SMTP {
 		private $seen;
 		public function __construct( array &$seen ) { $this->seen = &$seen; }
-		public function connect( $host, $port = null, $timeout = 30, $options = array() ) { ++$this->seen['phpmailer']; return false; }
+		public function connect( $host, $port = null, $timeout = 30, $options = array() ) { ++$this->seen['smtp_connects']; return false; }
 	} );
 } );
 $verdict = jlife_mail_verdict();
@@ -433,13 +445,16 @@ OUT="$(dwp_cli eval-file "$W/delegated-handoff.php" | tail -n 1)"
 [ "$(jq -r '.verdict' <<<"$OUT")" = ready ] || fail "FluentSMTP route not ready for the positive handoff: $OUT"
 [ "$(jq -r '.sent' <<<"$OUT")" = true ] || fail "delegated mode did not hand a ready message to FluentSMTP: $OUT"
 [ "$(jq -r '.provider' <<<"$OUT")" = 1 ] || fail "FluentSMTP handoff count is not exactly one: $OUT"
-[ "$(jq -r '.other_http' <<<"$OUT")" = 0 ] && [ "$(jq -r '.phpmailer' <<<"$OUT")" = 0 ] || fail "a send left the mocked provider: $OUT"
+[ "$(jq -r '.counted_mailer' <<<"$OUT")" = 1 ] || fail "FluentSMTP did not compose in the counting PHPMailer, so the send count proves nothing: $OUT"
+[ "$(jq -r '.other_http' <<<"$OUT")" = 0 ] && [ "$(jq -r '.mailer_sends' <<<"$OUT")" = 0 ] && [ "$(jq -r '.smtp_connects' <<<"$OUT")" = 0 ] || fail "a send left the mocked provider: $OUT"
 [ "$(jq -r '.to' <<<"$OUT")" = tester@example.test ] && [ "$(jq -r '.key' <<<"$OUT")" = synthetic-ci-not-a-key ] || fail "mocked provider saw the wrong recipient or key: $OUT"
 pass "delegated mode hands one message to FluentSMTP's driver (mocked provider, synthetic key, no real send)"
 dmail "{\"site_url\":\"$DURL\",\"mode\":\"delegated\",\"recipient_policy\":\"allowlist\",\"approved_recipients\":[\"approved@example.test\"]}"
 OUT="$(dwp_cli eval-file "$W/delegated-handoff.php" | tail -n 1)"
+[ "$(jq -r '.verdict' <<<"$OUT")" = ready ] || fail "FluentSMTP route not ready for the refusal check, so it proves nothing: $OUT"
 [ "$(jq -r '.sent' <<<"$OUT")" = false ] && [ "$(jq -r '.provider' <<<"$OUT")" = 0 ] && [ "$(jq -r '.other_http' <<<"$OUT")" = 0 ] || fail "a recipient outside the allowlist reached FluentSMTP: $OUT"
-pass "with the route ready, a recipient outside the allowlist still never reaches FluentSMTP"
+[ "$(jq -r '.mailer_sends' <<<"$OUT")" = 0 ] && [ "$(jq -r '.smtp_connects' <<<"$OUT")" = 0 ] || fail "a recipient outside the allowlist reached a PHPMailer delivery: $OUT"
+pass "with the route ready, a recipient outside the allowlist never reaches FluentSMTP or a PHPMailer delivery"
 installer verify --config="$DCFG"
 pass "delegated installation verifies with the FluentSMTP route selected and ready"
 
