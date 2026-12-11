@@ -8,9 +8,15 @@
  *    its path, so a modified, added, removed or stale file is detected).
  * bootstrap.php re-checks tree_sha256 on every test run and refuses to load the
  * plugin otherwise, so a stale or hand-edited extraction can never run as the
- * pinned release. Links are never followed: a linked cache folder, extraction
- * root or plugin folder is refused. On ANY failure (including an unreadable or
- * malformed pin file) every extraction under ./vendor/ is deleted.
+ * pinned release. Links are never followed. The fetcher REFUSES a linked cache
+ * folder (vendor/) and a linked, multiply linked or non-regular cached ZIP, before
+ * any cache I/O. A linked extraction root or plugin folder is instead unlinked and
+ * rebuilt from the verified ZIP (the link is removed, never its target), and
+ * bootstrap.php refuses such a link if one is ever found at test time. The ZIP is
+ * written only to a newly created temporary file and renamed into place, so an
+ * existing file (or an alias of one) is never overwritten. On ANY failure
+ * (including an unreadable or malformed pin file) every extraction under ./vendor/
+ * is deleted.
  *
  * The extraction goes under ./vendor/ (git-ignored; PHPCS skips it). The ZIP is
  * never committed.
@@ -45,6 +51,36 @@ function isLink(target) {
 	}
 }
 
+function lstatOrNull(target) {
+	try {
+		return fs.lstatSync(target);
+	} catch (e) {
+		return null;
+	}
+}
+
+let pendingTmp = null;
+
+/**
+ * Put a verified ZIP into the cache without ever opening an existing cache entry for writing:
+ * write to a newly created (exclusive) temporary file, verify its SHA-256, then replace the
+ * cache entry by renaming. A failed or wrong download is discarded; nothing else is touched.
+ */
+function placeZip(zipPath, expected, write) {
+	const tmp = `${zipPath}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+	pendingTmp = tmp;
+	write(tmp);
+	const actual = sha256File(tmp);
+	if (actual !== expected) {
+		fs.rmSync(tmp, { force: true });
+		fs.rmSync(zipPath, { force: true }); // absent, or a plain single-link file (checked before any I/O)
+		pendingTmp = null;
+		throw new Error(`ZIP SHA-256 mismatch (expected ${expected}, got ${actual}). The file was discarded and nothing was extracted.`);
+	}
+	fs.renameSync(tmp, zipPath);
+	pendingTmp = null;
+}
+
 /** Delete every extraction under ./vendor/ (not the cached ZIP). Never goes through a link. */
 function invalidateExtractions() {
 	if (isLink(cacheDir) || !fs.existsSync(cacheDir)) {
@@ -60,6 +96,10 @@ function invalidateExtractions() {
 
 function fail(message) {
 	invalidateExtractions();
+	const leftover = pendingTmp && lstatOrNull(pendingTmp);
+	if (leftover && leftover.isFile()) {
+		fs.rmSync(pendingTmp, { force: true });
+	}
 	console.error(`fetch-fluentsmtp: ${message}`);
 	process.exit(1);
 }
@@ -109,6 +149,13 @@ async function main() {
 	if (isLink(cacheDir)) {
 		throw new Error('the cache folder vendor/ is a link; refusing to use it.');
 	}
+	// The cached ZIP must be absent or a plain single-link file. A symlink, a hard link
+	// (a second name for a file outside the cache) or anything else could make a write here
+	// overwrite some other file, so refuse before any cache I/O.
+	const cached = lstatOrNull(zipPath);
+	if (cached && (!cached.isFile() || cached.nlink > 1)) {
+		throw new Error('the cached ZIP path is a link, a multiply linked file or not a regular file; refusing to read or write it.');
+	}
 	fs.mkdirSync(cacheDir, { recursive: true });
 	// Never leave a previous extraction around while the new ZIP is unverified.
 	invalidateExtractions();
@@ -119,20 +166,20 @@ async function main() {
 		if (!given || !fs.existsSync(given)) {
 			throw new Error('--zip needs the path of an existing file.');
 		}
-		fs.copyFileSync(given, zipPath);
-	} else if (!fs.existsSync(zipPath) || sha256File(zipPath) !== pin.zip_sha256) {
+		placeZip(zipPath, pin.zip_sha256, (tmp) => fs.copyFileSync(given, tmp, fs.constants.COPYFILE_EXCL));
+	} else if (!cached || sha256File(zipPath) !== pin.zip_sha256) {
 		console.log(`Downloading ${url}`);
 		const response = await fetch(url);
 		if (!response.ok) {
 			throw new Error(`download failed: HTTP ${response.status}`);
 		}
-		fs.writeFileSync(zipPath, Buffer.from(await response.arrayBuffer()));
+		const body = Buffer.from(await response.arrayBuffer());
+		placeZip(zipPath, pin.zip_sha256, (tmp) => fs.writeFileSync(tmp, body, { flag: 'wx' }));
 	}
 
 	const actual = sha256File(zipPath);
 	if (actual !== pin.zip_sha256) {
-		fs.rmSync(zipPath, { force: true });
-		throw new Error(`ZIP SHA-256 mismatch (expected ${pin.zip_sha256}, got ${actual}). The file was removed and nothing was extracted.`);
+		throw new Error(`ZIP SHA-256 mismatch (expected ${pin.zip_sha256}, got ${actual}); nothing was extracted.`);
 	}
 	console.log(`ZIP SHA-256 verified: ${actual}`);
 

@@ -10,7 +10,7 @@ It is a PHPUnit harness, **not** a live site: it never installs FluentSMTP into 
 - Brevo's HTTP API is mocked in-process. Any other HTTP request is refused.
 - PHPMailer is neutralised (`sendmail` at `/bin/false`) before it could use PHP mail or a socket. One test proves both blocks.
 - The ZIP is never committed. `fetch-fluentsmtp.js` checks its SHA-256 and deletes a file that does not match.
-- **Fail closed:** `pinned-release.json` pins both the ZIP hash and a hash of every extracted file. The fetcher deletes every extraction on any failure (a bad ZIP, a mismatch, or an unreadable or malformed pin file), and `bootstrap.php` re-hashes the extraction before it requires any plugin code, so a missing, stale, hand-edited, extended or linked copy stops the run with a clear message. Links are never followed: a linked cache folder, extraction root or plugin folder is refused by both. The pinned plugin is the only thing that can run.
+- **Fail closed:** `pinned-release.json` pins both the ZIP hash and a hash of every extracted file. The fetcher deletes every extraction on any failure (a bad ZIP, a mismatch, or an unreadable or malformed pin file), and `bootstrap.php` re-hashes the extraction before it requires any plugin code, so a missing, stale, hand-edited, extended or linked copy stops the run with a clear message. Links are never followed. The fetcher refuses a linked cache folder (`vendor/`) and a linked, multiply linked or non-regular cached ZIP before any cache I/O, and it writes the ZIP only to a newly created temporary file that it renames into place, so no existing file (or alias of one) is overwritten. A linked extraction root or plugin folder is unlinked (the link, never its target) and rebuilt from the verified ZIP; `bootstrap.php` refuses any such link, and a linked file inside the tree, if one is found at test time. The pinned plugin is the only thing that can run.
 
 ## Prerequisites
 
@@ -56,6 +56,10 @@ Without `WP_MULTISITE=1` the nested-blog-switch test is skipped and the other ei
 | real results recorded at the call site | Brevo 201 is `accepted`; a 400 is `send_failed` |
 
 If the run stops with "Refusing to run: the FluentSMTP extraction is missing, stale, modified or linked, or pinned-release.json is invalid", run the fetch step again; if that also fails, do not work around it.
+
+## Fetcher tests (offline)
+
+`node --test plugins/jlife-auth/tests/real-fluentsmtp/fetch-fluentsmtp.test.js` checks, with disposable folders and an outside sentinel file, that the fetcher exits non-zero without overwriting anything for a hard-linked or symlinked cached ZIP, a non-regular ZIP path, a linked `vendor/` and a bad ZIP, and that a malformed pin deletes the extraction. Needs no network or Docker. Set `FLUENTSMTP_TEST_ZIP` to the official ZIP to include the happy path. A case that needs a link type your account cannot create is skipped, not failed.
 
 ## Changing the pinned version
 
