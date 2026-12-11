@@ -83,8 +83,11 @@ requires TLS465/587 and sender credentials. Recipients follow
 exact addresses in `approved_recipients`; `any` sends to any address, so
 testers can invite more testers without an operator. Preflight accepts `any`
 only in SMTP mode on a hosted (not `local_http`) installation that has
-`http_basic` private HTTP access configured; the runtime fails closed on any
-other value and still refuses Cc/Bcc. `any` never widens capture mode.
+`http_basic` private HTTP access configured. The installer records that
+eligibility in the installation journal (`open_recipients_eligible`) at
+install, verify, upgrade and restore, and the runtime checks it on every send,
+so a later edit to the mail policy cannot open recipients on an ineligible
+installation. The runtime fails closed on any other value and still refuses Cc/Bcc. `any` never widens capture mode.
 Blocked mode is the hosted default; capture accepts only `.test` addresses and
 is local-only. Do not copy live SMTP secrets. No mail bodies/codes enter receipts.
 
@@ -123,8 +126,9 @@ sender and key are set in FluentSMTP itself. See
 - The installer activates FluentSMTP only when the mode is `delegated` at
   install time. If you switch an installation that has the bundled plugin to
   `delegated` later, activate it yourself (`wp plugin activate fluent-smtp`).
-  Verification fails if the mode is `delegated` and FluentSMTP is inactive, or
-  the mode is `smtp` and FluentSMTP is active (that combination refuses all mail).
+  Verification counts both per-site and network-wide activation: it fails if the
+  mode is `delegated` and FluentSMTP is inactive both ways, or the mode is `smtp`
+  and FluentSMTP is active either way (that combination refuses all mail).
 - The MU runtime defines `FLUENTMAIL_LOG_OFF` (no email logs or message content).
 - **Nothing is sent until an administrator explicitly selects FluentSMTP** at
   Settings → J-Life email and that route is ready: exactly one connection, no

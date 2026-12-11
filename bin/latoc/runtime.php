@@ -58,7 +58,9 @@ function latoc_operator_mail_guard( $pre, $atts ) {
 	if ( 'allowlist' === $recipients ) {
 		$allowed = array_map( 'strtolower', (array) ( $p['approved_recipients'] ?? array() ) );
 		foreach ( $addresses as $address ) { if ( ! in_array( $address, $allowed, true ) ) { return false; } }
-	} elseif ( 'any' !== $recipients ) {
+	} elseif ( 'any' !== $recipients || ! latoc_operator_open_recipients_eligible() ) {
+		// "any" also needs the installer-verified hosted private access, so a later
+		// policy edit cannot open recipients on a local or otherwise ineligible site.
 		return false;
 	}
 	if ( 'delegated' === $mode ) {
@@ -76,6 +78,12 @@ function latoc_operator_mail_guard( $pre, $atts ) {
 	return null !== $pre ? $pre : latoc_operator_smtp_send( $atts, $p );
 }
 add_filter( 'pre_wp_mail', 'latoc_operator_mail_guard', 1, 2 );
+
+/** Installer-recorded eligibility for open recipients (hosted, private HTTP access); absent means no. */
+function latoc_operator_open_recipients_eligible() {
+	$journal = json_decode( (string) @file_get_contents( JLIFE_INSTALL_STATE . '/installation.json' ), true );
+	return is_array( $journal ) && true === ( $journal['open_recipients_eligible'] ?? null );
+}
 
 /** Delegated delivery needs the explicitly selected, ready FluentSMTP route. */
 function latoc_operator_delegation_ready() {

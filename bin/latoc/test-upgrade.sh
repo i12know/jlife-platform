@@ -366,6 +366,28 @@ pass "delegated install succeeded and the installer's verify passed"
 pass "FluentSMTP active with its log forced off"
 [ "$(dwp_cli eval 'var_export(wp_mail("tester@example.test","s","b"));' | tail -n 1)" = false ] || fail "delegated mode sent mail without a selected, ready route"
 pass "delegated mode refuses wp_mail() while no route is selected and ready"
+[ "$(jq -r '.open_recipients_eligible' "$D/state/installation.json")" = false ] || fail "local installation recorded as eligible for open recipients"
+pass "journal records a local installation as ineligible for open recipients"
+# A later policy edit to open recipients on this ineligible installation must not reach any transport.
+dmail() { printf '%s\n' "$1" > "$D/private/mail.json"; chmod 600 "$D/private/mail.json"; }
+dmail "{\"site_url\":\"$DURL\",\"mode\":\"delegated\",\"recipient_policy\":\"any\",\"approved_recipients\":[]}"
+[ "$(dwp_cli eval 'var_export(wp_mail("someone@example.test","s","b"));' | tail -n 1)" = false ] || fail "open recipients accepted on an ineligible installation"
+pass "open recipients refused at send time on an ineligible installation"
+# Verification sees network-wide FluentSMTP activation as well as per-site activation.
+dverify() { "$PHP" "$W/cli/wp-cli.phar" --path="$D/root" --url="$DURL" eval-file "$TOOLS/wordpress.php" "$DCFG" verify >"$W/out.txt" 2>&1; }
+dwp_cli plugin deactivate fluent-smtp --quiet
+dwp_cli plugin activate fluent-smtp --network --quiet
+dmail "{\"site_url\":\"$DURL\",\"mode\":\"smtp\",\"recipient_policy\":\"allowlist\",\"approved_recipients\":[\"tester@example.test\"],\"host\":\"smtp.example.test\",\"port\":465,\"encryption\":\"ssl\",\"username\":\"synthetic\",\"password\":\"synthetic\",\"from_email\":\"sender@example.test\",\"from_name\":\"Synthetic\"}"
+if dverify; then cat "$W/out.txt"; fail "verify passed with installer SMTP and network-active FluentSMTP"; fi
+grep -qF "Mail mode and FluentSMTP state disagree" "$W/out.txt" || { cat "$W/out.txt"; fail "network-active FluentSMTP conflict not named"; }
+pass "verify refuses installer SMTP while FluentSMTP is network-active"
+dmail "{\"site_url\":\"$DURL\",\"mode\":\"delegated\",\"recipient_policy\":\"allowlist\",\"approved_recipients\":[\"tester@example.test\"]}"
+dverify || { cat "$W/out.txt"; fail "verify refused delegated mode with network-active FluentSMTP"; }
+pass "verify accepts delegated mode with network-active FluentSMTP"
+dwp_cli plugin deactivate fluent-smtp --network --quiet
+dwp_cli plugin activate fluent-smtp --quiet
+installer verify --config="$DCFG"
+pass "delegated installation verifies again after restoring per-site activation"
 
 [ "$PRODUCTION_BEFORE" = "$(find "$W/production-root" -type f -exec sha256sum {} + | sort)" ] || fail "decoy live root changed"
 [ "$(mysql -uroot -proot -h127.0.0.1 -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='latoc_production'" 2>/dev/null)" = 0 ] || fail "decoy live database changed"

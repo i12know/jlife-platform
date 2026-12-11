@@ -87,6 +87,11 @@ try {
     check($phpmailer===$previous,'previous global mailer restored');
     $outside['to']=['other@example.test'];check($guard(null,$outside)===false,'SMTP blocks non-roster recipient');
     $open=$policy;$open['recipient_policy']='any';atomic_json($dir.'/mail.json',$open);
+    $before=Synthetic_Mailer::$smtp;check($guard(null,$outside)===false&&Synthetic_Mailer::$smtp===$before,'open recipients refused without installer-recorded eligibility (no journal)');
+    atomic_json($dir.'/state/installation.json',['open_recipients_eligible'=>false]);check($guard(null,$outside)===false&&Synthetic_Mailer::$smtp===$before,'open recipients refused on an ineligible installation (local or no private access)');
+    atomic_json($dir.'/state/installation.json',['open_recipients_eligible'=>'yes']);check($guard(null,$outside)===false&&Synthetic_Mailer::$smtp===$before,'non-boolean eligibility fails closed');
+    file_put_contents($dir.'/state/installation.json','{broken');check($guard(null,$outside)===false&&Synthetic_Mailer::$smtp===$before,'broken journal fails closed for open recipients');
+    atomic_json($dir.'/state/installation.json',['open_recipients_eligible'=>true]);
     $before=Synthetic_Mailer::$smtp;check($guard(null,$outside)===true&&Synthetic_Mailer::$smtp===$before+1&&Synthetic_Mailer::$mail===0,'open recipients send any address over isolated SMTP');
     $cc['to']=['other@example.test'];check($guard(null,$cc)===false,'open recipients still refuse hidden Bcc');
     $open['recipient_policy']='everyone';atomic_json($dir.'/mail.json',$open);check($guard(null,$outside)===false,'unknown recipient policy fails closed');
@@ -127,9 +132,14 @@ try {
     check($guard(null,$outside)===false,'delegated keeps the recipient allowlist');
     $bad=$message;$bad['to']=['not-an-address'];check($guard(null,$bad)===false,'delegated refuses an invalid address');
     $delegated['recipient_policy']='any';atomic_json($dir.'/mail.json',$delegated);check($guard(null,$outside)===null,'delegated open recipients hand off any valid address');
+    atomic_json($dir.'/state/installation.json',['open_recipients_eligible'=>false]);check($guard(null,$outside)===false,'delegated open recipients refused after a policy edit on an ineligible installation, even with a ready route');
+    check($guard(null,$message)===false,'delegated open recipients refuse even roster addresses when ineligible');
+    atomic_json($dir.'/state/installation.json',['open_recipients_eligible'=>true]);
     $cc['to']=['other@example.test'];$cc['headers']="Bcc: outsider@example.test";check($guard(null,$cc)===false,'delegated open recipients still refuse Bcc');
     $delegated['recipient_policy']='everyone';atomic_json($dir.'/mail.json',$delegated);check($guard(null,$outside)===false,'delegated unknown recipient policy fails closed');
     check([Synthetic_Mailer::$smtp,Synthetic_Mailer::$mail]===$sends,'no transport ran during delegated checks');
+    check(open_recipients_eligible(['http_basic'=>['username'=>'u','password'=>'p'],'local_http'=>false])===true,'eligibility: hosted with private HTTP access');
+    check(open_recipients_eligible(['http_basic'=>['username'=>'u','password'=>'p'],'local_http'=>true])===false&&open_recipients_eligible(['local_http'=>false])===false,'eligibility: local or no private access is ineligible');
     // Optional pinned FluentSMTP in the bundle (#412).
     mkdir($dir.'/inputs');mkdir($dir.'/core');mkdir($dir.'/notices');file_put_contents($dir.'/core/index.php','<?php // synthetic core');
     foreach(['LICENSE','THIRD_PARTY_NOTICES.md'] as $notice){file_put_contents($dir.'/notices/'.$notice,'synthetic');}

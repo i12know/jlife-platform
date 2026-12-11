@@ -105,7 +105,7 @@ function load_configuration(string $file): array {
     require_ok(!in_array($d['name'], $c['protected_databases'] ?? [], true), 'Protected database refused.');
     $policy=read_json($c['mail_file']); require_ok(($policy['site_url'] ?? '') === $c['url'] && in_array($policy['mode'] ?? '', ['blocked','capture','smtp','delegated'],true), 'Mail policy must bind this exact URL and mode.');
     require_ok(($policy['mode'] ?? '') !== 'capture' || ($c['local_http'] ?? false), 'Captured mail is local-only.');
-    require_ok(in_array($policy['recipient_policy'] ?? 'allowlist',['allowlist','any'],true) && (($policy['recipient_policy'] ?? 'allowlist')==='allowlist' || (in_array($policy['mode'] ?? '',['smtp','delegated'],true) && isset($c['http_basic']) && !($c['local_http'] ?? false))), 'Open recipients need SMTP or delegated mode on a hosted site behind private HTTP access or the operator switch.');
+    require_ok(in_array($policy['recipient_policy'] ?? 'allowlist',['allowlist','any'],true) && (($policy['recipient_policy'] ?? 'allowlist')==='allowlist' || (in_array($policy['mode'] ?? '',['smtp','delegated'],true) && open_recipients_eligible($c))), 'Open recipients need SMTP or delegated mode on a hosted site behind private HTTP access or the operator switch.');
     $manifest=read_json($c['bundle'].'/manifest.json');
     require_ok(hash_equals($c['manifest_sha256'] ?? '', hash_file('sha256',$c['bundle'].'/manifest.json')), 'Pinned manifest hash mismatch.');
     require_ok(($manifest['format'] ?? null) === 1 && ($manifest['installer_version'] ?? '') === LATOC_INSTALLER_VERSION, 'Unsupported package format/installer version.');
@@ -211,8 +211,10 @@ function web_probe(array $c): array {
     finally { unlink($c['root'].'/'.$name); }
     require_ok(($result['storage'] ?? false) && str_starts_with($result['php'] ?? '',$c['php_branch'].'.') && !in_array(false,$result['extensions'] ?? [false],true),'Web PHP branch/extensions/config-read/private-storage permissions failed. Ask operator to fix identity/ACLs; no blanket chmod/chown.'); return $result;
 }
+/** Open recipients need a hosted site behind private HTTP access; recorded in the journal so the runtime enforces it per send. */
+function open_recipients_eligible(array $c): bool { return isset($c['http_basic']) && !($c['local_http'] ?? false); }
 function prepare(array $c): array {
-    $j=['installation_id'=>$c['installation_id'],'config_sha256'=>$c['_config_hash'],'manifest_sha256'=>$c['manifest_sha256'],'installer_version'=>LATOC_INSTALLER_VERSION,'installer_code_sha256'=>installer_hash(),'status'=>'installing','completed'=>[]];
+    $j=['installation_id'=>$c['installation_id'],'open_recipients_eligible'=>open_recipients_eligible($c),'config_sha256'=>$c['_config_hash'],'manifest_sha256'=>$c['manifest_sha256'],'installer_version'=>LATOC_INSTALLER_VERSION,'installer_code_sha256'=>installer_hash(),'status'=>'installing','completed'=>[]];
     atomic_json($c['state'].'/installation.json',$j);
     ensure_prepared($c); return $j;
 }
@@ -229,7 +231,7 @@ function phase(array $c, array &$j, string $name, callable $run): void {
 function verification(array $c): array {
     check_code($c,true); $web=web_probe($c); [, $wp]=wp($c,['eval-file',__DIR__.'/wordpress.php',$c['_file'],'verify']);
     require_ok(is_array(json_decode(http_request($c,'/wp-json/'),true)),'REST/rewrite verification failed.');
-    return ['status'=>'complete','web'=>$web,'wordpress'=>json_decode($wp,true,512,JSON_THROW_ON_ERROR),'code_sha256'=>tree_hash(inventory($c['root'],['wp-content/uploads'])),'installer_code_sha256'=>installer_hash(),'application_commit'=>$c['_manifest']['application_commit'],'content_version'=>$c['_profile']['version'],'verified_at'=>gmdate('c')];
+    return ['status'=>'complete','open_recipients_eligible'=>open_recipients_eligible($c),'web'=>$web,'wordpress'=>json_decode($wp,true,512,JSON_THROW_ON_ERROR),'code_sha256'=>tree_hash(inventory($c['root'],['wp-content/uploads'])),'installer_code_sha256'=>installer_hash(),'application_commit'=>$c['_manifest']['application_commit'],'content_version'=>$c['_profile']['version'],'verified_at'=>gmdate('c')];
 }
 function complete(array $c, array &$j): void { $j=array_merge($j,verification($c)); atomic_json($c['state'].'/installation.json',$j); }
 function installer_hash(): string { $files=[];foreach(['installer.php','wordpress.php','runtime.php'] as $name){$files[$name]=hash_file('sha256',__DIR__.'/'.$name);}return tree_hash($files); }

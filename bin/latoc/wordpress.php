@@ -26,9 +26,11 @@ if ( 'bind' === $task ) {
 	update_option( 'jlife_reminders_mode', 'off' );
 } elseif ( 'verify' === $task ) {
 	if ( get_option( 'latoc_installation_id' ) !== $cfg['installation_id'] || ! defined( 'JLIFE_PHOTO_DIR' ) || JLIFE_PHOTO_DIR !== $cfg['photos'] || ! DISABLE_WP_CRON || jlife_challenges_reminders_mode() !== 'off' ) { WP_CLI::error( 'Installation safety/ownership mismatch.' ); }
-	// Delegated mail needs FluentSMTP active with its log off; with the installer's own SMTP it must stay inactive.
+	// Delegated mail needs FluentSMTP active (on this site or network-wide) with its log off; with the
+	// installer's own SMTP it must be inactive both ways, or FluentSMTP would own wp_mail() and J-Life refuses.
 	$mail_mode     = json_decode( (string) file_get_contents( $cfg['mail_file'] ), true )['mode'] ?? 'blocked';
-	$fluent_active = in_array( 'fluent-smtp/fluent-smtp.php', (array) get_option( 'active_plugins', array() ), true );
+	$fluent_active = in_array( 'fluent-smtp/fluent-smtp.php', (array) get_option( 'active_plugins', array() ), true )
+		|| array_key_exists( 'fluent-smtp/fluent-smtp.php', (array) get_site_option( 'active_sitewide_plugins', array() ) );
 	if ( ( 'delegated' === $mail_mode && ( ! $fluent_active || ! defined( 'FLUENTMAIL_LOG_OFF' ) || true !== FLUENTMAIL_LOG_OFF ) ) || ( 'smtp' === $mail_mode && $fluent_active ) ) { WP_CLI::error( 'Mail mode and FluentSMTP state disagree.' ); }
 	echo wp_json_encode( array( 'core' => get_bloginfo( 'version' ), 'php' => PHP_VERSION, 'schema' => get_option( 'jlife_challenges_db_version' ), 'sites' => 1, 'reminders' => 'off' ) );
 } elseif ( 'schema' === $task ) {
