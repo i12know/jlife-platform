@@ -8,7 +8,9 @@
  *    its path, so a modified, added, removed or stale file is detected).
  * bootstrap.php re-checks tree_sha256 on every test run and refuses to load the
  * plugin otherwise, so a stale or hand-edited extraction can never run as the
- * pinned release. On any failure the extraction is deleted.
+ * pinned release. Links are never followed: a linked cache folder, extraction
+ * root or plugin folder is refused. On ANY failure (including an unreadable or
+ * malformed pin file) every extraction under ./vendor/ is deleted.
  *
  * The extraction goes under ./vendor/ (git-ignored; PHPCS skips it). The ZIP is
  * never committed.
@@ -19,7 +21,7 @@
  *   node .../fetch-fluentsmtp.js --print-tree-hash   (maintainers: show the tree hash of a fresh, ZIP-verified extraction)
  *
  * To move to another FluentSMTP version, update pinned-release.json (all three
- * values) in the same pull request as bootstrap.php, docs/fluentsmtp-mail-transport.md
+ * values; use 64 zeros as tree_sha256 until --print-tree-hash has told you the real one) in the same pull request as bootstrap.php, docs/fluentsmtp-mail-transport.md
  * and THIRD_PARTY_NOTICES.md.
  */
 'use strict';
@@ -29,23 +31,47 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 
-const pin = JSON.parse(fs.readFileSync(path.join(__dirname, 'pinned-release.json'), 'utf8'));
-const VERSION = pin.version;
-const URL = `https://downloads.wordpress.org/plugin/fluent-smtp.${VERSION}.zip`;
-
 const cacheDir = path.join(__dirname, 'vendor');
-const zipPath = path.join(cacheDir, `fluent-smtp.${VERSION}.zip`);
-const outDir = path.join(cacheDir, `fluent-smtp-${VERSION}`);
-const pluginDir = path.join(outDir, 'fluent-smtp');
 
 function sha256File(file) {
 	return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 }
 
+function isLink(target) {
+	try {
+		return fs.lstatSync(target).isSymbolicLink();
+	} catch (e) {
+		return false;
+	}
+}
+
+/** Delete every extraction under ./vendor/ (not the cached ZIP). Never goes through a link. */
+function invalidateExtractions() {
+	if (isLink(cacheDir) || !fs.existsSync(cacheDir)) {
+		return;
+	}
+	for (const name of fs.readdirSync(cacheDir)) {
+		if (name.startsWith('fluent-smtp-') && !name.endsWith('.zip')) {
+			// rmSync on a link removes the link itself, not its target.
+			fs.rmSync(path.join(cacheDir, name), { recursive: true, force: true });
+		}
+	}
+}
+
 function fail(message) {
-	fs.rmSync(outDir, { recursive: true, force: true });
+	invalidateExtractions();
 	console.error(`fetch-fluentsmtp: ${message}`);
 	process.exit(1);
+}
+
+/** Read and validate the pin file. Called inside the guarded flow, so any error invalidates the cache. */
+function loadPin() {
+	const pin = JSON.parse(fs.readFileSync(path.join(__dirname, 'pinned-release.json'), 'utf8'));
+	const hex64 = /^[0-9a-f]{64}$/;
+	if (!pin || typeof pin.version !== 'string' || !/^\d+\.\d+\.\d+$/.test(pin.version) || !hex64.test(pin.zip_sha256) || !hex64.test(pin.tree_sha256)) {
+		throw new Error('pinned-release.json is malformed (need version x.y.z and two 64-character lowercase hex hashes).');
+	}
+	return pin;
 }
 
 /**
@@ -72,23 +98,33 @@ function treeHash(dir) {
 	return crypto.createHash('sha256').update(lines.join('')).digest('hex');
 }
 
-async function obtain() {
-	const argIndex = process.argv.indexOf('--zip');
+async function main() {
+	const pin = loadPin();
+	const url = `https://downloads.wordpress.org/plugin/fluent-smtp.${pin.version}.zip`;
+	const zipPath = path.join(cacheDir, `fluent-smtp.${pin.version}.zip`);
+	const outDir = path.join(cacheDir, `fluent-smtp-${pin.version}`);
+	const pluginDir = path.join(outDir, 'fluent-smtp');
+
+	// Links are never followed: refuse before touching anything under the cache.
+	if (isLink(cacheDir)) {
+		throw new Error('the cache folder vendor/ is a link; refusing to use it.');
+	}
 	fs.mkdirSync(cacheDir, { recursive: true });
 	// Never leave a previous extraction around while the new ZIP is unverified.
-	fs.rmSync(outDir, { recursive: true, force: true });
+	invalidateExtractions();
 
+	const argIndex = process.argv.indexOf('--zip');
 	if (argIndex !== -1) {
 		const given = process.argv[argIndex + 1];
 		if (!given || !fs.existsSync(given)) {
-			fail('--zip needs the path of an existing file.');
+			throw new Error('--zip needs the path of an existing file.');
 		}
 		fs.copyFileSync(given, zipPath);
 	} else if (!fs.existsSync(zipPath) || sha256File(zipPath) !== pin.zip_sha256) {
-		console.log(`Downloading ${URL}`);
-		const response = await fetch(URL);
+		console.log(`Downloading ${url}`);
+		const response = await fetch(url);
 		if (!response.ok) {
-			fail(`download failed: HTTP ${response.status}`);
+			throw new Error(`download failed: HTTP ${response.status}`);
 		}
 		fs.writeFileSync(zipPath, Buffer.from(await response.arrayBuffer()));
 	}
@@ -96,12 +132,10 @@ async function obtain() {
 	const actual = sha256File(zipPath);
 	if (actual !== pin.zip_sha256) {
 		fs.rmSync(zipPath, { force: true });
-		fail(`ZIP SHA-256 mismatch (expected ${pin.zip_sha256}, got ${actual}). The file was removed and nothing was extracted.`);
+		throw new Error(`ZIP SHA-256 mismatch (expected ${pin.zip_sha256}, got ${actual}). The file was removed and nothing was extracted.`);
 	}
 	console.log(`ZIP SHA-256 verified: ${actual}`);
-}
 
-function extractAndVerify() {
 	fs.mkdirSync(outDir, { recursive: true });
 	try {
 		execFileSync('unzip', ['-q', '-o', zipPath, '-d', outDir], { stdio: 'inherit' });
@@ -109,8 +143,8 @@ function extractAndVerify() {
 		// Windows 10+ and macOS ship a bsdtar that reads ZIP files.
 		execFileSync('tar', ['-xf', zipPath, '-C', outDir], { stdio: 'inherit' });
 	}
-	if (!fs.existsSync(path.join(pluginDir, 'fluent-smtp.php'))) {
-		fail('the ZIP did not extract to fluent-smtp/fluent-smtp.php.');
+	if (isLink(outDir) || isLink(pluginDir) || !fs.existsSync(path.join(pluginDir, 'fluent-smtp.php'))) {
+		throw new Error('the ZIP did not extract to a real fluent-smtp/fluent-smtp.php (a link or a missing file was found).');
 	}
 	const tree = treeHash(pluginDir);
 	if (process.argv.includes('--print-tree-hash')) {
@@ -118,10 +152,10 @@ function extractAndVerify() {
 		return;
 	}
 	if (tree !== pin.tree_sha256) {
-		fail(`extracted files do not match the pinned tree hash (expected ${pin.tree_sha256}, got ${tree}). The extraction was deleted.`);
+		throw new Error(`extracted files do not match the pinned tree hash (expected ${pin.tree_sha256}, got ${tree}). The extraction was deleted.`);
 	}
 	console.log(`Extraction verified (tree SHA-256 ${tree}).`);
 	console.log(`Ready: ${path.relative(process.cwd(), pluginDir)}`);
 }
 
-obtain().then(extractAndVerify).catch((e) => fail(e.message));
+main().catch((e) => fail(e.message));

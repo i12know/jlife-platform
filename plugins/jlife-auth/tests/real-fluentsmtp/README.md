@@ -10,25 +10,30 @@ It is a PHPUnit harness, **not** a live site: it never installs FluentSMTP into 
 - Brevo's HTTP API is mocked in-process. Any other HTTP request is refused.
 - PHPMailer is neutralised (`sendmail` at `/bin/false`) before it could use PHP mail or a socket. One test proves both blocks.
 - The ZIP is never committed. `fetch-fluentsmtp.js` checks its SHA-256 and deletes a file that does not match.
-- **Fail closed:** `pinned-release.json` pins both the ZIP hash and a hash of every extracted file. The fetcher deletes the extraction on any mismatch, and `bootstrap.php` re-hashes the extraction before it requires any plugin code, so a missing, stale, hand-edited or extended copy stops the run with a clear message. The pinned plugin is the only thing that can run.
+- **Fail closed:** `pinned-release.json` pins both the ZIP hash and a hash of every extracted file. The fetcher deletes every extraction on any failure (a bad ZIP, a mismatch, or an unreadable or malformed pin file), and `bootstrap.php` re-hashes the extraction before it requires any plugin code, so a missing, stale, hand-edited, extended or linked copy stops the run with a clear message. Links are never followed: a linked cache folder, extraction root or plugin folder is refused by both. The pinned plugin is the only thing that can run.
 
 ## Prerequisites
 
-- Docker running, Node 18+ (the fetcher uses the built-in `fetch`), and the repository's usual wp-env setup (`npm ci` at the root).
+- Docker running, and **Node 22.13 or later** (the repository's `engines` requirement in the root `package.json`; the fetcher also uses the built-in `fetch`).
+- A Bash-compatible shell (Git Bash on Windows). The commands below use `&&` and subshells, which Windows PowerShell 5.1 does not support.
 - A host extractor: `unzip`, or a `tar` that reads ZIP files (bsdtar: Windows 10+ and macOS; GNU tar cannot).
-- Composer dependencies in both plugin directories (below).
+- Composer, or the `composer:2` Docker image, for the two Composer installs.
 
 ## Run
 
-From the repository root. Each step must succeed before the next; the `&&` chain stops at the first failure, and nothing runs against an unverified plugin.
+From the repository root. This is one chain: each step must succeed before the next starts, it stops at the first failure, and nothing runs against an unverified plugin.
 
-```
-npm ci
-(cd plugins/jlife-auth && composer install) && (cd plugins/jlife-challenges && composer install)
-node plugins/jlife-auth/tests/real-fluentsmtp/fetch-fluentsmtp.js && npx wp-env start && node bin/ensure-wp-tests.js && npx wp-env run tests-cli --env-cwd=wp-content/plugins/jlife-auth env WP_MULTISITE=1 vendor/bin/phpunit -c tests/real-fluentsmtp/phpunit.xml --testdox
+```bash
+npm ci \
+  && (cd plugins/jlife-auth && composer install) \
+  && (cd plugins/jlife-challenges && composer install) \
+  && node plugins/jlife-auth/tests/real-fluentsmtp/fetch-fluentsmtp.js \
+  && npx wp-env start \
+  && node bin/ensure-wp-tests.js \
+  && npx wp-env run tests-cli --env-cwd=wp-content/plugins/jlife-auth env WP_MULTISITE=1 vendor/bin/phpunit -c tests/real-fluentsmtp/phpunit.xml --testdox
 ```
 
-(Without a local Composer, the two installs can use the `composer:2` image with `--ignore-platform-reqs`.)
+(Without a local Composer, run the two installs with the `composer:2` image and `--ignore-platform-reqs` instead, then continue the chain from the fetch step.)
 
 Offline: download `https://downloads.wordpress.org/plugin/fluent-smtp.2.5.0.zip` yourself and pass it with `--zip <file>`; it is still hash-checked.
 
@@ -50,11 +55,11 @@ Without `WP_MULTISITE=1` the nested-blog-switch test is skipped and the other ei
 | legacy selected while FluentSMTP is active | save result `saved_fluentsmtp_active` and honest status text |
 | real results recorded at the call site | Brevo 201 is `accepted`; a 400 is `send_failed` |
 
-If the run stops with "Refusing to run: the FluentSMTP extraction is missing, stale or modified", run the fetch step again; if that also fails, do not work around it.
+If the run stops with "Refusing to run: the FluentSMTP extraction is missing, stale, modified or linked, or pinned-release.json is invalid", run the fetch step again; if that also fails, do not work around it.
 
 ## Changing the pinned version
 
-In one pull request: update `pinned-release.json` (`version`, `zip_sha256`, and `tree_sha256`, which `node fetch-fluentsmtp.js --print-tree-hash` prints for a fresh, ZIP-verified extraction), then `docs/fluentsmtp-mail-transport.md` and `THIRD_PARTY_NOTICES.md`, and re-run.
+In one pull request: update `pinned-release.json` (`version`, `zip_sha256`, and `tree_sha256`, which `node fetch-fluentsmtp.js --print-tree-hash` prints for a fresh, ZIP-verified extraction; use 64 zeros as the placeholder until then), then `docs/fluentsmtp-mail-transport.md` and `THIRD_PARTY_NOTICES.md`, and re-run.
 
 ## Not covered
 
