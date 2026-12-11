@@ -10,6 +10,8 @@ This is not a legal opinion. The owner should have anything marked **open** revi
 
 None. The root `composer.json` has no `require` entries, and no plugin has a runtime Composer or npm dependency. WordPress itself is the host and is not redistributed by this repository.
 
+**Optional separate plugin, not bundled:** a site may route mail through FluentSMTP ([#200](https://github.com/i12know/jlife-platform/issues/200), [docs/fluentsmtp-mail-transport.md](docs/fluentsmtp-mail-transport.md)). The administrator installs it from WordPress.org; this repository neither contains nor redistributes it. See section 4 for the pinned version used in tests and its license wording. If a later change bundles it (#331), that change must move it to section 2 first.
+
 ## 2. Bundled or distributed with the plugins
 
 These are copied into the repository and shipped inside the plugin bundle built by the `latoc` deploy workflow (`.github/workflows/deploy-latoc.yml`).
@@ -81,6 +83,14 @@ The full per-package list is reproducible from the lockfile and is not duplicate
 | Disciple.Tools Multisite | 1.17.0 | `LICENSE` file carries the "GPL version 2, or (at your option) any later version" notice. Plugin header not checked. |
 | Bulk Magic Link Sender | 1.33.0 | Same notice as Multisite. |
 | Demo Content | 0.6.7 | Same notice as Multisite. |
+
+### 4a. FluentSMTP 2.5.0 (real-plugin test harness)
+
+`plugins/jlife-auth/tests/real-fluentsmtp/fetch-fluentsmtp.js` downloads the official ZIP from `downloads.wordpress.org`, refuses it unless its SHA-256 is `42ba4c0072420fcfe5e83fc2aa25ae866b387d69a623ce72bffaaa586c7f30b8`, and extracts it into a git-ignored folder. The ZIP and its files are never committed, never shipped in the plugin bundle (the deploy workflows exclude `tests/`), and used only by an opt-in test run.
+
+| Component | Pinned version | What the upstream says |
+|---|---|---|
+| FluentSMTP (WPManageNinja) | 2.5.0 | **Wording differs, low risk.** The plugin header says `License: GPL2` (GPL-2.0); `readme.txt` says "GPLv2 or later". The ZIP has no separate `LICENSE` file. `docs/fluentsmtp-mail-transport.md` says GPL-2.0-or-later, which matches `readme.txt` only. The test harness only runs it unmodified in a throwaway site; J-Life code does not copy its code (it reads FluentSMTP's stored settings and standard WordPress hooks). Resolve the wording with upstream, and align the doc, before any change bundles or redistributes it. |
 
 ### D.T. theme 1.82.2 discrepancy (open item)
 

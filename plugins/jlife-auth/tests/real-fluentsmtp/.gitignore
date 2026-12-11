@@ -1,0 +1,3 @@
+# Downloaded, hash-verified third-party plugin (never commit it).
+# Named "vendor" so PHPCS (which skips */vendor/*) does not lint it.
+vendor/
