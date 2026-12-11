@@ -26,6 +26,10 @@ function wp_mail($to,$subject,$message,$headers=[],$attachments=[],$embeds=[]): 
     if($phpmailer->Mailer==='smtp'){++Synthetic_Mailer::$smtp;return !Synthetic_Mailer::$fail;}
     ++Synthetic_Mailer::$mail;return true;
 }
+// Stand-ins for jlife-auth's route decision (#412 delegated mode).
+$GLOBALS['jlife_route']='legacy';$GLOBALS['jlife_verdict']='legacy';
+function jlife_mail_transport(): string { return $GLOBALS['jlife_route']; }
+function jlife_mail_verdict(): string { return $GLOBALS['jlife_verdict']; }
 function home_url(): string { return 'https://example.test'; }
 function untrailingslashit($value): string { return rtrim($value,'/'); }
 function is_email($value) { return filter_var($value,FILTER_VALIDATE_EMAIL); }
@@ -83,7 +87,19 @@ try {
     check($phpmailer===$previous,'previous global mailer restored');
     $outside['to']=['other@example.test'];check($guard(null,$outside)===false,'SMTP blocks non-roster recipient');
     $open=$policy;$open['recipient_policy']='any';atomic_json($dir.'/mail.json',$open);
-    $before=Synthetic_Mailer::$smtp;check($guard(null,$outside)===true&&Synthetic_Mailer::$smtp===$before+1&&Synthetic_Mailer::$mail===0,'open recipients send any address over isolated SMTP');
+    // Eligibility comes from the configuration the installer-owned wp-config.php loads, which web PHP must read;
+    // never from the CLI-owned private journal (another web identity may not read it after an atomic rewrite).
+    $hosted=['url'=>'https://example.test','local_http'=>false,'http_basic'=>['username'=>'synthetic','password'=>'synthetic']];
+    $eligible=static function($config) use($dir){ if($config===null){@unlink($dir.'/config.json');}elseif(is_string($config)){file_put_contents($dir.'/config.json',$config);}else{atomic_json($dir.'/config.json',$config);} };
+    $before=Synthetic_Mailer::$smtp;check($guard(null,$outside)===false&&Synthetic_Mailer::$smtp===$before,'open recipients refused without an installer wp-config.php');
+    file_put_contents($dir.'/root/wp-config.php',configuration_php(['_file'=>$dir.'/config.json','state'=>$dir.'/state']));
+    $eligible(null);check($guard(null,$outside)===false&&Synthetic_Mailer::$smtp===$before,'open recipients refused when the configuration is unreadable');
+    $eligible('{broken');check($guard(null,$outside)===false&&Synthetic_Mailer::$smtp===$before,'broken configuration fails closed for open recipients');
+    $eligible(['local_http'=>true]+$hosted);check($guard(null,$outside)===false&&Synthetic_Mailer::$smtp===$before,'open recipients refused on a local installation');
+    $eligible(array_diff_key($hosted,['http_basic'=>1]));check($guard(null,$outside)===false&&Synthetic_Mailer::$smtp===$before,'open recipients refused without private HTTP access');
+    $eligible(['url'=>'https://wrong.test']+$hosted);check($guard(null,$outside)===false&&Synthetic_Mailer::$smtp===$before,'configuration for another URL is not eligible');
+    $eligible($hosted);atomic_json($dir.'/state/installation.json',['open_recipients_eligible'=>false]);chmod($dir.'/state/installation.json',0);
+    $before=Synthetic_Mailer::$smtp;check($guard(null,$outside)===true&&Synthetic_Mailer::$smtp===$before+1&&Synthetic_Mailer::$mail===0,'open recipients send any address over isolated SMTP when the configuration is eligible (private journal unreadable and saying false: not consulted)');
     $cc['to']=['other@example.test'];check($guard(null,$cc)===false,'open recipients still refuse hidden Bcc');
     $open['recipient_policy']='everyone';atomic_json($dir.'/mail.json',$open);check($guard(null,$outside)===false,'unknown recipient policy fails closed');
     $open['recipient_policy']='any';$open['mode']='capture';atomic_json($dir.'/mail.json',$open);$real=$message;$real['to']=['tester@example.org'];check($guard(null,$real)===false,'open recipients never widen local capture');
@@ -105,6 +121,45 @@ try {
     atomic_json($dir.'/mail.json',$policy);Synthetic_Mailer::$fail=true;
     check($guard(null,$message)===false&&Synthetic_Mailer::$mail===0,'SMTP failure cannot fall back to PHP mail');
     check($phpmailer===$previous,'failed send restores previous mailer');
+    Synthetic_Mailer::$fail=false;
+    // Delegated mode (#412): installer safeguards first, then hand off only to the selected, ready FluentSMTP route.
+    check(defined('FLUENTMAIL_LOG_OFF') && FLUENTMAIL_LOG_OFF===true,'runtime keeps FluentSMTP email logs off');
+    $delegated=['site_url'=>'https://example.test','mode'=>'delegated','approved_recipients'=>['tester@example.test']];atomic_json($dir.'/mail.json',$delegated);
+    $sends=[Synthetic_Mailer::$smtp,Synthetic_Mailer::$mail];
+    check($guard(null,$message)===false,'delegated refuses while the legacy route is selected');
+    $GLOBALS['jlife_route']='fluentsmtp';$GLOBALS['jlife_verdict']='not_configured';
+    check($guard(null,$message)===false,'delegated refuses an unready FluentSMTP route');
+    $GLOBALS['jlife_verdict']='ready';
+    check($guard(null,$message)===null,'delegated hands the original wp_mail() to the selected, ready route');
+    check([Synthetic_Mailer::$smtp,Synthetic_Mailer::$mail]===$sends,'delegated never sends itself or uses PHP mail');
+    check($guard(false,$message)===false,'delegated preserves an earlier refusal');
+    $GLOBALS['jlife_route']='legacy';$GLOBALS['jlife_verdict']='ready';check($guard(null,$message)===false,'delegated needs the explicitly selected route, not only a ready verdict');
+    $GLOBALS['jlife_route']='fluentsmtp';
+    $cc=$message;$cc['headers']="Cc: tester@example.test";check($guard(null,$cc)===false,'delegated refuses Cc/Bcc');
+    check($guard(null,$outside)===false,'delegated keeps the recipient allowlist');
+    $bad=$message;$bad['to']=['not-an-address'];check($guard(null,$bad)===false,'delegated refuses an invalid address');
+    $delegated['recipient_policy']='any';atomic_json($dir.'/mail.json',$delegated);check($guard(null,$outside)===null,'delegated open recipients hand off any valid address');
+    $eligible(['local_http'=>true]+$hosted);check($guard(null,$outside)===false,'delegated open recipients refused after a policy edit on an ineligible installation, even with a ready route');
+    check($guard(null,$message)===false,'delegated open recipients refuse even roster addresses when ineligible');
+    $eligible($hosted);
+    $cc['to']=['other@example.test'];$cc['headers']="Bcc: outsider@example.test";check($guard(null,$cc)===false,'delegated open recipients still refuse Bcc');
+    $delegated['recipient_policy']='everyone';atomic_json($dir.'/mail.json',$delegated);check($guard(null,$outside)===false,'delegated unknown recipient policy fails closed');
+    check([Synthetic_Mailer::$smtp,Synthetic_Mailer::$mail]===$sends,'no transport ran during delegated checks');
+    check(open_recipients_eligible(['http_basic'=>['username'=>'u','password'=>'p'],'local_http'=>false])===true,'eligibility: hosted with private HTTP access');
+    check(open_recipients_eligible(['http_basic'=>['username'=>'u','password'=>'p'],'local_http'=>true])===false&&open_recipients_eligible(['local_http'=>false])===false,'eligibility: local or no private access is ineligible');
+    // Optional pinned FluentSMTP in the bundle (#412).
+    mkdir($dir.'/inputs');mkdir($dir.'/core');mkdir($dir.'/notices');file_put_contents($dir.'/core/index.php','<?php // synthetic core');
+    foreach(['LICENSE','THIRD_PARTY_NOTICES.md'] as $notice){file_put_contents($dir.'/notices/'.$notice,'synthetic');}
+    $inputs=['jlife-studies'=>'jlife-studies.zip','jlife-huddles'=>'jlife-huddles.zip','jlife-challenges'=>'jlife-challenges.zip','jlife-auth'=>'jlife-auth.zip','jlife-scripture'=>'jlife-scripture.zip','polylang'=>'polylang.3.9.2.zip'];
+    foreach($inputs as $name=>$file){$zip=new ZipArchive();$zip->open($dir.'/inputs/'.$file,ZipArchive::CREATE);$zip->addFromString($name.'/'.$name.'.php','<?php // synthetic');$zip->close();}
+    $profile=['version'=>'synthetic','title'=>'Synthetic','core_version'=>'0.0','approved_for_this_deployment'=>true,'rights_review'=>'synthetic test only','seed_scripts'=>[],'reading_plans'=>[]];
+    atomic_json($dir.'/inputs/manifest.json',['commit'=>str_repeat('a',40),'files'=>inventory($dir.'/inputs',['manifest.json'])]);
+    assemble_bundle($dir.'/inputs',$dir.'/core',$profile,$dir.'/bundle-a',$dir.'/notices');
+    check(read_json($dir.'/bundle-a/manifest.json')['plugins']===$inputs,'without the FluentSMTP input the plugin set is unchanged');
+    $zip=new ZipArchive();$zip->open($dir.'/inputs/'.LATOC_FLUENTSMTP_ZIP,ZipArchive::CREATE);$zip->addFromString('fluent-smtp/fluent-smtp.php','<?php // not the reviewed plugin');$zip->close();
+    atomic_json($dir.'/inputs/manifest.json',['commit'=>str_repeat('a',40),'files'=>inventory($dir.'/inputs',['manifest.json'])]);
+    refuses(static fn()=>assemble_bundle($dir.'/inputs',$dir.'/core',$profile,$dir.'/bundle-b',$dir.'/notices'),'FluentSMTP input differing from the pinned ZIP refused');
+    check(!file_exists($dir.'/bundle-b'),'refused FluentSMTP input leaves no bundle');
     echo $count." safety checks passed.\n";
 } finally {
     // Only the random test directory created above; no operator cleanup/reset.
