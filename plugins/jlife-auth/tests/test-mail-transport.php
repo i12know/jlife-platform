@@ -496,6 +496,27 @@ class Test_Mail_Transport_Guard extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Installer delegated mode (#412) is recognised, does not conflict, and still
+	 * needs the explicitly selected, ready FluentSMTP route.
+	 */
+	public function test_installer_delegated_mode_needs_the_selected_ready_route() {
+		eval( 'function latoc_operator_mail_policy() { return array( "mode" => "delegated" ); }' ); // phpcs:ignore Squiz.PHP.Eval.Discouraged -- stands in for the installer runtime in this isolated process.
+		$this->assertSame( 'delegated', jlife_mail_installer_mode(), 'recognised, not coerced to blocked' );
+		$this->assertNotContains( 'installer_smtp', jlife_mail_competing_transports() );
+		$this->assertSame( 'legacy', jlife_mail_transport(), 'the installer never selects the route' );
+
+		$this->install_fluentsmtp();
+		$this->assertSame( 'ready', jlife_mail_verdict() );
+		$this->assertTrue( $this->send(), 'the selected, ready route carries it' );
+		$this->assertCount( 1, $this->mailer->mock_sent );
+
+		update_option( 'fluentmail-settings', array( 'connections' => array() ) );
+		$this->assertSame( 'not_configured', jlife_mail_verdict() );
+		$this->assertFalse( $this->send(), 'an unready route refuses' );
+		$this->assertCount( 1, $this->mailer->mock_sent, 'nothing more was sent' );
+	}
+
+	/**
 	 * The route does not touch Reply-To, unsubscribe headers or the plain-text alternative.
 	 */
 	public function test_standard_headers_and_plain_text_pass_through() {

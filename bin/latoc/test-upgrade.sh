@@ -32,7 +32,9 @@ NEXT3=4444444444444444444444444444444444444444
 PASSES=0
 SERVER_PID=""
 
-cleanup() { [ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null || true; }
+SERVER2_PID=""
+FLUENTSMTP_SHA256=42ba4c0072420fcfe5e83fc2aa25ae866b387d69a623ce72bffaaa586c7f30b8
+cleanup() { [ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null || true; [ -n "$SERVER2_PID" ] && kill "$SERVER2_PID" 2>/dev/null || true; }
 trap cleanup EXIT
 fail() { echo "FAIL: $*" >&2; [ -f "$W/server.log" ] && tail -n 20 "$W/server.log" >&2; exit 1; }
 pass() { PASSES=$((PASSES + 1)); echo "PASS $*"; }
@@ -69,6 +71,8 @@ curl -fsSL -o "$W/cli/wp-cli.phar" "$base_url"
 [ "$(curl -fsSL "$base_url.sha512" | awk '{print $1}')" = "$(sha512sum "$W/cli/wp-cli.phar" | awk '{print $1}')" ] || fail "WP-CLI checksum"
 "$PHP" "$W/cli/wp-cli.phar" core download --version="$CORE_VERSION" --path="$W/core" --quiet
 curl -fsSL -o "$W/polylang.3.9.2.zip" https://downloads.wordpress.org/plugin/polylang.3.9.2.zip
+curl -fsSL -o "$W/fluent-smtp.2.5.0.zip" https://downloads.wordpress.org/plugin/fluent-smtp.2.5.0.zip
+[ "$(sha256sum "$W/fluent-smtp.2.5.0.zip" | awk '{print $1}')" = "$FLUENTSMTP_SHA256" ] || fail "FluentSMTP 2.5.0 checksum"
 
 mysql -uroot -proot -h127.0.0.1 -e "CREATE DATABASE $DB; CREATE DATABASE latoc_production;" 2>/dev/null
 mysql -uroot -proot -h127.0.0.1 -e "CREATE USER '$DB_USER'@'%' IDENTIFIED WITH mysql_native_password BY '$DB_PASS'" 2>/dev/null \
@@ -167,6 +171,15 @@ echo '<?php // unexpected' > "$W/root/wp-content/plugins/jlife-auth/unexpected.p
 refuse "installed code drift" "Installed code differs" upgrade "$NEXT" t8
 rm "$W/root/wp-content/plugins/jlife-auth/unexpected.php"
 unchanged "$S0" "all wrong-target refusals"
+
+# FluentSMTP cannot be added to an installed generation without it: the plugin set must not change in place (#412).
+make_inputs "$W/inputs-fluent-add" "$W/src-next"
+cp "$W/fluent-smtp.2.5.0.zip" "$W/inputs-fluent-add/"
+FLUENT_ADD=5555555555555555555555555555555555555555
+refuse "adding FluentSMTP in an in-place upgrade" "Adding FluentSMTP changes the plugin set" \
+  installer stage --config="$CFG" --inputs="$W/inputs-fluent-add" --commit="$FLUENT_ADD" --output="$W/releases/$FLUENT_ADD" --candidate="$W/private/candidate-$FLUENT_ADD.json"
+[ ! -e "$W/releases/$FLUENT_ADD" ] && [ ! -e "$W/private/candidate-$FLUENT_ADD.json" ] || fail "refused FluentSMTP staging left a release or candidate"
+unchanged "$S0" "refused FluentSMTP addition"
 
 # --- 2. Backup failure: stop before any change --------------------------------
 chmod 500 "$W/backups"
@@ -309,6 +322,154 @@ stage "$NEXT" "$W/src-next" >/dev/null 2>&1 || true
 S3="$(state)"
 refuse "older build against a newer schema" "Schema downgrade refused" upgrade "$NEXT" qa-downgrade
 unchanged "$S3" "schema downgrade refusal"
+
+# --- 8. Fresh delegated-mail install with the pinned FluentSMTP (#412) --------
+# A separate disposable installation (own database, directories, port and .test host). No mail connection is
+# configured, so delegated mode must refuse every wp_mail(); nothing is ever delivered.
+D="$W/delegated"; DPORT=8098; DHOST=latoc-ci-delegated.test; DURL="http://$DHOST"; DDB=latoc_upgrade_ci_dlg
+mkdir -p "$D"/{root,state,photos,backups,private,releases}
+chmod 755 "$D/root" "$D/releases"
+mysql -uroot -proot -h127.0.0.1 -e "CREATE DATABASE $DDB; GRANT ALL ON $DDB.* TO '$DB_USER'@'%'" 2>/dev/null
+dwp_cli() { "$PHP" "$W/cli/wp-cli.phar" --path="$D/root" --url="$DURL" "$@"; }
+make_inputs "$D/inputs" "$W/src-base"
+cp "$W/polylang.3.9.2.zip" "$W/fluent-smtp.2.5.0.zip" "$D/inputs/"
+"$PHP" -r 'require $argv[1]; atomic_json($argv[2]."/manifest.json",["commit"=>$argv[3],"files"=>inventory($argv[2],["manifest.json"])]);' "$TOOLS/installer.php" "$D/inputs" "$BASE"
+"$PHP" "$TOOLS/assemble.php" "$D/inputs" "$W/core" "$W/private/profile.json" "$D/releases/bundle" | tee "$D/assemble.txt"
+[ "$(jq -r '.plugins["fluent-smtp"]' "$D/releases/bundle/manifest.json")" = fluent-smtp.2.5.0.zip ] || fail "bundle manifest lacks fluent-smtp"
+pass "bundle assembled with the pinned FluentSMTP listed in its manifest plugins"
+cat > "$D/private/mail.json" <<EOF
+{"site_url":"$DURL","mode":"delegated","recipient_policy":"allowlist","approved_recipients":["tester@example.test"]}
+EOF
+# dcfg FILE BUNDLE MANIFEST_SHA: write a private configuration for the delegated installation.
+dcfg() {
+  cat > "$1" <<EOF
+{"format":1,"installation_id":"$INSTALLATION_ID-dlg","url":"$DURL","local_http":true,"probe_origin":"http://127.0.0.1:$DPORT",
+ "root":"$D/root","state":"$D/state","photos":"$D/photos","backups":"$D/backups","core_source":"$W/core",
+ "bundle":"$2","manifest_sha256":"$3","php_branch":"8.4","php_bin":"$PHP","wp_cli":"$W/cli/wp-cli.phar",
+ "database":{"host":"127.0.0.1","port":3306,"name":"$DDB","user":"$DB_USER","password":"$DB_PASS","prefix":"latoc_"},
+ "administrator":{"login":"ci-owner","email":"owner@example.test","password":"$DB_PASS-administrator"},
+ "mail_file":"$D/private/mail.json","protected_roots":["$W/production-root"],"protected_databases":["latoc_production"]}
+EOF
+}
+dcfg "$D/private/bad.json" "$W/releases/$BASE" "$MANIFEST_SHA"
+dcfg "$D/private/installation.json" "$D/releases/bundle" "$(sed -n 's/.*SHA256: //p' "$D/assemble.txt")"
+chmod 600 "$D/private/"*.json
+refuse "delegated mail with a bundle lacking FluentSMTP" "Delegated mail needs a bundle that includes the pinned FluentSMTP" installer preflight --config="$D/private/bad.json"
+DCFG="$D/private/installation.json"
+PHP_CLI_SERVER_WORKERS=4 "$PHP" -S "127.0.0.1:$DPORT" -t "$D/root" "$REPO/bin/cloud-dev-router.php" >"$D/server.log" 2>&1 &
+SERVER2_PID=$!
+installer install --config="$DCFG"
+installer verify --config="$DCFG"
+pass "delegated install succeeded and the installer's verify passed"
+[ "$(dwp_cli plugin get fluent-smtp --field=status)" = active ] || fail "FluentSMTP not active in delegated mode"
+[ "$(dwp_cli eval 'echo defined("FLUENTMAIL_LOG_OFF") && true === FLUENTMAIL_LOG_OFF ? "off" : "on";')" = off ] || fail "FluentSMTP logging not forced off"
+pass "FluentSMTP active with its log forced off"
+[ "$(dwp_cli eval 'var_export(wp_mail("tester@example.test","s","b"));' | tail -n 1)" = false ] || fail "delegated mode sent mail without a selected, ready route"
+pass "delegated mode refuses wp_mail() while no route is selected and ready"
+[ "$(jq -r '.open_recipients_eligible' "$D/state/installation.json")" = false ] || fail "local installation recorded as eligible for open recipients"
+pass "journal records a local installation as ineligible for open recipients"
+# A later policy edit to open recipients on this ineligible installation must not reach any transport.
+dmail() { printf '%s\n' "$1" > "$D/private/mail.json"; chmod 600 "$D/private/mail.json"; }
+dmail "{\"site_url\":\"$DURL\",\"mode\":\"delegated\",\"recipient_policy\":\"any\",\"approved_recipients\":[]}"
+[ "$(dwp_cli eval 'var_export(wp_mail("someone@example.test","s","b"));' | tail -n 1)" = false ] || fail "open recipients accepted on an ineligible installation"
+pass "open recipients refused at send time on an ineligible installation"
+# Verification sees network-wide FluentSMTP activation as well as per-site activation.
+dverify() { "$PHP" "$W/cli/wp-cli.phar" --path="$D/root" --url="$DURL" eval-file "$TOOLS/wordpress.php" "$DCFG" verify >"$W/out.txt" 2>&1; }
+dwp_cli plugin deactivate fluent-smtp --quiet
+dwp_cli plugin activate fluent-smtp --network --quiet
+dmail "{\"site_url\":\"$DURL\",\"mode\":\"smtp\",\"recipient_policy\":\"allowlist\",\"approved_recipients\":[\"tester@example.test\"],\"host\":\"smtp.example.test\",\"port\":465,\"encryption\":\"ssl\",\"username\":\"synthetic\",\"password\":\"synthetic\",\"from_email\":\"sender@example.test\",\"from_name\":\"Synthetic\"}"
+if dverify; then cat "$W/out.txt"; fail "verify passed with installer SMTP and network-active FluentSMTP"; fi
+grep -qF "Mail mode and FluentSMTP state disagree" "$W/out.txt" || { cat "$W/out.txt"; fail "network-active FluentSMTP conflict not named"; }
+pass "verify refuses installer SMTP while FluentSMTP is network-active"
+dmail "{\"site_url\":\"$DURL\",\"mode\":\"delegated\",\"recipient_policy\":\"allowlist\",\"approved_recipients\":[\"tester@example.test\"]}"
+dverify || { cat "$W/out.txt"; fail "verify refused delegated mode with network-active FluentSMTP"; }
+pass "verify accepts delegated mode with network-active FluentSMTP"
+dwp_cli plugin deactivate fluent-smtp --network --quiet
+dwp_cli plugin activate fluent-smtp --quiet
+installer verify --config="$DCFG"
+pass "delegated installation verifies again after restoring per-site activation"
+
+# Positive handoff (#413): with the FluentSMTP route selected and ready, delegated mode hands the installer's
+# validated message to FluentSMTP exactly once. The provider is mocked in-process: the pinned plugin's own Brevo
+# driver runs, but every HTTP request is answered by pre_http_request before any connection is opened, and the
+# only key is a synthetic constant. Nothing reaches a network, a PHPMailer send or PHP mail().
+dwp_cli option update jlife_mail_transport fluentsmtp --quiet
+dwp_cli option update fluentmail-settings --format=json --quiet '{"connections":{"ci-mock":{"title":"CI mock","provider_settings":{"provider":"sendinblue","sender_name":"Synthetic","sender_email":"sender@example.test","force_from_name":"no","force_from_email":"yes","return_path":"yes","key_store":"wp_config","api_key":""}}},"mappings":{"sender@example.test":"ci-mock"},"misc":{"default_connection":"ci-mock","fallback_connection":"","simulate_emails":"no","log_emails":"no"}}'
+cat > "$W/delegated-handoff.php" <<'PHP'
+<?php
+// Synthetic, test-only key: the request carrying it is answered below and never leaves this process.
+define( 'FLUENTMAIL_SENDINBLUE_API_KEY', 'synthetic-ci-not-a-key' );
+$seen = array( 'provider' => 0, 'other_http' => 0, 'mailer_sends' => 0, 'smtp_connects' => 0, 'counted_mailer' => 0, 'to' => '', 'key' => '' );
+add_filter( 'pre_http_request', function ( $pre, $args, $url ) use ( &$seen ) {
+	if ( 'https://api.brevo.com/v3/smtp/email' !== $url ) {
+		++$seen['other_http'];
+		return new WP_Error( 'ci_blocked', 'unexpected outbound request' );
+	}
+	++$seen['provider'];
+	$body        = json_decode( (string) $args['body'], true );
+	$seen['to']  = (string) ( $body['to'][0]['email'] ?? '' );
+	$seen['key'] = (string) ( $args['headers']['Api-Key'] ?? '' );
+	return array( 'headers' => array(), 'body' => '{"messageId":"<ci-mock@example.test>"}', 'response' => array( 'code' => 201, 'message' => 'Created' ), 'cookies' => array(), 'filename' => null );
+}, PHP_INT_MAX, 3 );
+// FluentSMTP composes every message in the global PHPMailer even when its driver sends over HTTP, and reuses that
+// global when it is already a PHPMailer. Seed it with a subclass that counts and refuses at PHPMailer's delivery
+// boundary (send() and postSend()), before any transport is chosen, so zero means no PHPMailer delivery began.
+require_once ABSPATH . WPINC . '/PHPMailer/PHPMailer.php';
+require_once ABSPATH . WPINC . '/PHPMailer/SMTP.php';
+require_once ABSPATH . WPINC . '/PHPMailer/Exception.php';
+$GLOBALS['phpmailer'] = new class( $seen ) extends PHPMailer\PHPMailer\PHPMailer {
+	private $seen;
+	public function __construct( array &$seen ) { parent::__construct( true ); $this->seen = &$seen; }
+	public function send() { ++$this->seen['mailer_sends']; return false; }
+	public function postSend() { ++$this->seen['mailer_sends']; return false; }
+	public function countsSends() { return true; }
+};
+// Backstop: should a delivery still get past that boundary, route it to an SMTP trap that counts and never connects.
+add_action( 'phpmailer_init', function ( $mailer ) use ( &$seen ) {
+	$seen['counted_mailer'] = method_exists( $mailer, 'countsSends' ) ? 1 : 0;
+	$mailer->isSMTP();
+	$mailer->Host        = '127.0.0.1';
+	$mailer->Port        = 9;
+	$mailer->SMTPAutoTLS = false;
+	$mailer->setSMTPInstance( new class( $seen ) extends PHPMailer\PHPMailer\SMTP {
+		private $seen;
+		public function __construct( array &$seen ) { $this->seen = &$seen; }
+		public function connect( $host, $port = null, $timeout = 30, $options = array() ) { ++$this->seen['smtp_connects']; return false; }
+	} );
+} );
+// 'absent' when this tree's jlife-auth predates J-Life's FluentSMTP route (#200), as on main before it lands.
+$verdict = function_exists( 'jlife_mail_verdict' ) ? jlife_mail_verdict() : 'absent';
+$sent   = wp_mail( 'tester@example.test', 'CI handoff', 'Synthetic body.' );
+echo wp_json_encode( array( 'verdict' => $verdict, 'sent' => $sent ) + $seen ), "\n";
+PHP
+# The bin/latoc tree must be identical on main and latoc-ux (QA deploy gate), but J-Life's FluentSMTP route (#200)
+# is on latoc-ux only. Which case runs follows the jlife-auth under test, decided from the repository rather than
+# at runtime, so a route that is present but broken fails here instead of being skipped.
+if [ -f "$REPO/plugins/jlife-auth/includes/mail-transport.php" ]; then
+OUT="$(dwp_cli eval-file "$W/delegated-handoff.php" | tail -n 1)"
+[ "$(jq -r '.verdict' <<<"$OUT")" = ready ] || fail "FluentSMTP route not ready for the positive handoff: $OUT"
+[ "$(jq -r '.sent' <<<"$OUT")" = true ] || fail "delegated mode did not hand a ready message to FluentSMTP: $OUT"
+[ "$(jq -r '.provider' <<<"$OUT")" = 1 ] || fail "FluentSMTP handoff count is not exactly one: $OUT"
+[ "$(jq -r '.counted_mailer' <<<"$OUT")" = 1 ] || fail "FluentSMTP did not compose in the counting PHPMailer, so the send count proves nothing: $OUT"
+[ "$(jq -r '.other_http' <<<"$OUT")" = 0 ] && [ "$(jq -r '.mailer_sends' <<<"$OUT")" = 0 ] && [ "$(jq -r '.smtp_connects' <<<"$OUT")" = 0 ] || fail "a send left the mocked provider: $OUT"
+[ "$(jq -r '.to' <<<"$OUT")" = tester@example.test ] && [ "$(jq -r '.key' <<<"$OUT")" = synthetic-ci-not-a-key ] || fail "mocked provider saw the wrong recipient or key: $OUT"
+pass "delegated mode hands one message to FluentSMTP's driver (mocked provider, synthetic key, no real send)"
+dmail "{\"site_url\":\"$DURL\",\"mode\":\"delegated\",\"recipient_policy\":\"allowlist\",\"approved_recipients\":[\"approved@example.test\"]}"
+OUT="$(dwp_cli eval-file "$W/delegated-handoff.php" | tail -n 1)"
+[ "$(jq -r '.verdict' <<<"$OUT")" = ready ] || fail "FluentSMTP route not ready for the refusal check, so it proves nothing: $OUT"
+[ "$(jq -r '.sent' <<<"$OUT")" = false ] && [ "$(jq -r '.provider' <<<"$OUT")" = 0 ] && [ "$(jq -r '.other_http' <<<"$OUT")" = 0 ] || fail "a recipient outside the allowlist reached FluentSMTP: $OUT"
+[ "$(jq -r '.mailer_sends' <<<"$OUT")" = 0 ] && [ "$(jq -r '.smtp_connects' <<<"$OUT")" = 0 ] || fail "a recipient outside the allowlist reached a PHPMailer delivery: $OUT"
+pass "with the route ready, a recipient outside the allowlist never reaches FluentSMTP or a PHPMailer delivery"
+else
+# No J-Life route in this tree: even with FluentSMTP active and fully configured, delegated mode must fail closed.
+OUT="$(dwp_cli eval-file "$W/delegated-handoff.php" | tail -n 1)"
+[ "$(jq -r '.verdict' <<<"$OUT")" = absent ] || fail "expected no J-Life FluentSMTP route in this tree: $OUT"
+[ "$(jq -r '.sent' <<<"$OUT")" = false ] && [ "$(jq -r '.provider' <<<"$OUT")" = 0 ] && [ "$(jq -r '.other_http' <<<"$OUT")" = 0 ] || fail "delegated mode reached FluentSMTP without J-Life's route: $OUT"
+[ "$(jq -r '.mailer_sends' <<<"$OUT")" = 0 ] && [ "$(jq -r '.smtp_connects' <<<"$OUT")" = 0 ] || fail "delegated mode reached a PHPMailer delivery without J-Life's route: $OUT"
+pass "without J-Life's FluentSMTP route in this tree, delegated mode refuses even with FluentSMTP configured"
+fi
+installer verify --config="$DCFG"
+pass "delegated installation verifies with FluentSMTP configured"
 
 [ "$PRODUCTION_BEFORE" = "$(find "$W/production-root" -type f -exec sha256sum {} + | sort)" ] || fail "decoy live root changed"
 [ "$(mysql -uroot -proot -h127.0.0.1 -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='latoc_production'" 2>/dev/null)" = 0 ] || fail "decoy live database changed"
