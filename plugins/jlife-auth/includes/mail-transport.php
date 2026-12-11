@@ -55,7 +55,11 @@ function jlife_mail_transport() {
 /**
  * Installer-managed mail mode, when the installer's runtime policy is loaded.
  *
- * @return string '' when absent, else blocked|capture|smtp.
+ * 'delegated' (#412) hands the installer's validated message to FluentSMTP. It
+ * is neither installer-managed nor a competing transport: delivery then needs
+ * the explicitly selected FluentSMTP route and its usual readiness checks.
+ *
+ * @return string '' when absent, else blocked|capture|smtp|delegated.
  */
 function jlife_mail_installer_mode() {
 	if ( ! function_exists( 'latoc_operator_mail_policy' ) ) {
@@ -63,7 +67,7 @@ function jlife_mail_installer_mode() {
 	}
 	$policy = latoc_operator_mail_policy();
 	$mode   = is_array( $policy ) && isset( $policy['mode'] ) && is_string( $policy['mode'] ) ? $policy['mode'] : 'blocked';
-	return in_array( $mode, array( 'blocked', 'capture', 'smtp' ), true ) ? $mode : 'blocked';
+	return in_array( $mode, array( 'blocked', 'capture', 'smtp', 'delegated' ), true ) ? $mode : 'blocked';
 }
 
 /**

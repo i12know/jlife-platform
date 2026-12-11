@@ -74,6 +74,11 @@ try {
 	Latoc_Transport_Probe::$fail = true;
 	$assert( false === wp_mail( 'tester@example.test', 'Synthetic failure', 'Synthetic' ) && Latoc_Transport_Probe::$mail_count === 0, 'real SMTP failure never invokes PHP mail' );
 	$assert( $phpmailer === $previous, 'failed real send restores prior mailer' );
+	// Delegated (#412) without FluentSMTP owning wp_mail() and its route selected: refused, no transport.
+	Latoc_Transport_Probe::$fail = false;
+	$write( array( 'site_url' => untrailingslashit( home_url() ), 'mode' => 'delegated', 'approved_recipients' => array( 'tester@example.test' ) ) );
+	$before = array( Latoc_Transport_Probe::$smtp_count, Latoc_Transport_Probe::$mail_count );
+	$assert( false === wp_mail( 'tester@example.test', 'Delegated must refuse', 'Synthetic' ) && array( Latoc_Transport_Probe::$smtp_count, Latoc_Transport_Probe::$mail_count ) === $before, 'real wp_mail: delegated without a selected, ready FluentSMTP route never reaches SMTP or PHP mail' );
 } catch ( Throwable $error ) { $failure = $error->getMessage(); }
 finally {
 	if ( $flip ) { remove_action( 'phpmailer_init', $flip, 5 ); }

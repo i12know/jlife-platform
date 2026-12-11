@@ -45,7 +45,7 @@ When the **legacy** route is selected but FluentSMTP defines `wp_mail()` and a l
 
 When legacy is selected and no J-Life legacy transport is enabled, but FluentSMTP still defines `wp_mail()`, J-Life does not interfere (an installation may rely on an independently configured mail plugin). It reports the state instead: saving legacy says FluentSMTP is still active and still sending, the settings page and `wp jlife mail status` (`fluentsmtp_still_sending`) say the same, and the way back is to deactivate FluentSMTP. Owning `wp_mail()` is not the same as being able to send: if a legacy transport is also enabled, the conflict guard refuses every message, so the page says sending is blocked (`delivery_blocked` in the CLI status) rather than "still sending", and the instruction is the same: deactivate FluentSMTP.
 
-The installer's **blocked** and **capture** modes still decide first (the guard defers and refuses if nobody answers). The installer's **smtp** mode is a conflicting transport until #331 adds a delegated mode.
+The installer's **blocked** and **capture** modes still decide first (the guard defers and refuses if nobody answers). The installer's **smtp** mode is a conflicting transport. Its **delegated** mode (#412) is not: it applies the installer's recipient and Cc/Bcc checks, then lets the message continue only when FluentSMTP is the explicitly selected route and ready.
 
 ## What is reported
 
@@ -59,11 +59,10 @@ The installer's **blocked** and **capture** modes still decide first (the guard 
 - The 300-a-day cap is the Brevo free-plan default and applies only to the legacy route; with FluentSMTP no limit is assumed (the `jlife_challenges_reminder_daily_limit` filter can set one).
 - Recipients are normal participants: no allowlist, expiry or approval step. Unsubscribe and Reply-To are standard headers passed to `wp_mail()` and are not altered; the HTML code email keeps its plain-text alternative on SMTP connections. **Limit:** FluentSMTP's Brevo API driver sends `textContent` only for a `multipart/alternative` or `text/plain` message, so J-Life's HTML emails (which carry the plain-text part as PHPMailer's `AltBody`) reach Brevo as HTML only. This is FluentSMTP's native behaviour and is accepted; there is no J-Life adapter. Use an SMTP connection if a plain-text part is required.
 
-## For #331 (installer packaging, separate change)
+## Installer delegated mode (#412)
 
-- Bundle FluentSMTP verified against the SHA-256 above; add the notices row; write `FLUENTMAIL_LOG_OFF` per installation.
-- Add a delegated installer mode that keeps the Cc/Bcc refusal and recipient policy and then hands off to `wp_mail()`.
-- `bin/latoc` and deployment tooling changes belong to #331 and its QA-integrity gate, not to this change.
+- Done in #412: optional bundling verified against the SHA-256 above (fresh installations only), the notices row, `FLUENTMAIL_LOG_OFF` from the installer's MU runtime, and the delegated mode. See [portable-latoc-installer.md](portable-latoc-installer.md).
+- Still separate: adding FluentSMTP to an existing installation (hosted QA) and any `bin/package` distribution change (#331, #362). `bin/latoc` changes stay subject to the QA-integrity gate.
 
 ## Known limits
 
