@@ -437,10 +437,15 @@ add_action( 'phpmailer_init', function ( $mailer ) use ( &$seen ) {
 		public function connect( $host, $port = null, $timeout = 30, $options = array() ) { ++$this->seen['smtp_connects']; return false; }
 	} );
 } );
-$verdict = jlife_mail_verdict();
-$sent    = wp_mail( 'tester@example.test', 'CI handoff', 'Synthetic body.' );
+// 'absent' when this tree's jlife-auth predates J-Life's FluentSMTP route (#200), as on main before it lands.
+$verdict = function_exists( 'jlife_mail_verdict' ) ? jlife_mail_verdict() : 'absent';
+$sent   = wp_mail( 'tester@example.test', 'CI handoff', 'Synthetic body.' );
 echo wp_json_encode( array( 'verdict' => $verdict, 'sent' => $sent ) + $seen ), "\n";
 PHP
+# The bin/latoc tree must be identical on main and latoc-ux (QA deploy gate), but J-Life's FluentSMTP route (#200)
+# is on latoc-ux only. Which case runs follows the jlife-auth under test, decided from the repository rather than
+# at runtime, so a route that is present but broken fails here instead of being skipped.
+if [ -f "$REPO/plugins/jlife-auth/includes/mail-transport.php" ]; then
 OUT="$(dwp_cli eval-file "$W/delegated-handoff.php" | tail -n 1)"
 [ "$(jq -r '.verdict' <<<"$OUT")" = ready ] || fail "FluentSMTP route not ready for the positive handoff: $OUT"
 [ "$(jq -r '.sent' <<<"$OUT")" = true ] || fail "delegated mode did not hand a ready message to FluentSMTP: $OUT"
@@ -455,8 +460,16 @@ OUT="$(dwp_cli eval-file "$W/delegated-handoff.php" | tail -n 1)"
 [ "$(jq -r '.sent' <<<"$OUT")" = false ] && [ "$(jq -r '.provider' <<<"$OUT")" = 0 ] && [ "$(jq -r '.other_http' <<<"$OUT")" = 0 ] || fail "a recipient outside the allowlist reached FluentSMTP: $OUT"
 [ "$(jq -r '.mailer_sends' <<<"$OUT")" = 0 ] && [ "$(jq -r '.smtp_connects' <<<"$OUT")" = 0 ] || fail "a recipient outside the allowlist reached a PHPMailer delivery: $OUT"
 pass "with the route ready, a recipient outside the allowlist never reaches FluentSMTP or a PHPMailer delivery"
+else
+# No J-Life route in this tree: even with FluentSMTP active and fully configured, delegated mode must fail closed.
+OUT="$(dwp_cli eval-file "$W/delegated-handoff.php" | tail -n 1)"
+[ "$(jq -r '.verdict' <<<"$OUT")" = absent ] || fail "expected no J-Life FluentSMTP route in this tree: $OUT"
+[ "$(jq -r '.sent' <<<"$OUT")" = false ] && [ "$(jq -r '.provider' <<<"$OUT")" = 0 ] && [ "$(jq -r '.other_http' <<<"$OUT")" = 0 ] || fail "delegated mode reached FluentSMTP without J-Life's route: $OUT"
+[ "$(jq -r '.mailer_sends' <<<"$OUT")" = 0 ] && [ "$(jq -r '.smtp_connects' <<<"$OUT")" = 0 ] || fail "delegated mode reached a PHPMailer delivery without J-Life's route: $OUT"
+pass "without J-Life's FluentSMTP route in this tree, delegated mode refuses even with FluentSMTP configured"
+fi
 installer verify --config="$DCFG"
-pass "delegated installation verifies with the FluentSMTP route selected and ready"
+pass "delegated installation verifies with FluentSMTP configured"
 
 [ "$PRODUCTION_BEFORE" = "$(find "$W/production-root" -type f -exec sha256sum {} + | sort)" ] || fail "decoy live root changed"
 [ "$(mysql -uroot -proot -h127.0.0.1 -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='latoc_production'" 2>/dev/null)" = 0 ] || fail "decoy live database changed"
