@@ -2,7 +2,16 @@
 (() => {
   'use strict';
   const details = document.querySelector('.jl-group-roster');
-  if (!details || !window.fetch || !window.AbortController) return;
+  if (!details) return;
+
+  // The wide layout follows this class, not :has() (#394): set at load, so a server-opened roster is covered, and on every toggle.
+  const head = details.closest('.jl-group-head');
+  const syncOpen = () => {
+    if (head) head.classList.toggle('is-roster-open', details.open);
+  };
+  syncOpen();
+  details.addEventListener('toggle', syncOpen);
+  if (!window.fetch || !window.AbortController) return;
 
   const panel = details.querySelector('[data-roster-url]');
   const names = panel.querySelector('[data-roster-names]');
