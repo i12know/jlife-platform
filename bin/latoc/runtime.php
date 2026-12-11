@@ -12,6 +12,13 @@ if ( ! ( defined( 'WP_CLI' ) && WP_CLI ) && is_file( JLIFE_INSTALL_STATE . '/mai
 	exit( 'Temporarily unavailable for maintenance.' );
 }
 
+// FluentSMTP (bundled only for the delegated mode) must never store email logs
+// or message content. Defined here, not in the hash-pinned wp-config.php, so
+// existing installations keep their configuration and upgrade unchanged.
+if ( ! defined( 'FLUENTMAIL_LOG_OFF' ) ) {
+	define( 'FLUENTMAIL_LOG_OFF', true );
+}
+
 /** Read only this installation's separately managed private mail policy. */
 function latoc_operator_mail_policy() {
 	$policy = json_decode( (string) @file_get_contents( JLIFE_INSTALL_MAIL ), true );
@@ -23,7 +30,7 @@ add_filter( 'pre_option_jlife_reminders_mode', static fn() => 'off' );
 function latoc_operator_mail_guard( $pre, $atts ) {
 	$p = latoc_operator_mail_policy();
 	$mode = $p['mode'] ?? 'blocked';
-	if ( ! in_array( $mode, array( 'capture', 'smtp' ), true ) ) { return false; }
+	if ( ! in_array( $mode, array( 'capture', 'smtp', 'delegated' ), true ) ) { return false; }
 	// No hidden Cc/Bcc delivery outside the approved roster.
 	$headers = is_array( $atts['headers'] ?? null ) ? implode( "\n", $atts['headers'] ) : (string) ( $atts['headers'] ?? '' );
 	if ( preg_match( '/^[ \t]*(cc|bcc)[ \t]*:/im', $headers ) ) { return false; }
@@ -51,8 +58,18 @@ function latoc_operator_mail_guard( $pre, $atts ) {
 	if ( 'allowlist' === $recipients ) {
 		$allowed = array_map( 'strtolower', (array) ( $p['approved_recipients'] ?? array() ) );
 		foreach ( $addresses as $address ) { if ( ! in_array( $address, $allowed, true ) ) { return false; } }
-	} elseif ( 'any' !== $recipients ) {
+	} elseif ( 'any' !== $recipients || ! latoc_operator_open_recipients_eligible() ) {
+		// "any" also needs the installer-verified hosted private access, so a later
+		// policy edit cannot open recipients on a local or otherwise ineligible site.
 		return false;
+	}
+	if ( 'delegated' === $mode ) {
+		// Hand the one original wp_mail() to FluentSMTP only when an administrator
+		// explicitly selected the FluentSMTP route and J-Life reports it ready
+		// (FluentSMTP owns wp_mail(), one connection, log off, not simulated).
+		// Never send here and never fall back to host PHP mail.
+		if ( null !== $pre ) { return $pre; }
+		return latoc_operator_delegation_ready() ? null : false;
 	}
 	foreach ( array( 'host', 'username', 'password', 'from_email', 'from_name' ) as $key ) {
 		if ( ! is_string( $p[$key] ?? null ) || '' === $p[$key] || preg_match( '/[\r\n]/', $p[$key] ) ) { return false; }
@@ -61,6 +78,27 @@ function latoc_operator_mail_guard( $pre, $atts ) {
 	return null !== $pre ? $pre : latoc_operator_smtp_send( $atts, $p );
 }
 add_filter( 'pre_wp_mail', 'latoc_operator_mail_guard', 1, 2 );
+
+/**
+ * Open recipients need a hosted installation behind private HTTP access, decided from the
+ * installation's own private configuration: the one the installer-owned, hash-pinned
+ * wp-config.php loads. Web PHP must already read that file (the installer's web probe verifies
+ * it as the web identity), so there is no separate file or permission to keep in step, and the
+ * private journal stays CLI-only. Anything unreadable or unexpected means no.
+ */
+function latoc_operator_open_recipients_eligible() {
+	$pointer = (string) @file_get_contents( ABSPATH . 'wp-config.php' );
+	if ( ! preg_match( '/\$c=json_decode\(file_get_contents\(\'((?:[^\'\\\\]|\\\\.)*)\'\)/', $pointer, $m ) ) { return false; }
+	$config = json_decode( (string) @file_get_contents( preg_replace( '/\\\\(.)/s', '$1', $m[1] ) ), true );
+	return is_array( $config ) && ( $config['url'] ?? null ) === untrailingslashit( home_url() )
+		&& false === ( $config['local_http'] ?? null ) && is_array( $config['http_basic'] ?? null );
+}
+
+/** Delegated delivery needs the explicitly selected, ready FluentSMTP route. */
+function latoc_operator_delegation_ready() {
+	return function_exists( 'jlife_mail_transport' ) && function_exists( 'jlife_mail_verdict' )
+		&& 'fluentsmtp' === jlife_mail_transport() && 'ready' === jlife_mail_verdict();
+}
 
 /** Configure from the validated per-send snapshot, never a second file read. */
 function latoc_operator_configure_smtp( $mailer, $p ) {
