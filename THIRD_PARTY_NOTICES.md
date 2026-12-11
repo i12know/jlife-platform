@@ -20,6 +20,8 @@ These are copied into the repository and shipped inside the plugin bundle built 
 | Kinh Thánh 1925 text (eBible.org `vie1934`) | `plugins/jlife-scripture/data/vie1934/` | n/a | Public domain per eBible.org (NT since 2019-01-01, OT since 2021-01-01) | Source URL, edition and checksums are recorded in `data/bible-versions.json` and checked by `bin/validate-scripture.js` | Content, not software. Not covered by the software license; see [content-rights.md](docs/content-rights.md). |
 | Home-screen launcher icons | `plugins/jlife-challenges/assets/launcher/` | n/a | **Open** | Not verified | Made from the owner's LATOC logo emblem (#251). A brand asset: not licensed under the software license. Rights holder wording: **[OWNER TO CONFIRM]**. |
 
+| FluentSMTP (WPManageNinja) | LATOC installer bundle, `wp-content/plugins/fluent-smtp/` | 2.5.0 | GPL-2.0-or-later | Plugin header (`License: GPL2`) and `readme.txt` (`GPLv2 or later`) checked, 2026-12-11 | Not vendored in this repository. Included in an installer bundle only when the operator supplies `fluent-smtp.2.5.0.zip`, which must match the SHA-256 pinned in `bin/latoc/installer.php` (from `downloads.wordpress.org`); activated only for the delegated mail mode (#412). Compatible with GPL-2.0-or-later. |
+
 No JavaScript or CSS libraries are bundled: the files in `plugins/*/assets/` are first-party.
 
 **Open (packaging):** the plugin bundle excludes `vendor/` and `composer.*` but does not include the root `LICENSE` or this file. Parsedown's own `LICENSE.txt` does ship. A follow-up should add `LICENSE` and `THIRD_PARTY_NOTICES.md` to the bundle. This PR does not touch the workflow.

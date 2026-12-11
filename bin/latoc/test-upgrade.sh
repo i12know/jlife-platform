@@ -32,7 +32,9 @@ NEXT3=4444444444444444444444444444444444444444
 PASSES=0
 SERVER_PID=""
 
-cleanup() { [ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null || true; }
+SERVER2_PID=""
+FLUENTSMTP_SHA256=42ba4c0072420fcfe5e83fc2aa25ae866b387d69a623ce72bffaaa586c7f30b8
+cleanup() { [ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null || true; [ -n "$SERVER2_PID" ] && kill "$SERVER2_PID" 2>/dev/null || true; }
 trap cleanup EXIT
 fail() { echo "FAIL: $*" >&2; [ -f "$W/server.log" ] && tail -n 20 "$W/server.log" >&2; exit 1; }
 pass() { PASSES=$((PASSES + 1)); echo "PASS $*"; }
@@ -69,6 +71,8 @@ curl -fsSL -o "$W/cli/wp-cli.phar" "$base_url"
 [ "$(curl -fsSL "$base_url.sha512" | awk '{print $1}')" = "$(sha512sum "$W/cli/wp-cli.phar" | awk '{print $1}')" ] || fail "WP-CLI checksum"
 "$PHP" "$W/cli/wp-cli.phar" core download --version="$CORE_VERSION" --path="$W/core" --quiet
 curl -fsSL -o "$W/polylang.3.9.2.zip" https://downloads.wordpress.org/plugin/polylang.3.9.2.zip
+curl -fsSL -o "$W/fluent-smtp.2.5.0.zip" https://downloads.wordpress.org/plugin/fluent-smtp.2.5.0.zip
+[ "$(sha256sum "$W/fluent-smtp.2.5.0.zip" | awk '{print $1}')" = "$FLUENTSMTP_SHA256" ] || fail "FluentSMTP 2.5.0 checksum"
 
 mysql -uroot -proot -h127.0.0.1 -e "CREATE DATABASE $DB; CREATE DATABASE latoc_production;" 2>/dev/null
 mysql -uroot -proot -h127.0.0.1 -e "CREATE USER '$DB_USER'@'%' IDENTIFIED WITH mysql_native_password BY '$DB_PASS'" 2>/dev/null \
@@ -167,6 +171,15 @@ echo '<?php // unexpected' > "$W/root/wp-content/plugins/jlife-auth/unexpected.p
 refuse "installed code drift" "Installed code differs" upgrade "$NEXT" t8
 rm "$W/root/wp-content/plugins/jlife-auth/unexpected.php"
 unchanged "$S0" "all wrong-target refusals"
+
+# FluentSMTP cannot be added to an installed generation without it: the plugin set must not change in place (#412).
+make_inputs "$W/inputs-fluent-add" "$W/src-next"
+cp "$W/fluent-smtp.2.5.0.zip" "$W/inputs-fluent-add/"
+FLUENT_ADD=5555555555555555555555555555555555555555
+refuse "adding FluentSMTP in an in-place upgrade" "Adding FluentSMTP changes the plugin set" \
+  installer stage --config="$CFG" --inputs="$W/inputs-fluent-add" --commit="$FLUENT_ADD" --output="$W/releases/$FLUENT_ADD" --candidate="$W/private/candidate-$FLUENT_ADD.json"
+[ ! -e "$W/releases/$FLUENT_ADD" ] && [ ! -e "$W/private/candidate-$FLUENT_ADD.json" ] || fail "refused FluentSMTP staging left a release or candidate"
+unchanged "$S0" "refused FluentSMTP addition"
 
 # --- 2. Backup failure: stop before any change --------------------------------
 chmod 500 "$W/backups"
@@ -309,6 +322,50 @@ stage "$NEXT" "$W/src-next" >/dev/null 2>&1 || true
 S3="$(state)"
 refuse "older build against a newer schema" "Schema downgrade refused" upgrade "$NEXT" qa-downgrade
 unchanged "$S3" "schema downgrade refusal"
+
+# --- 8. Fresh delegated-mail install with the pinned FluentSMTP (#412) --------
+# A separate disposable installation (own database, directories, port and .test host). No mail connection is
+# configured, so delegated mode must refuse every wp_mail(); nothing is ever delivered.
+D="$W/delegated"; DPORT=8098; DHOST=latoc-ci-delegated.test; DURL="http://$DHOST"; DDB=latoc_upgrade_ci_dlg
+mkdir -p "$D"/{root,state,photos,backups,private,releases}
+chmod 755 "$D/root" "$D/releases"
+mysql -uroot -proot -h127.0.0.1 -e "CREATE DATABASE $DDB; GRANT ALL ON $DDB.* TO '$DB_USER'@'%'" 2>/dev/null
+dwp_cli() { "$PHP" "$W/cli/wp-cli.phar" --path="$D/root" --url="$DURL" "$@"; }
+make_inputs "$D/inputs" "$W/src-base"
+cp "$W/polylang.3.9.2.zip" "$W/fluent-smtp.2.5.0.zip" "$D/inputs/"
+"$PHP" -r 'require $argv[1]; atomic_json($argv[2]."/manifest.json",["commit"=>$argv[3],"files"=>inventory($argv[2],["manifest.json"])]);' "$TOOLS/installer.php" "$D/inputs" "$BASE"
+"$PHP" "$TOOLS/assemble.php" "$D/inputs" "$W/core" "$W/private/profile.json" "$D/releases/bundle" | tee "$D/assemble.txt"
+[ "$(jq -r '.plugins["fluent-smtp"]' "$D/releases/bundle/manifest.json")" = fluent-smtp.2.5.0.zip ] || fail "bundle manifest lacks fluent-smtp"
+pass "bundle assembled with the pinned FluentSMTP listed in its manifest plugins"
+cat > "$D/private/mail.json" <<EOF
+{"site_url":"$DURL","mode":"delegated","recipient_policy":"allowlist","approved_recipients":["tester@example.test"]}
+EOF
+# dcfg FILE BUNDLE MANIFEST_SHA: write a private configuration for the delegated installation.
+dcfg() {
+  cat > "$1" <<EOF
+{"format":1,"installation_id":"$INSTALLATION_ID-dlg","url":"$DURL","local_http":true,"probe_origin":"http://127.0.0.1:$DPORT",
+ "root":"$D/root","state":"$D/state","photos":"$D/photos","backups":"$D/backups","core_source":"$W/core",
+ "bundle":"$2","manifest_sha256":"$3","php_branch":"8.4","php_bin":"$PHP","wp_cli":"$W/cli/wp-cli.phar",
+ "database":{"host":"127.0.0.1","port":3306,"name":"$DDB","user":"$DB_USER","password":"$DB_PASS","prefix":"latoc_"},
+ "administrator":{"login":"ci-owner","email":"owner@example.test","password":"$DB_PASS-administrator"},
+ "mail_file":"$D/private/mail.json","protected_roots":["$W/production-root"],"protected_databases":["latoc_production"]}
+EOF
+}
+dcfg "$D/private/bad.json" "$W/releases/$BASE" "$MANIFEST_SHA"
+dcfg "$D/private/installation.json" "$D/releases/bundle" "$(sed -n 's/.*SHA256: //p' "$D/assemble.txt")"
+chmod 600 "$D/private/"*.json
+refuse "delegated mail with a bundle lacking FluentSMTP" "Delegated mail needs a bundle that includes the pinned FluentSMTP" installer preflight --config="$D/private/bad.json"
+DCFG="$D/private/installation.json"
+PHP_CLI_SERVER_WORKERS=4 "$PHP" -S "127.0.0.1:$DPORT" -t "$D/root" "$REPO/bin/cloud-dev-router.php" >"$D/server.log" 2>&1 &
+SERVER2_PID=$!
+installer install --config="$DCFG"
+installer verify --config="$DCFG"
+pass "delegated install succeeded and the installer's verify passed"
+[ "$(dwp_cli plugin get fluent-smtp --field=status)" = active ] || fail "FluentSMTP not active in delegated mode"
+[ "$(dwp_cli eval 'echo defined("FLUENTMAIL_LOG_OFF") && true === FLUENTMAIL_LOG_OFF ? "off" : "on";')" = off ] || fail "FluentSMTP logging not forced off"
+pass "FluentSMTP active with its log forced off"
+[ "$(dwp_cli eval 'var_export(wp_mail("tester@example.test","s","b"));' | tail -n 1)" = false ] || fail "delegated mode sent mail without a selected, ready route"
+pass "delegated mode refuses wp_mail() while no route is selected and ready"
 
 [ "$PRODUCTION_BEFORE" = "$(find "$W/production-root" -type f -exec sha256sum {} + | sort)" ] || fail "decoy live root changed"
 [ "$(mysql -uroot -proot -h127.0.0.1 -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='latoc_production'" 2>/dev/null)" = 0 ] || fail "decoy live database changed"

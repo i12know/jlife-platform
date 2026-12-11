@@ -106,6 +106,37 @@ configuration, subsequent sends read the new policy, and failures return false.
 No credentials or raw SMTP diagnostics are logged. CI exercises the race with
 real WordPress/PHPMailer dispatch and instrumented transports (no network mail).
 
+### Delegated mode: FluentSMTP (#412, optional)
+
+`"mode": "delegated"` hands delivery to FluentSMTP instead of the installer's
+own SMTP. It keeps the same address checks, Cc/Bcc refusal and
+`recipient_policy` (`any` only under the same hosted, private-access
+conditions as SMTP mode). The policy holds no SMTP credentials; the provider,
+sender and key are set in FluentSMTP itself. See
+[fluentsmtp-mail-transport.md](fluentsmtp-mail-transport.md).
+
+- **Fresh installations only.** Put `fluent-smtp.2.5.0.zip` (from
+  `downloads.wordpress.org`) in the inputs and list it in the inputs manifest.
+  The assembler refuses any other bytes: the SHA-256 is pinned in
+  `installer.php`. Without that file the bundle and plugin set are unchanged.
+  `delegated` is refused unless the bundle includes FluentSMTP.
+- The installer activates FluentSMTP only when the mode is `delegated` at
+  install time. If you switch an installation that has the bundled plugin to
+  `delegated` later, activate it yourself (`wp plugin activate fluent-smtp`).
+  Verification fails if the mode is `delegated` and FluentSMTP is inactive, or
+  the mode is `smtp` and FluentSMTP is active (that combination refuses all mail).
+- The MU runtime defines `FLUENTMAIL_LOG_OFF` (no email logs or message content).
+- **Nothing is sent until an administrator explicitly selects FluentSMTP** at
+  Settings → J-Life email and that route is ready: exactly one connection, no
+  fallback or routing, not simulated, not host PHP mail. Until then every
+  message is refused, never sent through host PHP mail. The installer never
+  selects the route or creates the connection.
+- **Existing installations cannot add FluentSMTP by upgrade.** The plugin set is
+  frozen; `stage` refuses inputs that would add it. Use a reviewed new generation.
+- Restore refuses `delegated`, like `smtp`: real delivery stays off during restore.
+  FluentSMTP encrypts stored credentials with the installation's salts, so a
+  restored generation with new salts needs its connection entered again.
+
 ## Install, resume and rerun
 
 ```sh

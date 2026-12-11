@@ -26,6 +26,10 @@ if ( 'bind' === $task ) {
 	update_option( 'jlife_reminders_mode', 'off' );
 } elseif ( 'verify' === $task ) {
 	if ( get_option( 'latoc_installation_id' ) !== $cfg['installation_id'] || ! defined( 'JLIFE_PHOTO_DIR' ) || JLIFE_PHOTO_DIR !== $cfg['photos'] || ! DISABLE_WP_CRON || jlife_challenges_reminders_mode() !== 'off' ) { WP_CLI::error( 'Installation safety/ownership mismatch.' ); }
+	// Delegated mail needs FluentSMTP active with its log off; with the installer's own SMTP it must stay inactive.
+	$mail_mode     = json_decode( (string) file_get_contents( $cfg['mail_file'] ), true )['mode'] ?? 'blocked';
+	$fluent_active = in_array( 'fluent-smtp/fluent-smtp.php', (array) get_option( 'active_plugins', array() ), true );
+	if ( ( 'delegated' === $mail_mode && ( ! $fluent_active || ! defined( 'FLUENTMAIL_LOG_OFF' ) || true !== FLUENTMAIL_LOG_OFF ) ) || ( 'smtp' === $mail_mode && $fluent_active ) ) { WP_CLI::error( 'Mail mode and FluentSMTP state disagree.' ); }
 	echo wp_json_encode( array( 'core' => get_bloginfo( 'version' ), 'php' => PHP_VERSION, 'schema' => get_option( 'jlife_challenges_db_version' ), 'sites' => 1, 'reminders' => 'off' ) );
 } elseif ( 'schema' === $task ) {
 	// Explicit upgrade step (#337). Loading WordPress already ran each plugin's

@@ -6,6 +6,9 @@
  */
 declare(strict_types=1);
 const LATOC_INSTALLER_VERSION = '1.0.0';
+// Optional delegated-mail plugin (#412): bundled only when this exact reviewed ZIP is supplied.
+const LATOC_FLUENTSMTP_ZIP = 'fluent-smtp.2.5.0.zip';
+const LATOC_FLUENTSMTP_SHA256 = '42ba4c0072420fcfe5e83fc2aa25ae866b387d69a623ce72bffaaa586c7f30b8';
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 
 function require_ok(bool $ok, string $message): void { if (!$ok) { throw new RuntimeException($message); } }
@@ -100,13 +103,15 @@ function load_configuration(string $file): array {
     require_ok(preg_match('/^[A-Za-z0-9_-]{1,60}$/',$c['administrator']['login'] ?? '') === 1 && filter_var($c['administrator']['email'] ?? '', FILTER_VALIDATE_EMAIL) && strlen($c['administrator']['password'] ?? '') >= 20, 'Supply independent administrator and strong password.');
     foreach (($c['protected_roots'] ?? []) as $protected) { $protected=directory($protected); foreach (['root','state','photos','backups'] as $key) { require_ok(!below($c[$key],$protected) && !below($protected,$c[$key]), 'Target overlaps protected existing installation.'); } }
     require_ok(!in_array($d['name'], $c['protected_databases'] ?? [], true), 'Protected database refused.');
-    $policy=read_json($c['mail_file']); require_ok(($policy['site_url'] ?? '') === $c['url'] && in_array($policy['mode'] ?? '', ['blocked','capture','smtp'],true), 'Mail policy must bind this exact URL and mode.');
+    $policy=read_json($c['mail_file']); require_ok(($policy['site_url'] ?? '') === $c['url'] && in_array($policy['mode'] ?? '', ['blocked','capture','smtp','delegated'],true), 'Mail policy must bind this exact URL and mode.');
     require_ok(($policy['mode'] ?? '') !== 'capture' || ($c['local_http'] ?? false), 'Captured mail is local-only.');
-    require_ok(in_array($policy['recipient_policy'] ?? 'allowlist',['allowlist','any'],true) && (($policy['recipient_policy'] ?? 'allowlist')==='allowlist' || (($policy['mode'] ?? '')==='smtp' && isset($c['http_basic']) && !($c['local_http'] ?? false))), 'Open recipients need SMTP mode on a hosted site behind private HTTP access or the operator switch.');
+    require_ok(in_array($policy['recipient_policy'] ?? 'allowlist',['allowlist','any'],true) && (($policy['recipient_policy'] ?? 'allowlist')==='allowlist' || (in_array($policy['mode'] ?? '',['smtp','delegated'],true) && isset($c['http_basic']) && !($c['local_http'] ?? false))), 'Open recipients need SMTP or delegated mode on a hosted site behind private HTTP access or the operator switch.');
     $manifest=read_json($c['bundle'].'/manifest.json');
     require_ok(hash_equals($c['manifest_sha256'] ?? '', hash_file('sha256',$c['bundle'].'/manifest.json')), 'Pinned manifest hash mismatch.');
     require_ok(($manifest['format'] ?? null) === 1 && ($manifest['installer_version'] ?? '') === LATOC_INSTALLER_VERSION, 'Unsupported package format/installer version.');
     foreach ($manifest['files'] as $name=>$sha) { require_ok(basename($name)===$name && is_file($c['bundle'].'/'.$name) && hash_equals($sha,hash_file('sha256',$c['bundle'].'/'.$name)), 'Package file checksum mismatch.'); }
+    if (isset($manifest['plugins']['fluent-smtp'])) { require_ok($manifest['plugins']['fluent-smtp']===LATOC_FLUENTSMTP_ZIP && hash_equals(LATOC_FLUENTSMTP_SHA256,$manifest['files'][LATOC_FLUENTSMTP_ZIP] ?? ''), 'Bundled FluentSMTP differs from the reviewed pinned ZIP.'); }
+    require_ok(($policy['mode'] ?? '')!=='delegated' || isset($manifest['plugins']['fluent-smtp']), 'Delegated mail needs a bundle that includes the pinned FluentSMTP.');
     $profile=read_json($c['bundle'].'/profile.json'); require_ok(is_string($profile['rights_review'] ?? null) && trim($profile['rights_review'])!=='' && ($profile['approved_for_this_deployment'] ?? false) === true, 'Separate deployment content/asset rights review required.');
     foreach (array_merge($profile['seed_scripts'],$profile['reading_plans']) as $name) { require_ok(isset($manifest['files'][$name]) && basename($name)===$name, 'Unpinned profile input.'); }
     $core=inventory($c['core_source']); require_ok(tree_hash($core)===$manifest['core_sha256'], 'Core source fingerprint mismatch.');
@@ -244,7 +249,8 @@ function install(array $c, bool $resume): void {
     foreach($c['_manifest']['plugins'] as $plugin=>$archive) {
         phase($c,$j,'plugin-'.$plugin,function() use($c,$plugin,$archive) {
             $zip=new ZipArchive();$zip->open($c['bundle'].'/'.$archive);foreach(zip_files($c['bundle'].'/'.$archive,$plugin) as $name=>$hash) { put_known($c['root'].'/wp-content/plugins/'.$name,$zip->getFromName($name)); }$zip->close();
-            wp($c,['plugin','activate',$plugin]);
+            // FluentSMTP takes over wp_mail(); activate it only for the delegated mode.
+            if ($plugin!=='fluent-smtp' || (read_json($c['mail_file'])['mode'] ?? '')==='delegated') { wp($c,['plugin','activate',$plugin]); }
         });
     }
     phase($c,$j,'content',static fn()=>wp($c,['eval-file',__DIR__.'/wordpress.php',$c['_file'],'content']));
@@ -284,7 +290,7 @@ function restore(array $c, string $source, string $sha): void {
     foreach($m['files'] as $name=>$hash) { require_ok(basename($name)===$name && hash_equals($hash,hash_file('sha256',$source.'/'.$name)),'Backup checksum mismatch.'); }
     $source_configuration=read_json($source.'/configuration.json');
     require_ok($source_configuration['administrator']['login']===$c['administrator']['login'],'Restore keeps the source administrator login; supply new target password/email explicitly.');
-    require_ok((read_json($c['mail_file'])['mode'] ?? '')!=='smtp','Real delivery must remain blocked during restore.');
+    require_ok(!in_array(read_json($c['mail_file'])['mode'] ?? '',['smtp','delegated'],true),'Real delivery must remain blocked during restore.');
     require_ok($m['receipt']['installation_id']!==$c['installation_id'],'Scratch/recovery generation needs a new installation ID and independent target.');
     $j=prepare($c); $j['status']='restoring'; atomic_json($c['state'].'/installation.json',$j); $work=$c['state'].'/recovery-source';mkdir($work,0700);
     extract_archive($source.'/wordpress.tar.gz',$work.'/wordpress',$m['wordpress_files']);extract_archive($source.'/photos.tar.gz',$work.'/photos',$m['photo_files']);extract_archive($source.'/state.tar.gz',$work.'/state',$m['state_files']);
@@ -460,6 +466,8 @@ function assemble_bundle(string $input, string $core, array $profile, string $ou
     require_ok(is_string($profile['version'] ?? null) && is_string($profile['title'] ?? null),'Profile needs version and title.');
     $old=read_json($input.'/manifest.json');
     $plugins=['jlife-studies'=>'jlife-studies.zip','jlife-huddles'=>'jlife-huddles.zip','jlife-challenges'=>'jlife-challenges.zip','jlife-auth'=>'jlife-auth.zip','jlife-scripture'=>'jlife-scripture.zip','polylang'=>'polylang.3.9.2.zip'];
+    // Optional, for the delegated mail mode only: the reviewed FluentSMTP ZIP, pinned in code.
+    if (is_file($input.'/'.LATOC_FLUENTSMTP_ZIP)) { require_ok(hash_equals(LATOC_FLUENTSMTP_SHA256,hash_file('sha256',$input.'/'.LATOC_FLUENTSMTP_ZIP)),'Supplied FluentSMTP differs from the reviewed pinned ZIP.'); $plugins['fluent-smtp']=LATOC_FLUENTSMTP_ZIP; }
     $names=array_unique(array_merge(array_values($plugins),$profile['seed_scripts'],$profile['reading_plans'],$profile['support_files'] ?? []));
     foreach($names as $name) { require_ok(basename($name)===$name && isset($old['files'][$name]) && is_file($input.'/'.$name) && hash_equals($old['files'][$name],hash_file('sha256',$input.'/'.$name)),'Unpinned, missing or changed input: '.basename($name)); }
     foreach($plugins as $name=>$zip) { zip_files($input.'/'.$zip,$name); }
@@ -492,6 +500,9 @@ function stage(array $c, array $o): void {
         $polylang=$c['_manifest']['plugins']['polylang'];
         if(is_file($inputs.'/'.$polylang)) { require_ok(hash_equals($c['_manifest']['files'][$polylang],hash_file('sha256',$inputs.'/'.$polylang)),'Supplied Polylang differs from the pinned installed copy.'); }
         else { require_ok(copy($c['bundle'].'/'.$polylang,$inputs.'/'.$polylang),'Cannot reuse the pinned Polylang ZIP.'); }
+        // Keep the plugin set: reuse the installed pinned FluentSMTP, never add it in place.
+        if (isset($c['_manifest']['plugins']['fluent-smtp'])) { if(!is_file($inputs.'/'.LATOC_FLUENTSMTP_ZIP)) { require_ok(copy($c['bundle'].'/'.LATOC_FLUENTSMTP_ZIP,$inputs.'/'.LATOC_FLUENTSMTP_ZIP),'Cannot reuse the pinned FluentSMTP ZIP.'); } }
+        else { require_ok(!is_file($inputs.'/'.LATOC_FLUENTSMTP_ZIP),'Adding FluentSMTP changes the plugin set; not an in-place upgrade. Use a reviewed new generation; nothing changed.'); }
         atomic_json($inputs.'/manifest.json',['commit'=>$sha,'files'=>inventory($inputs,['manifest.json'])]);
         assemble_bundle($inputs,$c['core_source'],read_json($c['bundle'].'/profile.json'),$output,$inputs);
         $output=directory($output);
