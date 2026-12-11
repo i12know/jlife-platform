@@ -79,10 +79,19 @@ function latoc_operator_mail_guard( $pre, $atts ) {
 }
 add_filter( 'pre_wp_mail', 'latoc_operator_mail_guard', 1, 2 );
 
-/** Installer-recorded eligibility for open recipients (hosted, private HTTP access); absent means no. */
+/**
+ * Open recipients need a hosted installation behind private HTTP access, decided from the
+ * installation's own private configuration: the one the installer-owned, hash-pinned
+ * wp-config.php loads. Web PHP must already read that file (the installer's web probe verifies
+ * it as the web identity), so there is no separate file or permission to keep in step, and the
+ * private journal stays CLI-only. Anything unreadable or unexpected means no.
+ */
 function latoc_operator_open_recipients_eligible() {
-	$journal = json_decode( (string) @file_get_contents( JLIFE_INSTALL_STATE . '/installation.json' ), true );
-	return is_array( $journal ) && true === ( $journal['open_recipients_eligible'] ?? null );
+	$pointer = (string) @file_get_contents( ABSPATH . 'wp-config.php' );
+	if ( ! preg_match( '/\$c=json_decode\(file_get_contents\(\'((?:[^\'\\\\]|\\\\.)*)\'\)/', $pointer, $m ) ) { return false; }
+	$config = json_decode( (string) @file_get_contents( preg_replace( '/\\\\(.)/s', '$1', $m[1] ) ), true );
+	return is_array( $config ) && ( $config['url'] ?? null ) === untrailingslashit( home_url() )
+		&& false === ( $config['local_http'] ?? null ) && is_array( $config['http_basic'] ?? null );
 }
 
 /** Delegated delivery needs the explicitly selected, ready FluentSMTP route. */

@@ -211,10 +211,10 @@ function web_probe(array $c): array {
     finally { unlink($c['root'].'/'.$name); }
     require_ok(($result['storage'] ?? false) && str_starts_with($result['php'] ?? '',$c['php_branch'].'.') && !in_array(false,$result['extensions'] ?? [false],true),'Web PHP branch/extensions/config-read/private-storage permissions failed. Ask operator to fix identity/ACLs; no blanket chmod/chown.'); return $result;
 }
-/** Open recipients need a hosted site behind private HTTP access; recorded in the journal so the runtime enforces it per send. */
-function open_recipients_eligible(array $c): bool { return isset($c['http_basic']) && !($c['local_http'] ?? false); }
+/** Open recipients need a hosted site behind private HTTP access. The runtime applies the same rule per send from the configuration web PHP already reads. */
+function open_recipients_eligible(array $c): bool { return is_array($c['http_basic'] ?? null) && ($c['local_http'] ?? null)===false; }
 function prepare(array $c): array {
-    $j=['installation_id'=>$c['installation_id'],'open_recipients_eligible'=>open_recipients_eligible($c),'config_sha256'=>$c['_config_hash'],'manifest_sha256'=>$c['manifest_sha256'],'installer_version'=>LATOC_INSTALLER_VERSION,'installer_code_sha256'=>installer_hash(),'status'=>'installing','completed'=>[]];
+    $j=['installation_id'=>$c['installation_id'],'config_sha256'=>$c['_config_hash'],'manifest_sha256'=>$c['manifest_sha256'],'installer_version'=>LATOC_INSTALLER_VERSION,'installer_code_sha256'=>installer_hash(),'status'=>'installing','completed'=>[]];
     atomic_json($c['state'].'/installation.json',$j);
     ensure_prepared($c); return $j;
 }

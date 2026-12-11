@@ -83,11 +83,12 @@ requires TLS465/587 and sender credentials. Recipients follow
 exact addresses in `approved_recipients`; `any` sends to any address, so
 testers can invite more testers without an operator. Preflight accepts `any`
 only in SMTP mode on a hosted (not `local_http`) installation that has
-`http_basic` private HTTP access configured. The installer records that
-eligibility in the installation journal (`open_recipients_eligible`) at
-install, verify, upgrade and restore, and the runtime checks it on every send,
-so a later edit to the mail policy cannot open recipients on an ineligible
-installation. The runtime fails closed on any other value and still refuses Cc/Bcc. `any` never widens capture mode.
+`http_basic` private HTTP access configured. The runtime applies the same rule
+on every send, reading the installation's private configuration (the file the
+installer-owned `wp-config.php` loads, which the web probe verifies web PHP can
+read), so a later edit to the mail policy cannot open recipients on an
+ineligible installation. It never reads the CLI-owned journal, so separate
+CLI and web identities need no extra access. The runtime fails closed on any other value and still refuses Cc/Bcc. `any` never widens capture mode.
 Blocked mode is the hosted default; capture accepts only `.test` addresses and
 is local-only. Do not copy live SMTP secrets. No mail bodies/codes enter receipts.
 
