@@ -392,7 +392,7 @@ pass "delegated installation verifies again after restoring per-site activation"
 # Positive handoff (#413): with the FluentSMTP route selected and ready, delegated mode hands the installer's
 # validated message to FluentSMTP exactly once. The provider is mocked in-process: the pinned plugin's own Brevo
 # driver runs, but every HTTP request is answered by pre_http_request before any connection is opened, and the
-# only key is a synthetic constant. Nothing reaches a network, PHPMailer or PHP mail().
+# only key is a synthetic constant. Nothing reaches a network, a PHPMailer send or PHP mail().
 dwp_cli option update jlife_mail_transport fluentsmtp --quiet
 dwp_cli option update fluentmail-settings --format=json --quiet '{"connections":{"ci-mock":{"title":"CI mock","provider_settings":{"provider":"sendinblue","sender_name":"Synthetic","sender_email":"sender@example.test","force_from_name":"no","force_from_email":"yes","return_path":"yes","key_store":"wp_config","api_key":""}}},"mappings":{"sender@example.test":"ci-mock"},"misc":{"default_connection":"ci-mock","fallback_connection":"","simulate_emails":"no","log_emails":"no"}}'
 cat > "$W/delegated-handoff.php" <<'PHP'
@@ -411,7 +411,20 @@ add_filter( 'pre_http_request', function ( $pre, $args, $url ) use ( &$seen ) {
 	$seen['key'] = (string) ( $args['headers']['Api-Key'] ?? '' );
 	return array( 'headers' => array(), 'body' => '{"messageId":"<ci-mock@example.test>"}', 'response' => array( 'code' => 201, 'message' => 'Created' ), 'cookies' => array(), 'filename' => null );
 }, PHP_INT_MAX, 3 );
-add_action( 'phpmailer_init', function () use ( &$seen ) { ++$seen['phpmailer']; } );
+// FluentSMTP composes every message in a PHPMailer object even when its driver sends over HTTP, so building one
+// is expected. Route it to SMTP through a trap that counts connection attempts and never connects: any
+// PHPMailer send would be counted here and refused, so zero means FluentSMTP's driver carried the message.
+add_action( 'phpmailer_init', function ( $mailer ) use ( &$seen ) {
+	$mailer->isSMTP();
+	$mailer->Host        = '127.0.0.1';
+	$mailer->Port        = 9;
+	$mailer->SMTPAutoTLS = false;
+	$mailer->setSMTPInstance( new class( $seen ) extends PHPMailer\PHPMailer\SMTP {
+		private $seen;
+		public function __construct( array &$seen ) { $this->seen = &$seen; }
+		public function connect( $host, $port = null, $timeout = 30, $options = array() ) { ++$this->seen['phpmailer']; return false; }
+	} );
+} );
 $verdict = jlife_mail_verdict();
 $sent    = wp_mail( 'tester@example.test', 'CI handoff', 'Synthetic body.' );
 echo wp_json_encode( array( 'verdict' => $verdict, 'sent' => $sent ) + $seen ), "\n";
