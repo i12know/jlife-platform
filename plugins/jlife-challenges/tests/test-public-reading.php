@@ -1220,7 +1220,7 @@ class Test_Public_Reading extends Jlife_Challenges_TestCase {
 		foreach ( array( 0, $this->u['a'] ) as $viewer ) {
 			wp_set_current_user( $viewer );
 			foreach ( array( 'd001', 'd038' ) as $day ) {
-				$html = $this->page( $day, 'vi' );
+				$html = str_replace( jlife_challenges_appearance_head_script(), '', $this->page( $day, 'vi' ) ); // Only the static Appearance head script (#420) may run.
 				foreach ( array( 'SCORED-SOAP', 'Group One', $user->display_name, $user->user_email, ' of 104', 'data-nonce', '/today', '/marathon', '/group', '<script', '<noscript', ' hidden', 'onclick', 'javascript:' ) as $bad ) {
 					$this->assertStringNotContainsString( $bad, $html, "{$day} viewer {$viewer}: {$bad}" );
 				}
