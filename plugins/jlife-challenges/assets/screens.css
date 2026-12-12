@@ -265,11 +265,22 @@ h1{font-size:1.5rem;margin:.5rem 0}h2{font-size:1.25rem;margin:.25rem 0 .5rem}h3
 @media (min-width:48rem){
 	.jl-screen-today main:has(.jl-cols){max-width:42rem}
 }
-/* Wide (64rem, 1024px): the reading on the left, the writing on the right; the page scrolls as one, nothing is sticky. */
+/* Wide (64rem, 1024px): the reading on the left, the writing on the right. The reflection form stays in view while the reading scrolls (#419). */
 @media (min-width:64rem){
 	.jl-screen-today main:has(.jl-cols){max-width:72rem}
 	.jl-screen-today main:has(.jl-cols) .jl-cols{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);column-gap:2rem;align-items:start}
 	.jl-screen-today .jl-col-read,.jl-screen-today .jl-col-write{min-width:0}
+	/* Only in a window tall enough (36rem) for the form beside the nav; a shorter one keeps the page scrolling as one. The writing column spans the row and the form takes the height left after any starters' thoughts, so the pinned part has room to travel and what follows the form (Ask the Pastors, the reminder) sits below it, never behind it. The pin holds the whole form: the writing box gives up height first (down to 8rem); if the form still cannot fit, the pin scrolls inside itself and the Save / Submit row stays at its foot. The order is unchanged, so the share choice still comes before Submit. */
+	@media (min-height:36rem){
+		.jl-screen-today .jl-col-write{align-self:stretch;display:flex;flex-direction:column}
+		.jl-screen-today .jl-col-write>.jl-soap{flex:1 1 auto}
+		.jl-screen-today .jl-soap>.jl-soap-pin{position:sticky;top:3.75rem;display:flex;flex-direction:column;box-sizing:border-box;max-height:calc(100vh - 4.5rem);max-height:calc(100dvh - 4.5rem);overflow-y:auto;margin-inline:-.25rem;padding:0 .25rem .25rem;background:var(--bg)}
+		.jl-screen-today .jl-soap-pin>*{flex:none}
+		.jl-screen-today .jl-soap-pin>#jl-text{flex:1 1 auto;min-height:8rem}
+		.jl-screen-today .jl-soap-actions{position:sticky;bottom:0;background:var(--bg)}
+		/* The "Restore unsaved writing" button is hidden until the script finds a backup, but .jl-button's display:block overrides the attribute; here it would take 53px of the form's height. */
+		.jl-screen-today .jl-soap-pin>.jl-recover-writing[hidden]{display:none}
+	}
 }
 /* My Marathon on larger screens (#315). Keep settings, score, calendar and history in phone source order. */
 @media (min-width:48rem){
