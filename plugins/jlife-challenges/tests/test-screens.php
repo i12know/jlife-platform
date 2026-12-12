@@ -1439,7 +1439,7 @@ class Test_Screens extends Jlife_Challenges_TestCase {
 		$css   = (string) file_get_contents( dirname( __DIR__ ) . '/assets/screens.css' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- reading the plugin's own stylesheet.
 		$start = strpos( $css, "@media (min-width:64rem){\n\t.jl-screen-today main:has(.jl-cols){max-width:72rem}" );
 		$this->assertNotFalse( $start, 'the 64rem Today block is found' );
-		$wide  = (string) substr( $css, $start );
+		$wide = (string) substr( $css, $start );
 		$this->assertStringContainsString( '@media (min-height:36rem){', $wide, 'a short window keeps the page scrolling as one' );
 		$this->assertStringContainsString( '.jl-screen-today .jl-col-write{align-self:stretch;display:flex;flex-direction:column}', $wide, 'the column spans the row' );
 		$this->assertStringContainsString( '.jl-screen-today .jl-col-write>.jl-soap{flex:1 1 auto}', $wide, 'the form takes the rest, so Ask and the reminder come after it' );
@@ -1451,7 +1451,7 @@ class Test_Screens extends Jlife_Challenges_TestCase {
 		$this->assertNotSame( '', $phone, 'the phone and tablet part is not empty' );
 		$this->assertStringNotContainsString( 'jl-soap-pin', $phone );
 		$this->assertStringNotContainsString( 'jl-soap-actions', $phone );
-			}
+	}
 
 	/**
 	 * Submit and Save draft are the last two controls of the form, in their old order after the share choice, now inside one wrapper (#419).
