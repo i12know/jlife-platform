@@ -1,6 +1,9 @@
 /* J-Life participant screens (M6, #61). Mobile-first; no external fonts. */
-:root{--ink:#1d1d1f;--muted:#5f6368;--line:#dadce0;--bg:#fff;--soft:#f5f5f7;--accent:#2b5c8a;--ok:#2e7d32;--okbg:#e8f5e9;--late:#8d6e63;--draft:#f9a825;--err:#b3261e}
-@media (prefers-color-scheme:dark){:root{--ink:#ececec;--muted:#a8a8a8;--line:#3c3c3c;--bg:#151515;--soft:#222;--accent:#8ab4f8;--ok:#81c995;--okbg:#1e3324;--late:#bcaaa4;--draft:#fdd663;--err:#f2b8b5}}
+:root{color-scheme:light dark;--ink:#1d1d1f;--muted:#5f6368;--line:#dadce0;--bg:#fff;--soft:#f5f5f7;--accent:#2b5c8a;--ok:#2e7d32;--okbg:#e8f5e9;--late:#8d6e63;--draft:#f9a825;--err:#b3261e}
+/* Appearance (#420): the device decides (System) unless the html element carries data-theme="light" or "dark". */
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--ink:#ececec;--muted:#a8a8a8;--line:#3c3c3c;--bg:#151515;--soft:#222;--accent:#8ab4f8;--ok:#81c995;--okbg:#1e3324;--late:#bcaaa4;--draft:#fdd663;--err:#f2b8b5}}
+:root[data-theme=dark]{color-scheme:dark;--ink:#ececec;--muted:#a8a8a8;--line:#3c3c3c;--bg:#151515;--soft:#222;--accent:#8ab4f8;--ok:#81c995;--okbg:#1e3324;--late:#bcaaa4;--draft:#fdd663;--err:#f2b8b5}
+:root[data-theme=light]{color-scheme:light}
 *{box-sizing:border-box}
 :where(a){color:var(--accent)}
 body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;color:var(--ink);background:var(--bg);line-height:1.5;font-size:1.0625rem}
@@ -157,6 +160,11 @@ h1{font-size:1.5rem;margin:.5rem 0}h2{font-size:1.25rem;margin:.25rem 0 .5rem}h3
 .jl-bible-picker .jl-field{flex-direction:column;align-items:stretch;gap:.25rem;margin:.5rem 0}
 .jl-bible-picker select{width:100%;min-height:2.75rem}
 .jl-hint{margin:.25rem 0 0;color:var(--muted);font-size:.875rem}
+.jl-appearance fieldset{margin:0;padding:0;border:0;min-width:0}
+.jl-appearance legend{padding:0;margin:.25rem 0 .5rem;font-size:1.25rem;font-weight:700}
+.jl-appearance-option{display:flex;align-items:center;gap:.6rem;min-height:44px;cursor:pointer}
+.jl-appearance-option input{width:1.25rem;height:1.25rem;margin:0;accent-color:var(--accent)}
+.jl-appearance[hidden]{display:none}
 /* Help, Rules and Privacy links at the foot of every participant screen (#65). */
 .jl-help-links{max-width:34rem;margin:0 auto;padding:0 1rem 2rem;text-align:center;font-size:.875rem;color:var(--muted)}
 .jl-help-links a{display:inline-flex;align-items:center;min-height:2.75rem;padding:0 .5rem;margin:.25rem 0}
