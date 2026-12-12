@@ -5,8 +5,9 @@
  * The screens follow the device's light/dark setting (prefers-color-scheme) unless
  * the participant picks Light or Dark under My Marathon > Settings > Appearance.
  * The choice is kept only in this browser (localStorage), never sent to the server:
- * no schema, no user meta, no participant data. A tiny inline script in each page's
- * head applies it before the first paint, so the page does not flash the other theme.
+ * no schema, no user meta, no participant data. A tiny inline script in the head of each
+ * signed-in screen applies it before the first paint, so the page does not flash the
+ * other theme. The public reading and unsubscribe pages stay script-free and follow the device.
  *
  * @package jlife-challenges
  */

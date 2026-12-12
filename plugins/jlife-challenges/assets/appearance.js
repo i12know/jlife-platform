@@ -1,6 +1,6 @@
 /* The Appearance setting on My Marathon (#420): Light, Dark or System. The
  * choice is kept only in this browser (localStorage) and applied at once; the
- * head script applies it on every page before the first paint. System removes
+ * head script applies it on every signed-in screen before the first paint. System removes
  * the stored choice, so the screens follow the device again, including when the
  * device changes between light and dark. Without storage nothing is saved and
  * the section stays usable only for this page view. */

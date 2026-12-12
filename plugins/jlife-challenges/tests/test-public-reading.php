@@ -550,19 +550,15 @@ class Test_Public_Reading extends Jlife_Challenges_TestCase {
 	 * no hidden pane, no noscript fallback, only links.
 	 */
 	public function test_the_page_needs_no_javascript() {
-		// The one exception is the Appearance head script (#420): it only applies a stored Light/Dark choice; the page works without it.
-		$appearance = jlife_challenges_appearance_head_script();
 		foreach ( array( 0, $this->u['a'] ) as $viewer ) {
 			wp_set_current_user( $viewer );
 			$html = $this->page();
-			$this->assertSame( 1, substr_count( $html, $appearance ), 'the Appearance head script, once' );
-			$html = str_replace( $appearance, '', $html );
 			foreach ( array( '<script', '<noscript', ' hidden', 'data-reader', 'onclick', 'javascript:' ) as $js ) {
 				$this->assertStringNotContainsString( $js, $html, $js );
 			}
 		}
 		$this->reader_on();
-		$this->assertStringNotContainsString( '<script', str_replace( $appearance, '', $this->page( 'd001', 'vi' ) ), 'nor with the on-page reader' );
+		$this->assertStringNotContainsString( '<script', $this->page( 'd001', 'vi' ), 'nor with the on-page reader' );
 	}
 
 	/**
@@ -916,7 +912,7 @@ class Test_Public_Reading extends Jlife_Challenges_TestCase {
 				return $day;
 			}
 		);
-		$html = str_replace( jlife_challenges_appearance_head_script(), '', $this->page() ); // The static Appearance head script (#420) is not the title.
+		$html = $this->page();
 		$this->assertStringNotContainsString( '<script>', $html );
 		$this->assertStringNotContainsString( '<b onmouseover', $html );
 		$this->assertStringContainsString( '&lt;script&gt;', $html );
@@ -1220,7 +1216,7 @@ class Test_Public_Reading extends Jlife_Challenges_TestCase {
 		foreach ( array( 0, $this->u['a'] ) as $viewer ) {
 			wp_set_current_user( $viewer );
 			foreach ( array( 'd001', 'd038' ) as $day ) {
-				$html = str_replace( jlife_challenges_appearance_head_script(), '', $this->page( $day, 'vi' ) ); // Only the static Appearance head script (#420) may run.
+				$html = $this->page( $day, 'vi' );
 				foreach ( array( 'SCORED-SOAP', 'Group One', $user->display_name, $user->user_email, ' of 104', 'data-nonce', '/today', '/marathon', '/group', '<script', '<noscript', ' hidden', 'onclick', 'javascript:' ) as $bad ) {
 					$this->assertStringNotContainsString( $bad, $html, "{$day} viewer {$viewer}: {$bad}" );
 				}

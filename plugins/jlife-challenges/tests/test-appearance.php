@@ -35,19 +35,32 @@ class Test_Appearance extends Jlife_Challenges_TestCase {
 	}
 
 	/**
-	 * Every participant screen and the public page carry the script once, in the head, before the stylesheet.
+	 * Every signed-in screen carries the script once, in the head, before the stylesheet.
 	 */
-	public function test_every_page_applies_the_choice_before_the_stylesheet() {
+	public function test_every_signed_in_screen_applies_the_choice_before_the_stylesheet() {
 		wp_set_current_user( $this->u['a'] );
 		$script = jlife_challenges_appearance_head_script();
-		foreach ( array( 'today', 'group', 'marathon', 'public', '' ) as $active ) {
+		foreach ( array( 'today', 'group', 'marathon', '' ) as $active ) {
 			$html = jlife_challenges_page_html( 'X', '<p>x</p>', $active );
 			$this->assertSame( 1, substr_count( $html, $script ), $active );
 			$this->assertLessThan( strpos( $html, 'screens.css?v=' ), strpos( $html, $script ), $active . ': before the stylesheet' );
 			$this->assertLessThan( strpos( $html, '</head>' ), strpos( $html, $script ), $active . ': in the head' );
 		}
+	}
+
+	/**
+	 * The public reading page and the unsubscribe page stay script-free and follow the device (System).
+	 */
+	public function test_public_pages_stay_script_free() {
+		foreach ( array( 0, $this->u['a'] ) as $viewer ) {
+			wp_set_current_user( $viewer );
+			$html = jlife_challenges_page_html( 'X', '<p>x</p>', 'public' );
+			$this->assertStringNotContainsString( '<script', $html, "viewer {$viewer}" );
+			$this->assertStringNotContainsString( 'data-theme', $html );
+			$this->assertStringContainsString( 'screens.css?v=', $html, 'the same stylesheet, so System still applies' );
+		}
 		$src = (string) file_get_contents( dirname( __DIR__ ) . '/includes/reminders.php' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- own source.
-		$this->assertSame( 1, substr_count( $src, 'jlife_challenges_appearance_head_script()' ), 'the unsubscribe page too' );
+		$this->assertStringNotContainsString( 'jlife_challenges_appearance_head_script', $src, 'the unsubscribe page prints no head script' );
 	}
 
 	/**

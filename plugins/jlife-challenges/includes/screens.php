@@ -168,7 +168,7 @@ function jlife_challenges_page_html( $title, $body, $active = '', $script = '', 
 		. '<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex, nofollow">'
 		. jlife_challenges_launcher_head_tags()
 		. '<title>' . esc_html( $title ) . '</title>'
-		. jlife_challenges_appearance_head_script() // Light/Dark before the first paint (#420).
+		. ( $public ? '' : jlife_challenges_appearance_head_script() ) // Light/Dark before the first paint (#420); the public page stays script-free and follows the device.
 		. '<link rel="stylesheet" href="' . esc_url( $base . 'screens.css?v=45' ) . '">' // phpcs:ignore WordPress.WP.EnqueuedResources.NonEnqueuedStylesheet -- standalone page without wp_head.
 		. $reader_css
 		. ( $public ? '' : '<script>' . file_get_contents( dirname( __DIR__ ) . '/assets/busy.js' ) . '</script>' ) // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- a local file. Inline: ready before the first button and before the scripts that use it (#385).
