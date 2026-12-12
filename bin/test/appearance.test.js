@@ -27,6 +27,7 @@ function storage(initial, { broken = false } = {}) {
 	return {
 		calls,
 		data,
+		breakNow() { broken = true; },
 		getItem(k) { if (broken) { throw new Error('denied'); } return data.has(k) ? data.get(k) : null; },
 		setItem(k, v) { if (broken) { throw new Error('denied'); } calls.push(['set', k, v]); data.set(k, String(v)); },
 		removeItem(k) { if (broken) { throw new Error('denied'); } calls.push(['remove', k]); data.delete(k); }
@@ -108,6 +109,18 @@ test('Light and Dark apply at once and persist; System forgets the choice', func
 	assert.strictEqual(p.html.getAttribute('data-theme'), null, 'the device decides again');
 	assert.strictEqual(store.data.has('jlife-appearance'), false);
 	assert.strictEqual(head(store), null, 'and the next page load agrees');
+});
+
+test('a later failed save clears the earlier Saved notice', function () {
+	const store = storage({});
+	const p = page(store);
+	p.pick('dark');
+	assert.strictEqual(p.status.textContent, 'Đã lưu.');
+	store.breakNow();
+	p.pick('light');
+	assert.strictEqual(p.html.getAttribute('data-theme'), 'light', 'still applied to this page');
+	assert.strictEqual(p.status.textContent, '', 'no stale Saved.');
+	assert.strictEqual(store.data.get('jlife-appearance'), 'dark', 'the stored choice is unchanged');
 });
 
 test('without storage the choice still applies to this page and claims no save', function () {

@@ -42,8 +42,10 @@
 		radio.addEventListener('change', function () {
 			if (!radio.checked) { return; }
 			apply(radio.value);
-			if (save(radio.value) && status) {
-				status.textContent = section.getAttribute('data-saved') || 'Saved.';
+			var saved = save(radio.value);
+			if (status) {
+				// Never leave an earlier "Saved." standing after a save that failed.
+				status.textContent = saved ? (section.getAttribute('data-saved') || 'Saved.') : '';
 			}
 		});
 	});
