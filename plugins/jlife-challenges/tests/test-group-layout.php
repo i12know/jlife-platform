@@ -164,4 +164,31 @@ class Test_Group_Layout extends Jlife_Challenges_TestCase {
 			}
 		}
 	}
+
+	/**
+	 * The roster consent controls (#422): a smaller label and a larger chevron, both still 44px targets, only inside
+	 * .jl-roster-controls, and no second disclosure marker in Safari.
+	 */
+	public function test_roster_consent_label_and_chevron_css() {
+		$css = (string) file_get_contents( dirname( __DIR__ ) . '/assets/screens.css' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- own stylesheet.
+		$this->assertStringContainsString( '.jl-roster-controls .jl-button{margin:0;min-height:44px;padding:.4rem .55rem;font-size:.875rem;font-weight:500;line-height:1.35}', $css );
+		$this->assertStringContainsString( '.jl-roster-controls summary{display:grid;place-items:center;min-width:44px;min-height:44px;', $css );
+		$this->assertStringContainsString( 'color:var(--ink);list-style:none;font-size:1.5rem;line-height:1}', $css );
+		$this->assertStringContainsString( '.jl-roster-controls summary::-webkit-details-marker{display:none}', $css );
+		$this->assertStringContainsString( '.jl-button{display:block;width:100%;text-align:center;padding:.8rem 1rem;margin:.5rem 0;border-radius:.6rem;border:1px solid var(--line);background:var(--soft);color:var(--ink);font:inherit;font-weight:600;', $css, 'other buttons keep their size' );
+		preg_match_all( '/^[^{}\n]*\{[^{}]*font-size:\.875rem;font-weight:500[^{}]*\}/m', $css, $small );
+		$this->assertCount( 1, $small[0], 'the smaller label is scoped to one rule' );
+		$this->assertStringStartsWith( '.jl-roster-controls .jl-button{', $small[0][0] );
+	}
+
+	/**
+	 * The consent markup and wording are unchanged by #422: the same four choices and the chevron's accessible name.
+	 */
+	public function test_roster_consent_markup_unchanged() {
+		$src = (string) file_get_contents( dirname( __DIR__ ) . '/includes/share-screens.php' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- own source.
+		$this->assertStringContainsString( "'<details><summary aria-label=\"' . esc_attr__( 'More roster visibility choices', 'jlife-challenges' ) . '\">▾</summary>'", $src );
+		foreach ( array( 'agree_group', 'agree_site', 'remove_group', 'remove_site' ) as $choice ) {
+			$this->assertSame( 1, substr_count( $src, 'value="' . $choice . '" class="jl-button"' ), $choice );
+		}
+	}
 }

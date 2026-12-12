@@ -571,12 +571,14 @@ function jlife_challenges_render_reminder_toggle( $user_id, $campaign_id, $marat
  * @return string Escaped HTML.
  */
 function jlife_challenges_render_reminder_settings( $user_id, $campaign_id, $saved = false, $bible_saved = false, $language_saved = false ) {
-	$toggle  = jlife_challenges_render_reminder_toggle( $user_id, $campaign_id, true, $saved );
-	$picker  = jlife_challenges_render_bible_picker( $user_id, $campaign_id, $bible_saved );
-	$heading = '' !== $toggle ? __( 'Daily reading email', 'jlife-challenges' ) : __( 'Bible', 'jlife-challenges' );
-	$section = '' !== ( $toggle . $picker ) ? '<section class="jl-reminders"><h2>' . esc_html( $heading ) . '</h2>' . $toggle . $picker . '</section>' : '';
+	$toggle   = jlife_challenges_render_reminder_toggle( $user_id, $campaign_id, true, $saved );
+	$picker   = jlife_challenges_render_bible_picker( $user_id, $campaign_id, $bible_saved );
+	$heading  = '' !== $toggle ? __( 'Daily reading email', 'jlife-challenges' ) : __( 'Bible', 'jlife-challenges' );
+	$section  = '' !== ( $toggle . $picker ) ? '<section class="jl-reminders"><h2>' . esc_html( $heading ) . '</h2>' . $toggle . $picker . '</section>' : '';
+	$language = jlife_challenges_render_language_setting( $user_id, $campaign_id, $language_saved );
+	// Settings > Appearance (#420): Light, Dark or System, kept in this browser only, after Language.
 	// Groups you started (#330 PR 2): the exceptional "new invite code", collapsed, starters only.
-	$inner = jlife_challenges_render_language_setting( $user_id, $campaign_id, $language_saved ) . $section . jlife_challenges_started_groups_html( $user_id, $campaign_id );
+	$inner = $language . ( '' !== $language ? jlife_challenges_render_appearance_setting() : '' ) . $section . jlife_challenges_started_groups_html( $user_id, $campaign_id );
 	if ( '' === $inner ) {
 		return '';
 	}
