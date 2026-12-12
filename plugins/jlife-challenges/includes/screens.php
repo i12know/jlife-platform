@@ -1277,6 +1277,8 @@ function jlife_challenges_render_soap_panel_parts( $view, $state = array() ) {
 		. ' data-owner="' . esc_attr( get_current_blog_id() . '-' . get_current_user_id() ) . '" data-campaign="' . esc_attr( (string) $view['campaign']['id'] ) . '" data-day="' . esc_attr( $view['day_key'] ) . '"'
 		. ( empty( $state['posted'] ) ? '' : ' data-unsaved="1"' )
 		. ( $carried ? ' data-carried="' . ( (int) $entry['carried_untouched'] ? 'untouched' : 'edited' ) . '"' : '' ) . '>'
+		// Everything in the form sits in one pin (#419): on wide screens the form spans the reading's height and the pin sticks inside it, so what follows the form (Ask the Pastors, the reminder) comes after the form and is never behind the pinned part. Plain divs elsewhere.
+		. '<div class="jl-soap-pin">'
 		. wp_nonce_field( 'jlife_soap_' . $view['campaign']['id'] . '_' . $view['day_key'], '_jlife_soap', true, false )
 		. '<input type="hidden" name="jl_day" value="' . esc_attr( $view['day_key'] ) . '">'
 		. '<input type="hidden" name="jl_campaign" value="' . esc_attr( (string) $view['campaign']['id'] ) . '">'
@@ -1332,7 +1334,7 @@ function jlife_challenges_render_soap_panel_parts( $view, $state = array() ) {
 	// The two buttons share one wrapper (#419) so the stylesheet can keep them in view on wide screens; the order and the markup of the buttons are unchanged.
 	$out .= '<div class="jl-soap-actions"><button type="submit" name="jl_action" value="submit" class="jl-button jl-primary">' . esc_html( $submitted ? __( 'Save changes', 'jlife-challenges' ) : ( $guided || $free ? __( 'Submit', 'jlife-challenges' ) : __( 'Submit SOAP', 'jlife-challenges' ) ) ) . '</button>'
 		. ( $submitted ? '' : '<button type="submit" name="jl_action" value="draft" class="jl-button" formnovalidate>' . esc_html__( 'Save draft', 'jlife-challenges' ) . '</button>' )
-		. '</div></form>'
+		. '</div></div></form>'
 		// Ask the Pastors (#249, moved by #333): a plain link to its own screen, after the form's buttons and outside the form, so it never submits or changes the reflection.
 		. jlife_questions_entry_html( $view );
 	return array(

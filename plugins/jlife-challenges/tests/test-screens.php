@@ -1433,22 +1433,25 @@ class Test_Screens extends Jlife_Challenges_TestCase {
 	}
 
 	/**
-	 * The writing form stays in view on wide, tall windows, and its Save / Submit row stays reachable (#419).
+	 * The writing form stays in view on wide, tall windows, its Save / Submit row stays reachable, and what follows it sits after the form, not behind it (#419).
 	 */
-	public function test_the_writing_form_is_sticky_with_its_actions_pinned_on_wide_tall_windows() {
-		$css  = (string) file_get_contents( dirname( __DIR__ ) . '/assets/screens.css' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- reading the plugin's own stylesheet.
-		$wide = (string) substr( $css, (int) strpos( $css, '@media (min-width:64rem){\n\t.jl-screen-today main:has(.jl-cols){max-width:72rem}' ) );
-		$this->assertNotSame( '', $wide );
+	public function test_the_writing_form_is_pinned_inside_itself_with_its_actions_pinned_on_wide_tall_windows() {
+		$css   = (string) file_get_contents( dirname( __DIR__ ) . '/assets/screens.css' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- reading the plugin's own stylesheet.
+		$start = strpos( $css, "@media (min-width:64rem){\n\t.jl-screen-today main:has(.jl-cols){max-width:72rem}" );
+		$this->assertNotFalse( $start, 'the 64rem Today block is found' );
+		$wide  = (string) substr( $css, $start );
 		$this->assertStringContainsString( '@media (min-height:36rem){', $wide, 'a short window keeps the page scrolling as one' );
-		$this->assertStringContainsString( '.jl-screen-today .jl-col-write>.jl-soap{position:sticky;top:3.75rem;display:flex;flex-direction:column', $wide );
-		$this->assertStringContainsString( 'max-height:calc(100dvh - 4.5rem);overflow-y:auto', $wide, 'a form that cannot fit scrolls inside itself, not the page' );
-		$this->assertStringContainsString( '.jl-screen-today .jl-col-write{align-self:stretch}', $wide, 'the column spans the row so the form can travel' );
-		$this->assertStringContainsString( '.jl-screen-today .jl-col-write>.jl-soap>#jl-text{flex:1 1 auto;min-height:8rem}', $wide, 'the writing box gives up height first' );
+		$this->assertStringContainsString( '.jl-screen-today .jl-col-write{align-self:stretch;display:flex;flex-direction:column}', $wide, 'the column spans the row' );
+		$this->assertStringContainsString( '.jl-screen-today .jl-col-write>.jl-soap{flex:1 1 auto}', $wide, 'the form takes the rest, so Ask and the reminder come after it' );
+		$this->assertStringContainsString( '.jl-screen-today .jl-soap>.jl-soap-pin{position:sticky;top:3.75rem;display:flex;flex-direction:column;box-sizing:border-box;max-height:calc(100vh - 4.5rem);max-height:calc(100dvh - 4.5rem);overflow-y:auto', $wide, 'only the pin is sticky, inside the form; if it cannot fit it scrolls inside itself, not the page' );
+		$this->assertStringContainsString( '.jl-screen-today .jl-soap-pin>#jl-text{flex:1 1 auto;min-height:8rem}', $wide, 'the writing box gives up height first' );
 		$this->assertStringContainsString( '.jl-screen-today .jl-soap-actions{position:sticky;bottom:0;background:var(--bg)}', $wide, 'Save and Submit stay in view' );
-		// Nothing about the sticky form applies to a phone or tablet column.
-		$phone = (string) substr( $css, 0, (int) strpos( $css, '@media (min-width:64rem){\n\t.jl-screen-today main:has(.jl-cols){max-width:72rem}' ) );
+		// Nothing about the pinned form applies to a phone or tablet column.
+		$phone = (string) substr( $css, 0, $start );
+		$this->assertNotSame( '', $phone, 'the phone and tablet part is not empty' );
+		$this->assertStringNotContainsString( 'jl-soap-pin', $phone );
 		$this->assertStringNotContainsString( 'jl-soap-actions', $phone );
-	}
+			}
 
 	/**
 	 * Submit and Save draft are the last two controls of the form, in their old order after the share choice, now inside one wrapper (#419).
@@ -1465,7 +1468,15 @@ class Test_Screens extends Jlife_Challenges_TestCase {
 		$this->assertLessThan( $wrap, $share, 'the share choice still comes before Submit' );
 		$this->assertLessThan( $submit, $wrap );
 		$this->assertLessThan( $draft, $submit, 'Submit then Save draft, as before' );
-		$this->assertStringEndsWith( '</button></div></form>', $form, 'the wrapper holds the last controls and closes before the form does' );
-		$this->assertSame( 1, preg_match( '#<div class="jl-soap-actions">(<button[^>]*>[^<]*</button>){2}</div></form>$#', $form ), 'only the two buttons are in the wrapper' );
+		$this->assertStringEndsWith( '</button></div></div></form>', $form, 'the wrapper holds the last controls and closes before the form does' );
+		$this->assertSame( 1, preg_match( '#<div class="jl-soap-actions">(<button[^>]*>[^<]*</button>){2}</div></div></form>$#', $form ), 'only the two buttons are in the wrapper' );
+		// The pin is the form's first child after the opening tag, and the form closes right after the actions; whatever follows the form (Ask the Pastors, the reminder) is after it (#419 review).
+		$this->assertSame( 1, preg_match( '#^<form method="post" class="jl-soap"[^>]*><div class="jl-soap-pin"><input type="hidden" id="_jlife_soap"#', $form ), 'the pin opens right inside the form' );
+		update_option( 'jlife_reminders_mode', 'live' );
+		$later  = jlife_challenges_today_page_body( $this->view_with_reading( $this->u['a'] ), array(), $this->u['a'] );
+		$close  = (int) strpos( $later, '</div></div></form>' );
+		$toggle = (int) strpos( $later, '<form method="post" class="jl-reminder-toggle"' );
+		$this->assertGreaterThan( 0, $close );
+		$this->assertGreaterThan( $close, $toggle, 'the reminder is after the form, so the pinned part can never cover it' );
 	}
 }
