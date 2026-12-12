@@ -5,9 +5,9 @@
   if (!details) return;
 
   // The wide layout follows this class, not :has() (#394): set at load, so a server-opened roster is covered, and on every toggle.
-  const head = details.closest('.jl-group-head');
+  const head = details.parentElement;
   const syncOpen = () => {
-    if (head) head.classList.toggle('is-roster-open', details.open);
+    if (head && head.classList && head.classList.contains('jl-group-head')) head.classList.toggle('is-roster-open', details.open);
   };
   syncOpen();
   details.addEventListener('toggle', syncOpen);

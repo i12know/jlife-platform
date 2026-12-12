@@ -136,7 +136,8 @@ class Test_Group_Layout extends Jlife_Challenges_TestCase {
 		$this->assertStringContainsString( '.jl-group-head:where(:has(>.jl-group-roster[open] form)){grid-template-columns:minmax(0,1fr) auto;justify-content:stretch}', $css, 'fallback kept' );
 		$this->assertStringContainsString( '.jl-group-head:where(.is-roster-open){grid-template-columns:minmax(0,1fr) auto;justify-content:stretch}', $css );
 		$this->assertLessThan( (int) strpos( $css, '@media (max-width:16em){.jl-group-head' ), (int) strpos( $css, '.is-roster-open' ), 'the narrow-screen single column still comes later and wins' );
-		$this->assertStringContainsString( "details.closest('.jl-group-head')", $js );
+		$this->assertStringContainsString( 'const head = details.parentElement;', $js );
+		$this->assertStringContainsString( "head.classList.contains('jl-group-head')", $js );
 		$this->assertStringContainsString( "classList.toggle('is-roster-open', details.open)", $js );
 		$this->assertLessThan( (int) strpos( $js, 'window.fetch' ), (int) strpos( $js, "addEventListener('toggle', syncOpen)" ), 'the class works without fetch support' );
 		$this->assertStringContainsString( "details.addEventListener('toggle', refresh)", $js, 'roster refresh unchanged' );
