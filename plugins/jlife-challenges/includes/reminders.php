@@ -351,6 +351,7 @@ function jlife_challenges_screen_unsubscribe() {
 		. '<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex, nofollow"><meta name="referrer" content="no-referrer">'
 		. jlife_challenges_launcher_head_tags() // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped by the helper.
 		. '<title>' . esc_html( $page[0] ) . '</title>'
+		. jlife_challenges_appearance_head_script() // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- a static script, Light/Dark before the first paint (#420).
 		. '<link rel="stylesheet" href="' . esc_url( $base . 'screens.css?v=45' ) . '">' // phpcs:ignore WordPress.WP.EnqueuedResources.NonEnqueuedStylesheet -- standalone page without wp_head.
 		. '</head><body><main>' . $page[1] . '</main></body></html>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- built from escaped parts.
 	exit;
@@ -571,12 +572,14 @@ function jlife_challenges_render_reminder_toggle( $user_id, $campaign_id, $marat
  * @return string Escaped HTML.
  */
 function jlife_challenges_render_reminder_settings( $user_id, $campaign_id, $saved = false, $bible_saved = false, $language_saved = false ) {
-	$toggle  = jlife_challenges_render_reminder_toggle( $user_id, $campaign_id, true, $saved );
-	$picker  = jlife_challenges_render_bible_picker( $user_id, $campaign_id, $bible_saved );
-	$heading = '' !== $toggle ? __( 'Daily reading email', 'jlife-challenges' ) : __( 'Bible', 'jlife-challenges' );
-	$section = '' !== ( $toggle . $picker ) ? '<section class="jl-reminders"><h2>' . esc_html( $heading ) . '</h2>' . $toggle . $picker . '</section>' : '';
+	$toggle   = jlife_challenges_render_reminder_toggle( $user_id, $campaign_id, true, $saved );
+	$picker   = jlife_challenges_render_bible_picker( $user_id, $campaign_id, $bible_saved );
+	$heading  = '' !== $toggle ? __( 'Daily reading email', 'jlife-challenges' ) : __( 'Bible', 'jlife-challenges' );
+	$section  = '' !== ( $toggle . $picker ) ? '<section class="jl-reminders"><h2>' . esc_html( $heading ) . '</h2>' . $toggle . $picker . '</section>' : '';
+	$language = jlife_challenges_render_language_setting( $user_id, $campaign_id, $language_saved );
+	// Settings > Appearance (#420): Light, Dark or System, kept in this browser only, after Language.
 	// Groups you started (#330 PR 2): the exceptional "new invite code", collapsed, starters only.
-	$inner = jlife_challenges_render_language_setting( $user_id, $campaign_id, $language_saved ) . $section . jlife_challenges_started_groups_html( $user_id, $campaign_id );
+	$inner = $language . ( '' !== $language ? jlife_challenges_render_appearance_setting() : '' ) . $section . jlife_challenges_started_groups_html( $user_id, $campaign_id );
 	if ( '' === $inner ) {
 		return '';
 	}

@@ -850,5 +850,11 @@ return array(
 		// Group members can share the invitation (#372). DRAFT for native-speaker review.
 		'Send this link or invitation code only to people you want in this group. It stays the same unless the group starter or an organizer makes a new one. You can find it again on My Group.' => 'Chỉ gửi liên kết hoặc mã tự mời này cho những người bạn muốn mời vào nhóm. Mã không đổi, trừ khi người lập nhóm hoặc ban tổ chức tạo mã mới. Bạn có thể xem lại mã trong Nhóm của tôi.',
 		'We can\'t share an invitation for this group right now. The group starter or an organizer can help.' => 'Hiện chúng tôi chưa thể chia sẻ lời mời của nhóm này. Người lập nhóm hoặc ban tổ chức có thể giúp bạn.',
+		// Settings > Appearance (#420). DRAFT for native-speaker review.
+		'Appearance' => 'Giao diện',
+		'System (same as this device)' => 'Hệ thống (giống thiết bị này)',
+		'Light' => 'Sáng',
+		'Dark' => 'Tối',
+		'Kept only in this browser on this device.' => 'Chỉ lưu trong trình duyệt này trên thiết bị này.',
 	),
 );

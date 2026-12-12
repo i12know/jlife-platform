@@ -118,14 +118,15 @@ function jlife_challenges_page_html( $title, $body, $active = '', $script = '', 
 
 	$scripts  = '';
 	$versions = array(
-		'soap'     => 13,
-		'share'    => 5,
-		'reminder' => 3,
-		'bible'    => 2,
-		'language' => 2,
-		'launcher' => 1,
-		'see-more' => 2,
-		'roster'   => 2,
+		'soap'       => 13,
+		'share'      => 5,
+		'reminder'   => 3,
+		'bible'      => 2,
+		'language'   => 2,
+		'launcher'   => 1,
+		'see-more'   => 2,
+		'roster'     => 2,
+		'appearance' => 1,
 	);
 	if ( false !== strpos( $body, 'jl-launcher-hint' ) ) {
 		$script = array_merge( (array) $script, array( 'launcher' ) );
@@ -167,6 +168,7 @@ function jlife_challenges_page_html( $title, $body, $active = '', $script = '', 
 		. '<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex, nofollow">'
 		. jlife_challenges_launcher_head_tags()
 		. '<title>' . esc_html( $title ) . '</title>'
+		. jlife_challenges_appearance_head_script() // Light/Dark before the first paint (#420).
 		. '<link rel="stylesheet" href="' . esc_url( $base . 'screens.css?v=45' ) . '">' // phpcs:ignore WordPress.WP.EnqueuedResources.NonEnqueuedStylesheet -- standalone page without wp_head.
 		. $reader_css
 		. ( $public ? '' : '<script>' . file_get_contents( dirname( __DIR__ ) . '/assets/busy.js' ) . '</script>' ) // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- a local file. Inline: ready before the first button and before the scripts that use it (#385).
@@ -1690,7 +1692,7 @@ function jlife_challenges_screen_marathon() {
 	}
 	// Settings first (#204): Language, Bible and, in Live mode only (#189), the reminder checkbox.
 	$body = jlife_challenges_marathon_body( $view, $user_id, $cid, isset( $_GET['reminders'] ), isset( $_GET['bible'] ), isset( $_GET['language'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- display flags after a redirect.
-	jlife_challenges_send_page( __( 'My Marathon', 'jlife-challenges' ), $body, 'marathon', array( 'language', 'reminder', 'bible' ) );
+	jlife_challenges_send_page( __( 'My Marathon', 'jlife-challenges' ), $body, 'marathon', array( 'language', 'reminder', 'bible', 'appearance' ) );
 }
 
 /**

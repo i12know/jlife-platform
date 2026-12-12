@@ -47,6 +47,7 @@ require_once __DIR__ . '/includes/reports-admin-page.php';
 require_once __DIR__ . '/includes/reminders.php';
 require_once __DIR__ . '/includes/bible-choice.php';
 require_once __DIR__ . '/includes/language.php';
+require_once __DIR__ . '/includes/appearance.php';
 require_once __DIR__ . '/includes/reminder-sends.php';
 require_once __DIR__ . '/includes/reminders-admin.php';
 require_once __DIR__ . '/includes/groups-admin-page.php';
