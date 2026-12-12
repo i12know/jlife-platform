@@ -1327,9 +1327,10 @@ function jlife_challenges_render_soap_panel_parts( $view, $state = array() ) {
 	$out .= '<p class="jl-saved" aria-live="polite"></p>'
 		. '<button type="button" class="jl-button jl-recover-writing" hidden>' . esc_html__( 'Restore unsaved writing from this device', 'jlife-challenges' ) . '</button>'
 		. jlife_challenges_render_share_boxes( $groups, (array) $state['share_groups'], ! empty( $view['ahead'] ) ? (string) $view['release_label'] : '' );
-	$out .= '<button type="submit" name="jl_action" value="submit" class="jl-button jl-primary">' . esc_html( $submitted ? __( 'Save changes', 'jlife-challenges' ) : ( $guided || $free ? __( 'Submit', 'jlife-challenges' ) : __( 'Submit SOAP', 'jlife-challenges' ) ) ) . '</button>'
+	// The two buttons share one wrapper (#419) so the stylesheet can keep them in view on wide screens; the order and the markup of the buttons are unchanged.
+	$out .= '<div class="jl-soap-actions"><button type="submit" name="jl_action" value="submit" class="jl-button jl-primary">' . esc_html( $submitted ? __( 'Save changes', 'jlife-challenges' ) : ( $guided || $free ? __( 'Submit', 'jlife-challenges' ) : __( 'Submit SOAP', 'jlife-challenges' ) ) ) . '</button>'
 		. ( $submitted ? '' : '<button type="submit" name="jl_action" value="draft" class="jl-button" formnovalidate>' . esc_html__( 'Save draft', 'jlife-challenges' ) . '</button>' )
-		. '</form>'
+		. '</div></form>'
 		// Ask the Pastors (#249, moved by #333): a plain link to its own screen, after the form's buttons and outside the form, so it never submits or changes the reflection.
 		. jlife_questions_entry_html( $view );
 	return array(
