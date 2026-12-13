@@ -191,4 +191,26 @@ class Test_Group_Layout extends Jlife_Challenges_TestCase {
 			$this->assertSame( 1, substr_count( $src, 'value="' . $choice . '" class="jl-button"' ), $choice );
 		}
 	}
+
+	/**
+	 * #422 wording: owner-approved short labels, each still on its own choice, in EN and VI.
+	 */
+	public function test_roster_consent_labels_en_vi() {
+		$src     = (string) file_get_contents( dirname( __DIR__ ) . '/includes/share-screens.php' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- own source.
+		$catalog = include dirname( __DIR__ ) . '/languages/jlife-challenges-vi.l10n.php';
+		$labels  = array(
+			'agree_group'  => array( 'Show my name in this group', 'Đồng ý hiển thị tên trong nhóm này' ),
+			'agree_site'   => array( 'Show my name in all my groups', 'Đồng ý hiển thị tên trong mọi nhóm' ),
+			'remove_group' => array( 'Hide my name in this group', 'Ẩn tên tôi trong nhóm này' ),
+			'remove_site'  => array( 'Hide my name in all my groups', 'Ẩn tên tôi trong mọi nhóm' ),
+		);
+		foreach ( $labels as $choice => $pair ) {
+			$this->assertSame( 1, substr_count( $src, 'value="' . $choice . '" class="jl-button">\' . esc_html__( \'' . $pair[0] . "', 'jlife-challenges' )" ), $choice );
+			$this->assertSame( $pair[1], $catalog['messages'][ $pair[0] ] ?? null, $pair[0] );
+		}
+		foreach ( array( 'Agree to visibility in this group', 'Agree to visibility in all my groups on this site', 'Remove my visibility in this group', 'Remove my visibility in all my groups on this site' ) as $old ) {
+			$this->assertStringNotContainsString( $old, $src );
+			$this->assertArrayNotHasKey( $old, $catalog['messages'] );
+		}
+	}
 }
