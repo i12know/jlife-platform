@@ -1317,7 +1317,7 @@ class Test_Screens extends Jlife_Challenges_TestCase {
 		$html = jlife_challenges_page_html( 'Today', $body, 'today', array( 'soap', 'reminder' ) );
 		$this->assertStringContainsString( 'assets/soap.js?v=13', $html );
 		$this->assertStringContainsString( 'assets/reminder.js?v=3', $html );
-		$this->assertStringContainsString( 'assets/screens.css?v=46', $html );
+		$this->assertStringContainsString( 'assets/screens.css?v=47', $html );
 		$this->assertStringNotContainsString( 'reminder.js', jlife_challenges_page_html( 'SOAP', '', 'today', 'soap' ) );
 	}
 
@@ -1444,7 +1444,8 @@ class Test_Screens extends Jlife_Challenges_TestCase {
 		$this->assertStringContainsString( '.jl-screen-today .jl-col-write{align-self:stretch;display:flex;flex-direction:column}', $wide, 'the column spans the row' );
 		$this->assertStringContainsString( '.jl-screen-today .jl-col-write>.jl-soap{flex:1 1 auto}', $wide, 'the form takes the rest, so Ask and the reminder come after it' );
 		$this->assertStringContainsString( '.jl-screen-today .jl-soap>.jl-soap-pin{position:sticky;top:3.75rem;display:flex;flex-direction:column;box-sizing:border-box;max-height:calc(100vh - 4.5rem);max-height:calc(100dvh - 4.5rem);overflow-y:auto', $wide, 'only the pin is sticky, inside the form; if it cannot fit it scrolls inside itself, not the page' );
-		$this->assertStringContainsString( '.jl-screen-today .jl-soap-pin>#jl-text{flex:1 1 auto;min-height:8rem}', $wide, 'the writing box gives up height first' );
+		$this->assertStringContainsString( '.jl-screen-today .jl-soap-pin>#jl-text{height:35vh;min-height:8rem}', $wide, 'a starting height, not a flex share, so a dragged height holds' );
+		$this->assertSame( 1, preg_match( '/^\.jl-soap textarea\{[^}]*;resize:vertical\}/m', $css ), 'the writing box can be dragged taller, not wider' );
 		$this->assertStringContainsString( '.jl-screen-today .jl-soap-actions{position:sticky;bottom:0;background:var(--bg)}', $wide, 'Save and Submit stay in view' );
 		// Nothing about the pinned form applies to a phone or tablet column.
 		$phone = (string) substr( $css, 0, $start );

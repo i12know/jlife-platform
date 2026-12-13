@@ -82,7 +82,7 @@ h1{font-size:1.5rem;margin:.5rem 0}h2{font-size:1.25rem;margin:.25rem 0 .5rem}h3
 .jl-soap{margin-top:1.25rem}
 .jl-soap label{display:block;font-weight:700;margin-top:1rem}
 .jl-soap small{display:block;color:var(--muted)}
-.jl-soap textarea{width:100%;min-height:18rem;margin-top:.35rem;padding:.6rem;border:1px solid var(--line);border-radius:.5rem;font:inherit;background:var(--bg);color:var(--ink)}
+.jl-soap textarea{width:100%;min-height:18rem;margin-top:.35rem;padding:.6rem;border:1px solid var(--line);border-radius:.5rem;font:inherit;background:var(--bg);color:var(--ink);resize:vertical}
 .jl-saved{min-height:1.5em;color:var(--muted);font-size:.875rem;margin:.5rem 0 0}
 .jl-note{border:1px solid var(--line);background:var(--soft);padding:.75rem;border-radius:.6rem}
 .jl-note p{margin:0 0 .4rem;font-weight:600}.jl-note ul{margin:0;padding-left:1.25rem}
@@ -276,7 +276,7 @@ h1{font-size:1.5rem;margin:.5rem 0}h2{font-size:1.25rem;margin:.25rem 0 .5rem}h3
 		.jl-screen-today .jl-col-write>.jl-soap{flex:1 1 auto}
 		.jl-screen-today .jl-soap>.jl-soap-pin{position:sticky;top:3.75rem;display:flex;flex-direction:column;box-sizing:border-box;max-height:calc(100vh - 4.5rem);max-height:calc(100dvh - 4.5rem);overflow-y:auto;margin-inline:-.25rem;padding:0 .25rem .25rem;background:var(--bg)}
 		.jl-screen-today .jl-soap-pin>*{flex:none}
-		.jl-screen-today .jl-soap-pin>#jl-text{flex:1 1 auto;min-height:8rem}
+		.jl-screen-today .jl-soap-pin>#jl-text{height:35vh;min-height:8rem}
 		.jl-screen-today .jl-soap-actions{position:sticky;bottom:0;background:var(--bg)}
 		/* The "Restore unsaved writing" button is hidden until the script finds a backup, but .jl-button's display:block overrides the attribute; here it would take 53px of the form's height. */
 		.jl-screen-today .jl-soap-pin>.jl-recover-writing[hidden]{display:none}
