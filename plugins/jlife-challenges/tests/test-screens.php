@@ -1317,7 +1317,7 @@ class Test_Screens extends Jlife_Challenges_TestCase {
 		$html = jlife_challenges_page_html( 'Today', $body, 'today', array( 'soap', 'reminder' ) );
 		$this->assertStringContainsString( 'assets/soap.js?v=13', $html );
 		$this->assertStringContainsString( 'assets/reminder.js?v=3', $html );
-		$this->assertStringContainsString( 'assets/screens.css?v=47', $html );
+		$this->assertStringContainsString( 'assets/screens.css?v=48', $html );
 		$this->assertStringNotContainsString( 'reminder.js', jlife_challenges_page_html( 'SOAP', '', 'today', 'soap' ) );
 	}
 
@@ -1452,6 +1452,18 @@ class Test_Screens extends Jlife_Challenges_TestCase {
 		$this->assertNotSame( '', $phone, 'the phone and tablet part is not empty' );
 		$this->assertStringNotContainsString( 'jl-soap-pin', $phone );
 		$this->assertStringNotContainsString( 'jl-soap-actions', $phone );
+	}
+
+	/**
+	 * "Restore unsaved writing" is rendered hidden and stays out of the way at every width until the script finds a device copy (#429). .jl-button's display:block would otherwise override the attribute.
+	 */
+	public function test_the_hidden_recovery_button_stays_hidden_in_every_layout() {
+		$css = (string) file_get_contents( dirname( __DIR__ ) . '/assets/screens.css' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- reading the plugin's own stylesheet.
+		// A rule at the start of a line is outside every media query, so it covers phone, tablet and wide layouts.
+		$this->assertSame( 1, preg_match( '/^\.jl-recover-writing\[hidden\]\{display:none\}/m', $css ) );
+		$this->assertSame( 1, substr_count( $css, '.jl-recover-writing[hidden]' ), 'one rule, no layout-only copy' );
+		$body = jlife_challenges_today_page_body( $this->view_with_reading( $this->u['a'] ), array(), $this->u['a'] );
+		$this->assertStringContainsString( '<button type="button" class="jl-button jl-recover-writing" hidden>', $this->form_of( $body ) );
 	}
 
 	/**
