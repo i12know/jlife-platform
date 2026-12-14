@@ -1,0 +1,89 @@
+name: Bug Report / UX Feedback
+description: Report a problem or suggest an improvement to the user experience
+labels: ["product"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for helping us improve J-Life! You can write in English or Vietnamese.
+        You do not need to know the technical cause of the problem.
+
+        This is a public repository. Please use fictional examples, not real participant information.
+        For security vulnerabilities or sensitive privacy incidents, do not post details here.
+        Use the [private security reporting process](https://github.com/i12know/jlife-platform/security/policy) instead.
+
+  - type: dropdown
+    id: feedback-type
+    attributes:
+      label: What kind of feedback is this?
+      options:
+        - Something does not work as expected
+        - Something is confusing or difficult to use
+        - Suggestion for improvement
+        - Other / not sure
+    validations:
+      required: true
+
+  - type: textarea
+    id: observation
+    attributes:
+      label: What did you notice?
+      description: Which screen or feature were you using? Describe what happened in your own words.
+      placeholder: "For example: On the My Group screen, I could not find the invitation button."
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What would you expect or prefer instead?
+      description: Describe how you think it should work or what would make it easier.
+    validations:
+      required: false
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we see the same problem? (optional)
+      description: Tell us what you tapped or clicked, in order, if you remember.
+      placeholder: "1. Open My Group\n2. Tap ...\n3. Notice ..."
+    validations:
+      required: false
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Device and context (optional)
+      description: Phone, tablet or computer; browser; language; production or test site; approximate date/time and time zone, if known. Do not include account details or private URLs.
+      placeholder: "iPhone, Safari, Vietnamese, production"
+    validations:
+      required: false
+
+  - type: dropdown
+    id: impact
+    attributes:
+      label: How much does this affect you?
+      options:
+        - I cannot continue
+        - I can continue with a workaround
+        - I can continue, but it is confusing or inconvenient
+        - Cosmetic or preference only
+        - Not sure
+    validations:
+      required: true
+
+  - type: textarea
+    id: screenshot
+    attributes:
+      label: Screenshot or additional details (optional)
+      description: Only attach screenshots using fictional test data and no private system content, personal information, invitation codes, copyrighted material or identifying details. A written description is always fine.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Public-repo safety (PRD section 21)
+      options:
+        - label: My report contains no real participant or partner-identifying information, real contact data, private-system screenshots or exports, secrets, invitation codes, or unlicensed content.
+          required: true
