@@ -505,4 +505,362 @@ class Test_Carry_Forward extends JLife_Challenges_TestCase {
 		$this->assertNull( jlife_challenges_find_entry( $this->p['me'], $this->official, 'd001' ) );
 		$this->assertSame( 0, $this->official_rows( 'photos' ) );
 	}
+
+	// ----- Reading ahead before Day 1 (#433) ---------------------------------
+
+	/**
+	 * Before Day 1 (the Marathon is upcoming), with "me" the starter of the carried
+	 * Friday group (two people) and still an ordinary member of the carried Youth group.
+	 *
+	 * @param string $now UTC time.
+	 */
+	private function read_ahead( $now = '2026-12-19 18:00:00' ) {
+		$this->set_now( $now );
+		$this->member_row( 'me', 'friday', array( 'role' => 'starter' ) );
+		wp_set_current_user( $this->p['me'] );
+	}
+
+	/**
+	 * Change one Marathon group membership.
+	 *
+	 * @param string $who   Person.
+	 * @param string $group friday or youth.
+	 * @param array  $set   Columns.
+	 */
+	private function member_row( $who, $group, $set ) {
+		global $wpdb;
+		$wpdb->update(
+			jlife_challenges_table( 'group_members' ),
+			$set,
+			array(
+				'group_id' => $this->mg[ $group ],
+				'user_id'  => $this->p[ $who ],
+			)
+		);
+	}
+
+	/**
+	 * One autosave through REST, as the signed-in person.
+	 *
+	 * @param string $who   Person.
+	 * @param string $day   Day.
+	 * @param string $text  Text.
+	 * @param array  $extra share_groups, fresh.
+	 * @return int HTTP status.
+	 */
+	private function autosave( $who, $day, $text, $extra = array() ) {
+		wp_set_current_user( $this->p[ $who ] );
+		$request = new WP_REST_Request( 'POST', '/jlife/v1/soap/draft' );
+		$request->set_body_params(
+			array_merge(
+				array(
+					'campaign_id' => $this->official,
+					'day_key'     => $day,
+					'text'        => $text,
+				),
+				$extra
+			)
+		);
+		return rest_do_request( $request )->get_status();
+	}
+
+	/**
+	 * The rows that must not appear from viewing: shares, points, queued reminders.
+	 *
+	 * @return int
+	 */
+	private function published_rows() {
+		return $this->official_rows( 'group_shares' ) + $this->official_rows( 'score_ledger' ) + $this->official_rows( 'reminder_sends' );
+	}
+
+	/**
+	 * The status of every Marathon share row.
+	 *
+	 * @return string[]
+	 */
+	private function share_statuses() {
+		global $wpdb;
+		return (array) $wpdb->get_col( $wpdb->prepare( 'SELECT status FROM ' . jlife_challenges_table( 'group_shares' ) . ' WHERE campaign_id = %d ORDER BY id', $this->official ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- table name from $wpdb->prefix.
+	}
+
+	/**
+	 * The starter gets the text, photo and group mapping before Day 1; only the started group is shown.
+	 */
+	public function test_a_starter_gets_the_draft_before_day_1() {
+		$this->read_ahead();
+		$view = jlife_challenges_screen_day_view( $this->p['me'], 'd001' );
+		$this->assertSame( 'active', $view['state'] );
+		$this->assertTrue( $view['ahead'] );
+		$this->assertSame( $this->text( 'mine one' ), $view['entry']['body'] );
+		$this->assertSame( 'draft', $view['entry']['status'] );
+		$this->assertTrue( jlife_challenges_is_carried_draft( $view['entry'] ) );
+		$this->assertSame( $this->sorted( array_values( $this->mg ) ), $this->sorted( jlife_challenges_carried_ticks( $view['entry'] ) ) );
+		$this->assertSame( array( $this->mg['friday'] ), array_column( $view['share_groups'], 'id' ) );
+		$this->assertNotNull( jlife_challenges_day_photo( $this->p['me'], $this->official, 'd001' ) );
+		$this->assertSame( 1, $this->official_rows( 'photos' ) );
+		$this->assertSame( 0, $this->published_rows() );
+
+		$html = jlife_challenges_today_body( $view, jlife_challenges_process_soap_request( $this->p['me'], $view, 'soap' ) );
+		$this->assertStringContainsString( 'jl-ahead-note', $html );
+		$this->assertStringContainsString( 'jl-carried-note', $html );
+		$this->assertStringContainsString( 'value="' . $this->mg['friday'] . '"', $html );
+		$this->assertStringNotContainsString( 'value="' . $this->mg['youth'] . '"', $html );
+	}
+
+	/**
+	 * Another day brings its own practice text; a private one ticks nothing.
+	 */
+	public function test_a_starter_gets_another_carried_day_before_it_opens() {
+		$this->read_ahead();
+		$entry = $this->open_day( 'me', 'd002' );
+		$this->assertSame( $this->text( 'mine private' ), $entry['body'] );
+		$this->assertSame( array(), jlife_challenges_carried_ticks( $entry ) );
+		$this->assertSame( 0, $this->published_rows() );
+	}
+
+	/**
+	 * A draft carried early is still pre-ticked for every mapped group when the day opens.
+	 */
+	public function test_an_early_draft_is_still_pre_ticked_when_the_day_opens() {
+		$this->read_ahead();
+		$this->open_day();
+		$this->set_now( '2026-12-20 18:00:00' );
+		$view = jlife_challenges_screen_day_view( $this->p['me'], 'd001' );
+		$this->assertFalse( $view['ahead'] );
+		$this->assertTrue( jlife_challenges_is_carried_draft( $view['entry'] ) );
+		$this->assertSame( $this->sorted( array_values( $this->mg ) ), $this->sorted( jlife_challenges_carried_ticks( $view['entry'] ) ) );
+		$this->assertCount( 2, $view['share_groups'] );
+		$this->assertSame( 1, $this->official_rows( 'soap_entries' ) );
+		$this->assertSame( 1, $this->official_rows( 'photos' ) );
+		$this->assertSame( 0, $this->published_rows() );
+	}
+
+	/**
+	 * Members, solo readers and newcomers get nothing before the day, by any route.
+	 */
+	public function test_only_a_starter_gets_a_draft_before_day_1() {
+		$this->set_now( '2026-12-19 18:00:00' );
+		$campaign = jlife_challenges_get_campaign( $this->official );
+		foreach ( array( 'me', 'peer', 'solo', 'newcomer' ) as $who ) {
+			wp_set_current_user( $this->p[ $who ] );
+			$this->assertFalse( jlife_challenges_carry_forward( $this->p[ $who ], $campaign, 'd001' ), $who );
+			$this->assertSame( 'unavailable', jlife_challenges_screen_day_view( $this->p[ $who ], 'd001' )['state'], $who );
+			$this->assertNotSame( 200, $this->autosave( $who, 'd001', 'forged', array( 'share_groups' => array( $this->mg['friday'] ) ) ), $who );
+			$this->assertWPError( jlife_challenges_save_and_share( $this->p[ $who ], $this->official, 'd001', $this->text( 'forged' ), array( $this->mg['friday'] ) ) );
+		}
+		wp_set_current_user( 0 );
+		$this->assertFalse( jlife_challenges_carry_forward( 0, $campaign, 'd001' ) );
+		$this->assertSame( 0, $this->official_rows( 'soap_entries' ) );
+		$this->assertSame( 0, $this->official_rows( 'photos' ) );
+		$this->assertSame( 0, $this->published_rows() );
+	}
+
+	/**
+	 * A starter who no longer qualifies gets no new draft.
+	 */
+	public function test_a_starter_who_lost_eligibility_gets_no_draft() {
+		$this->read_ahead();
+		$campaign = jlife_challenges_get_campaign( $this->official );
+		$cases    = array(
+			'group of one'     => array( 'peer', array( 'status' => 'left' ), array( 'status' => 'active' ) ),
+			'no longer starts' => array( 'me', array( 'role' => 'member' ), array( 'role' => 'starter' ) ),
+			'membership ended' => array( 'me', array( 'status' => 'left' ), array( 'status' => 'active' ) ),
+		);
+		foreach ( $cases as $label => $case ) {
+			list( $who, $lost, $back ) = $case;
+			$this->member_row( $who, 'friday', $lost );
+			$this->assertFalse( jlife_challenges_carry_forward( $this->p['me'], $campaign, 'd001' ), $label );
+			$this->assertSame( 'unavailable', jlife_challenges_screen_day_view( $this->p['me'], 'd001' )['state'], $label );
+			$this->member_row( $who, 'friday', $back );
+		}
+		$this->assertTrue( jlife_challenges_disable_group( $this->u['organizer'], $this->mg['friday'] ) );
+		$this->assertFalse( jlife_challenges_carry_forward( $this->p['me'], $campaign, 'd001' ) );
+		$this->assertSame( 0, $this->official_rows( 'soap_entries' ) );
+		$this->assertSame( 0, $this->official_rows( 'photos' ) );
+	}
+
+	/**
+	 * Losing the right afterwards keeps the carried draft: even a late "fresh" autosave cannot empty it.
+	 */
+	public function test_a_refused_save_leaves_an_early_draft_alone() {
+		$this->read_ahead();
+		$before = $this->open_day();
+		$this->member_row( 'me', 'friday', array( 'role' => 'member' ) );
+		$this->assertNotSame( 200, $this->autosave( 'me', 'd001', 'Written offline.', array( 'fresh' => true ) ) );
+		$this->assertNotSame( 200, $this->autosave( 'me', 'd001', 'Edited.', array( 'share_groups' => array() ) ) );
+		$this->assertSame( $before, jlife_challenges_find_entry( $this->p['me'], $this->official, 'd001' ) );
+		$this->assertSame( 1, $this->official_rows( 'photos' ) );
+		$this->set_now( '2026-12-20 18:00:00' );
+		$this->assertSame( $this->text( 'mine one' ), $this->open_day()['body'] );
+	}
+
+	/**
+	 * An existing row wins; a missing or unsubmitted source carries nothing.
+	 */
+	public function test_an_existing_row_or_no_submitted_source_before_day_1() {
+		$this->read_ahead();
+		$this->assertNull( $this->open_day( 'me', 'd003' ), 'the source is a draft only' );
+		$this->assertNull( $this->open_day( 'me', 'd004' ), 'there is no source' );
+		jlife_challenges_ensure_entry( $this->p['me'], $this->official, 'd001' );
+		$entry = $this->open_day();
+		$this->assertSame( '', $entry['body'] );
+		$this->assertFalse( jlife_challenges_is_carried_draft( $entry ) );
+		$this->assertSame( 0, $this->official_rows( 'photos' ) );
+	}
+
+	/**
+	 * Repeated views and a second request winning the race make one row and one photo.
+	 */
+	public function test_repeated_and_concurrent_views_before_day_1() {
+		global $wpdb;
+		$this->read_ahead();
+		$first = $this->open_day();
+		$this->assertSame( $first, $this->open_day() );
+		$this->assertFalse( jlife_challenges_carry_forward( $this->p['me'], jlife_challenges_get_campaign( $this->official ), 'd001' ) );
+		$this->assertSame( 1, $this->official_rows( 'soap_entries' ) );
+		$this->assertSame( 1, $this->official_rows( 'photos' ) );
+
+		// Another request inserts d002 between this one's look and its insert.
+		$table = jlife_challenges_table( 'soap_entries' );
+		$raced = false;
+		$race  = function ( $query ) use ( &$raced, $table ) {
+			if ( ! $raced && 0 === strpos( $query, "INSERT IGNORE INTO {$table}" ) ) {
+				$raced = true;
+				jlife_challenges_ensure_entry( $this->p['me'], $this->official, 'd002' );
+			}
+			return $query;
+		};
+		add_filter( 'query', $race );
+		$made = jlife_challenges_carry_forward( $this->p['me'], jlife_challenges_get_campaign( $this->official ), 'd002' );
+		remove_filter( 'query', $race );
+		$this->assertTrue( $raced );
+		$this->assertFalse( $made );
+		$this->assertSame( '', jlife_challenges_find_entry( $this->p['me'], $this->official, 'd002' )['body'] );
+		$this->assertSame( 2, (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM ' . $table . ' WHERE campaign_id = %d', $this->official ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- table name from $wpdb->prefix.
+		$this->assertSame( 1, $this->official_rows( 'photos' ) );
+	}
+
+	/**
+	 * Draft saves while reading ahead keep the ticks of the group the form does not show,
+	 * and remember an untick of the group it does show.
+	 */
+	public function test_draft_saves_before_the_day_keep_the_hidden_groups_tick() {
+		$this->read_ahead();
+		$entry = $this->open_day();
+
+		// An autosave that changes nothing leaves the draft untouched.
+		$this->assertSame( 200, $this->autosave( 'me', 'd001', $entry['body'], array( 'share_groups' => array( $this->mg['friday'] ) ) ) );
+		$same = $this->open_day();
+		$this->assertSame( $entry['carried_ticks'], $same['carried_ticks'] );
+		$this->assertSame( '1', (string) $same['carried_untouched'] );
+
+		// Unticking the started group stays unticked.
+		$this->assertSame( 200, $this->autosave( 'me', 'd001', $entry['body'], array( 'share_groups' => array() ) ) );
+		$this->assertSame( array( $this->mg['youth'] ), jlife_challenges_carried_ticks( $this->open_day() ) );
+
+		// Save draft without JavaScript, ticking it again.
+		$view                     = jlife_challenges_screen_day_view( $this->p['me'], 'd001' );
+		$_POST['jl_action']       = 'draft';
+		$_POST['jl_text']         = 'Edited before the day.';
+		$_POST['jl_share_groups'] = array( (string) $this->mg['friday'] );
+		$_POST['jl_day']          = 'd001';
+		$_POST['jl_campaign']     = (string) $this->official;
+		$_POST['_jlife_soap']     = wp_create_nonce( 'jlife_soap_' . $this->official . '_d001' );
+		$this->assertSame( '', jlife_challenges_process_soap_request( $this->p['me'], $view, 'soap' )['error'] );
+		unset( $_POST['jl_action'] );
+		$this->assertSame( $this->sorted( array_values( $this->mg ) ), $this->sorted( jlife_challenges_carried_ticks( $this->open_day() ) ) );
+		$this->assertSame( 0, $this->published_rows() );
+
+		// Day open: the person can untick the member group like any other.
+		$this->set_now( '2026-12-20 18:00:00' );
+		$this->assertSame( $this->sorted( array_values( $this->mg ) ), $this->sorted( jlife_challenges_carried_ticks( $this->open_day() ) ) );
+		$this->assertSame( 200, $this->autosave( 'me', 'd001', 'Edited before the day.', array( 'share_groups' => array() ) ) );
+		$this->assertSame( array(), jlife_challenges_carried_ticks( $this->open_day() ) );
+	}
+
+	/**
+	 * A draft save before the day cannot add a tick for a group the form does not show.
+	 */
+	public function test_a_forged_draft_save_adds_no_hidden_tick() {
+		global $wpdb;
+		$this->read_ahead();
+		$this->open_day();
+		$wpdb->update(
+			jlife_challenges_table( 'soap_entries' ),
+			array( 'carried_ticks' => (string) $this->mg['friday'] ),
+			array(
+				'user_id'     => $this->p['me'],
+				'campaign_id' => $this->official,
+				'day_key'     => 'd001',
+			)
+		);
+		$this->assertSame( 200, $this->autosave( 'me', 'd001', 'Edited.', array( 'share_groups' => array( $this->mg['friday'], $this->mg['youth'], $this->g['g1'] ) ) ) );
+		$this->assertSame( array( $this->mg['friday'] ), jlife_challenges_carried_ticks( $this->open_day() ) );
+	}
+
+	/**
+	 * Device writing replaces an untouched early draft, photo and every tick included.
+	 */
+	public function test_device_writing_replaces_an_early_draft() {
+		$this->read_ahead();
+		$this->open_day();
+		$this->assertSame( 200, $this->autosave( 'me', 'd001', 'Written offline.', array( 'fresh' => true ) ) );
+		$entry = $this->open_day();
+		$this->assertSame( 'Written offline.', $entry['body'] );
+		$this->assertFalse( jlife_challenges_is_carried_draft( $entry ) );
+		$this->assertSame( '', $entry['carried_ticks'] );
+		$this->assertSame( 0, $this->official_rows( 'photos' ) );
+		$this->assertNotNull( jlife_challenges_day_photo( $this->p['me'], $this->pilot, 'd001' ) );
+	}
+
+	/**
+	 * An early Submit earns one point, schedules the started group only, and ends the pre-ticks for good.
+	 */
+	public function test_an_early_submit_scores_once_and_schedules_the_started_group_only() {
+		$this->read_ahead();
+		$entry = $this->open_day();
+		$r     = jlife_challenges_save_and_share( $this->p['me'], $this->official, 'd001', $entry['body'], array( $this->mg['friday'], $this->mg['youth'] ) );
+		$this->assertSame( 1, $r['points'] );
+		$this->assertSame( 'shared', $r['share']['results'][ $this->mg['friday'] ]['status'], 'the result word; the row is only scheduled' );
+		$this->assertSame( 'jlife_schedule_starter_only', $r['share']['results'][ $this->mg['youth'] ]['code'] );
+		$this->assertSame( array( 'scheduled' ), $this->share_statuses() );
+		$this->assertSame( 1, $this->official_rows( 'score_ledger' ) );
+		$this->assertSame( '', $this->open_day()['carried_ticks'] );
+		$this->assertSame( array(), jlife_challenges_group_feed( $this->p['peer'], $this->mg['friday'] ) );
+
+		$this->set_now( '2026-12-20 18:00:00' );
+		jlife_challenges_release_due_shares();
+		$after = $this->open_day();
+		$this->assertSame( 'submitted', $after['status'] );
+		$this->assertSame( array(), jlife_challenges_carried_ticks( $after ) );
+		$this->assertSame( array( 'shared' ), $this->share_statuses(), 'released, and nothing is shared again when the day opens' );
+		$this->assertSame( 1, $this->official_rows( 'score_ledger' ) );
+		$this->assertCount( 1, jlife_challenges_group_feed( $this->p['peer'], $this->mg['friday'] ) );
+		// The other group only by the person's own, explicit choice.
+		$this->assertIsInt( jlife_challenges_share( $this->p['me'], (int) $after['id'], $this->mg['youth'] ) );
+		$this->assertSame( 1, $this->official_rows( 'score_ledger' ) );
+	}
+
+	/**
+	 * The early draft renders in Vietnamese with the read-ahead and carried notices.
+	 */
+	public function test_an_early_draft_page_in_vietnamese() {
+		$this->read_ahead();
+		$force = static fn() => 'vi';
+		add_filter( 'determine_locale', $force, 99 );
+		add_filter(
+			'lang_dir_for_domain',
+			static fn( $path, $domain ) => 'jlife-challenges' === $domain ? dirname( __DIR__ ) . '/languages/' : $path,
+			10,
+			2
+		);
+		unload_textdomain( 'jlife-challenges', true );
+		$view = jlife_challenges_screen_day_view( $this->p['me'], 'd001' );
+		$html = jlife_challenges_today_body( $view, jlife_challenges_process_soap_request( $this->p['me'], $view, 'soap' ) );
+		remove_filter( 'determine_locale', $force, 99 );
+		unload_textdomain( 'jlife-challenges', true );
+		$this->assertStringContainsString( 'Đọc trước', $html );
+		$this->assertStringContainsString( 'Đây là bài suy ngẫm bạn viết cho ngày này', $html );
+		$this->assertStringContainsString( $this->text( 'mine one' ), $html );
+	}
 }
