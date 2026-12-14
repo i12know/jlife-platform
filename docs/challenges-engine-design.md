@@ -186,7 +186,7 @@ Owner decision 2026-11-30 ([#305](https://github.com/i12know/jlife-platform/issu
 
 **When the draft is made.** Lazily, when the person opens Today or `/soap?day=` (a page view, never a form post) and has **no** row for that campaign and day. There is no rollover step, so there is nothing to run or rerun. The row is written with `INSERT IGNORE` on UNIQUE (`user_id`, `campaign_id`, `day_key`): any existing row, even an empty one (a draft the person cleared, a photo added and removed), means they have started that day, and no practice text is offered. All of these must hold:
 
-- the person has an active enrollment, the campaign takes writes, and the day **has opened** (a starter reading ahead, #209, gets the draft only on the day);
+- the person has an active enrollment, the campaign takes writes, and the day **has opened**, or the person may read ahead (`jlife_challenges_can_read_ahead()`, §4i: an active starter gets the same draft early, when they open that day; #433, owner decision 2026-12-14). Everyone else gets it when the day opens;
 - the **source** is the campaign recorded by the #180 rollover into this campaign (the `campaign_rollover` audit row; never guessed from a name or date), it uses the same reading plan, and the person has an active enrollment there (the same people the rollover carries). With several recorded sources, the latest one the person is in;
 - the person's source entry for the same day is **submitted** (private ones too) and has text, or a photo this campaign accepts.
 
@@ -202,6 +202,8 @@ Owner decision 2026-11-30 ([#305](https://github.com/i12know/jlife-platform/issu
 **Nothing happens before Submit.** The draft is an ordinary private draft: no share, ledger row, audit row or email. Submit scores and shares it under the normal rules (§3a, §4a, §4j). The page says it was brought over and that nothing is shared or counted until Submit.
 
 **The ticks are the person's.** They are stored with the draft (`soap_entries.carried_ticks`) and replaced by what the person ticks: autosave and Save draft remember the boxes, so an unticked box does not come back. Submit clears them, and sharing then behaves as for any entry.
+
+**Before the day opens (#433).** The form lists only the groups the person starts (§4i), so a draft save keeps the stored ticks of the other groups the person is still in, and cannot add one. An untick of a listed group is remembered. When the day opens, a draft not yet submitted shows the kept ticks. The first Submit, early or not, clears them all: nothing is shared or ticked again at day-open, and the person can still share to another group by choice. An early Submit earns the day's one point and schedules the ticked started groups for the day (§4i).
 
 **The person's own writing wins, also when it is only on their device.** `soap.js` keeps a backup of text that has not reached the server. While the carried draft is still untouched (`carried_untouched`), a backup that was **not** written on top of it is new writing: it replaces the practice text, the boxes are unticked, and the next save drops the carried photo and ticks (`carried_from` back to 0). A backup written on the carried draft (an offline edit of it) is restored and keeps the photo and ticks.
 
@@ -734,10 +736,11 @@ Owner decisions on [#298](https://github.com/i12know/jlife-platform/issues/298) 
 | Actor / case | Gets a CD | Reads / changes it |
 |---|---|---|
 | Author, active in both campaigns, day open, no entry yet | ✅ from their own submitted entry only | ✅ author only |
+| Author who may read ahead (§4i), day not open yet, no entry yet (#433) | ✅ the same, from their own submitted entry only | ✅ author only; losing the right keeps the draft, unreadable until the day opens |
 | Another participant, group member or starter (practice or Marathon) | ❌ nobody else's entry is ever read into their draft | ❌ nothing is visible until the author submits with their group ticked, and then only the share (§4a) |
 | Organizer, site admin | ❌ | ❌ text and photo; an untouched CD does not appear in the Daily view or CSV |
 | Anonymous, magic-link actor | ❌ | ❌ |
-| Not enrolled in the source (or removed from it), practice entry only a draft, day not open, closed or personal campaign, no recorded rollover, another reading plan | ❌ | n/a |
+| Not enrolled in the source (or removed from it), practice entry only a draft, day not open for someone who may not read ahead, closed or personal campaign, no recorded rollover, another reading plan | ❌ | n/a |
 | Account deletion, test-campaign removal | n/a | Deleted with the entry and photo; nothing else is stored |
 
 ## 5. Required tests (written first; CI)

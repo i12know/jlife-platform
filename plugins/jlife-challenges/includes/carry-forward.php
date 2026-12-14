@@ -5,6 +5,8 @@
  *
  * - Lazy: a draft is made when the person opens a day they have no entry for. An
  *   existing row, even an empty one, is never touched.
+ * - The day has opened, or the person may read ahead (#209, #433): an active
+ *   starter gets the same draft early.
  * - Only the person's own submitted entry, from the campaign the #180 rollover
  *   recorded as the source, on the same site and reading plan.
  * - The draft gets its own copy of the photo. Group boxes are pre-ticked through
@@ -81,6 +83,34 @@ function jlife_challenges_carry_own_groups( $user_id, $campaign_id, $group_ids )
 }
 
 /**
+ * The ticks a draft save keeps. Before the day opens (#433) the form lists only
+ * the groups the person starts (#209), so a ticked group it does not list is
+ * kept while they are still in it: not shown is not unticked. A posted tick for
+ * such a group adds nothing. This stores a choice; it shares nothing.
+ *
+ * @param int   $user_id     Author.
+ * @param int   $campaign_id Campaign.
+ * @param array $entry       The carried draft as stored.
+ * @param mixed $ticks       Group IDs the form posted as ticked.
+ * @param bool  $ahead       Whether the day has not opened.
+ * @return int[]
+ */
+function jlife_challenges_carry_saved_ticks( $user_id, $campaign_id, $entry, $ticks, $ahead ) {
+	$posted = jlife_challenges_carry_own_groups( $user_id, $campaign_id, $ticks );
+	if ( ! $ahead ) {
+		return $posted;
+	}
+	$stored = jlife_challenges_clean_group_ids( explode( ',', (string) $entry['carried_ticks'] ) );
+	$listed = array_map( 'intval', array_column( jlife_challenges_share_groups( $user_id, $campaign_id, 0, true ), 'id' ) );
+	$keep   = array_merge(
+		array_diff( jlife_challenges_carry_own_groups( $user_id, $campaign_id, $stored ), $listed ),
+		array_intersect( $posted, $listed )
+	);
+	// In the stored order, so a save that changes nothing reads as no change.
+	return array_values( array_merge( array_intersect( $stored, $keep ), array_diff( $keep, $stored ) ) );
+}
+
+/**
  * Make the carried draft for a day, if there is something to carry and the
  * person has no entry there yet.
  *
@@ -93,7 +123,8 @@ function jlife_challenges_carry_forward( $user_id, $campaign, $day_key ) {
 	$user_id = (int) $user_id;
 	$cid     = (int) $campaign['id'];
 	$index   = jlife_challenges_day_index( $campaign, (string) $day_key );
-	if ( $index < 1 || ! jlife_challenges_day_is_open( $campaign, $index ) || ! jlife_challenges_active_enrollment( $cid, $user_id ) || ! jlife_challenges_campaign_accepts_writes( $campaign ) ) {
+	// The day has opened, or this person may read ahead (#433, the #209 rule and no other).
+	if ( $index < 1 || ! ( jlife_challenges_day_is_open( $campaign, $index ) || jlife_challenges_can_read_ahead( $user_id, $campaign ) ) || ! jlife_challenges_active_enrollment( $cid, $user_id ) || ! jlife_challenges_campaign_accepts_writes( $campaign ) ) {
 		return false;
 	}
 	if ( jlife_challenges_find_entry( $user_id, $cid, $day_key ) ) {
@@ -202,7 +233,8 @@ function jlife_challenges_carried_ticks( $entry ) {
  * The person wrote something else before they saw the carried draft (text kept
  * only on their device): take the carried photo and ticks away, so their own
  * writing wins. Only while the draft is untouched, so it never removes anything
- * they did to it. The text is replaced by the save that follows.
+ * they did to it. The text is replaced by the save that follows, so nothing is
+ * dropped for a day that save would refuse (#433: read-ahead can be lost).
  *
  * @param int    $user_id     Author.
  * @param int    $campaign_id Campaign.
@@ -211,7 +243,8 @@ function jlife_challenges_carried_ticks( $entry ) {
  */
 function jlife_challenges_carry_discard( $user_id, $campaign_id, $day_key ) {
 	$entry = jlife_challenges_can_write_entry( $user_id, $campaign_id ) ? jlife_challenges_find_entry( $user_id, $campaign_id, $day_key ) : null;
-	if ( ! jlife_challenges_is_carried_draft( $entry ) || ! (int) $entry['carried_untouched'] || ! jlife_challenges_campaign_accepts_writes( (int) $campaign_id ) ) {
+	if ( ! jlife_challenges_is_carried_draft( $entry ) || ! (int) $entry['carried_untouched'] || ! jlife_challenges_campaign_accepts_writes( (int) $campaign_id )
+		|| is_wp_error( jlife_challenges_resolve_day( $campaign_id, $day_key, $user_id ) ) ) {
 		return false;
 	}
 	jlife_challenges_delete_photos(

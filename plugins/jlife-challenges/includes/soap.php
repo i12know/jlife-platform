@@ -145,7 +145,7 @@ function jlife_challenges_save_draft( $user_id, $campaign_id, $day_key, $text, $
 	);
 	if ( (int) $entry['carried_from'] > 0 ) {
 		if ( null !== $ticks ) {
-			$set['carried_ticks'] = implode( ',', jlife_challenges_carry_own_groups( $user_id, (int) $campaign_id, $ticks ) );
+			$set['carried_ticks'] = implode( ',', jlife_challenges_carry_saved_ticks( $user_id, (int) $campaign_id, $entry, $ticks, $day['ahead'] ) );
 		}
 		if ( $clean !== (string) $entry['body'] || ( isset( $set['carried_ticks'] ) && $set['carried_ticks'] !== (string) $entry['carried_ticks'] ) ) {
 			$set['carried_untouched'] = 0;
