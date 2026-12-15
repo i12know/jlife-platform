@@ -17,7 +17,7 @@ const KEY = 'jl-soap-1-20-7-d001';
 
 // `carried` is the form's data-carried: a practice draft brought over for this day (#305),
 // with one ticked group box, its note and its copied photo.
-function load({ serverText = TEMPLATE, backup, status = 'draft', storageThrows = false, carried, entry = !!carried, store = new Map(), owner = '1-20', campaign = '7', day = 'd001', network, unsaved = false, busy, links = [] } = {}) {
+function load({ serverText = TEMPLATE, backup, status = 'draft', storageThrows = false, carried, store = new Map(), owner = '1-20', campaign = '7', day = 'd001', network, unsaved = false, busy, links = [] } = {}) {
 	if (backup !== undefined) { store.set(KEY, backup); }
 	const timers = [];
 	const fetches = [];
@@ -61,7 +61,6 @@ function load({ serverText = TEMPLATE, backup, status = 'draft', storageThrows =
 		addEventListener(name, fn) { events[name] = fn; }
 	};
 	if (carried) { form.dataset.carried = carried; }
-	if (entry) { form.dataset.entry = '1'; } // the server holds a record for this day
 	const storage = storageThrows
 		? { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); }, removeItem() { throw new Error('blocked'); } }
 		: {
@@ -314,33 +313,23 @@ test('a backup written on the carried draft is an edit of it: it does not replac
 	assert.deepStrictEqual(JSON.parse(page.fetches[0].opts.body), { campaign_id: 7, day_key: 'd001', text: PRACTICE + ' Edited offline.', share_groups: [12] });
 });
 
-// The database wins (#433 follow-up): device writing made without sight of the saved
-// record is never applied over it, and the script never asks the server to replace it.
 for (const [name, extra] of [['from before the deploy (no "carried")', {}], ['marked carried:false', { carried: false }]]) {
-	test(`own writing in a backup ${name} is not applied over an untouched carried draft`, () => {
+	test(`own writing in a backup ${name} replaces an untouched carried draft`, () => {
 		const backup = JSON.stringify({ v: 2, text: 'My new words.', ...extra });
 		const page = load({ carried: 'untouched', serverText: PRACTICE, backup });
-		assert.strictEqual(page.box.value, PRACTICE, 'the page keeps what the server holds');
-		assert.strictEqual(page.recover.hidden, true);
-		assertCarriedKept(page);
-		assert.strictEqual(page.fetches.length, 0);
-		type(page, PRACTICE + ' One more line.');
+		assert.strictEqual(page.box.value, 'My new words.');
+		assert.strictEqual(page.tick.checked, false);
+		assert.strictEqual(page.note.hidden, true);
+		assert.strictEqual(page.photo.hidden, true);
+		assert.deepStrictEqual(page.added.map((f) => [f.name, f.value]), [['jl_fresh', '1']]);
+		assert.strictEqual(page.fetches.length, 0, 'restoring device writing does not send anything');
+		type(page, page.box.value);
 		page.timers.at(-1).fn();
-		assert.deepStrictEqual(JSON.parse(page.fetches[0].opts.body), { campaign_id: 7, day_key: 'd001', text: PRACTICE + ' One more line.', share_groups: [12] });
+		assert.strictEqual(page.fetches.length, 1);
+		assert.deepStrictEqual(JSON.parse(page.fetches[0].opts.body), { campaign_id: 7, day_key: 'd001', text: 'My new words.', fresh: true });
+		assert.strictEqual(JSON.parse(page.store.get(KEY)).carried, false, 'still own writing if that save fails');
 	});
 }
-
-test('a blank saved record (cleared, or photo only) is not refilled from the device by itself', () => {
-	const backup = JSON.stringify({ v: 2, text: 'Written before it was cleared.' });
-	for (const serverText of ['', TEMPLATE]) {
-		const page = load({ entry: true, serverText, backup });
-		assert.strictEqual(page.box.value, serverText);
-		assert.strictEqual(page.recover.hidden, false, 'the person can still choose to restore it');
-		assert.strictEqual(page.fetches.length, 0);
-		page.recover.click();
-		assert.strictEqual(page.box.value, 'Written before it was cleared.');
-	}
-});
 
 test('a template-only backup does not replace a carried draft', () => {
 	for (const backup of [{ v: 2, text: TEMPLATE, carried: false }, { v: 2, text: TEMPLATE }]) {
