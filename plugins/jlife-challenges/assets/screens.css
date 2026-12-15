@@ -1,9 +1,6 @@
 /* J-Life participant screens (M6, #61). Mobile-first; no external fonts. */
-:root{color-scheme:light dark;--ink:#1d1d1f;--muted:#5f6368;--line:#dadce0;--bg:#fff;--soft:#f5f5f7;--accent:#2b5c8a;--ok:#2e7d32;--okbg:#e8f5e9;--late:#8d6e63;--draft:#f9a825;--err:#b3261e}
-/* Appearance (#420): the device decides (System) unless the html element carries data-theme="light" or "dark". */
-@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--ink:#ececec;--muted:#a8a8a8;--line:#3c3c3c;--bg:#151515;--soft:#222;--accent:#8ab4f8;--ok:#81c995;--okbg:#1e3324;--late:#bcaaa4;--draft:#fdd663;--err:#f2b8b5}}
-:root[data-theme=dark]{color-scheme:dark;--ink:#ececec;--muted:#a8a8a8;--line:#3c3c3c;--bg:#151515;--soft:#222;--accent:#8ab4f8;--ok:#81c995;--okbg:#1e3324;--late:#bcaaa4;--draft:#fdd663;--err:#f2b8b5}
-:root[data-theme=light]{color-scheme:light}
+:root{--ink:#1d1d1f;--muted:#5f6368;--line:#dadce0;--bg:#fff;--soft:#f5f5f7;--accent:#2b5c8a;--ok:#2e7d32;--okbg:#e8f5e9;--late:#8d6e63;--draft:#f9a825;--err:#b3261e}
+@media (prefers-color-scheme:dark){:root{--ink:#ececec;--muted:#a8a8a8;--line:#3c3c3c;--bg:#151515;--soft:#222;--accent:#8ab4f8;--ok:#81c995;--okbg:#1e3324;--late:#bcaaa4;--draft:#fdd663;--err:#f2b8b5}}
 *{box-sizing:border-box}
 :where(a){color:var(--accent)}
 body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;color:var(--ink);background:var(--bg);line-height:1.5;font-size:1.0625rem}
@@ -32,11 +29,9 @@ h1{font-size:1.5rem;margin:.5rem 0}h2{font-size:1.25rem;margin:.25rem 0 .5rem}h3
 .jl-group-roster[open] .jl-member-count::after{transform:translateY(.1em) rotate(225deg)}
 .jl-roster-list{contain:inline-size;overflow-wrap:anywhere;color:var(--ink)}
 .jl-roster-controls{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:.25rem;margin:.4rem 0}
-.jl-roster-controls .jl-button{margin:0;min-height:44px;padding:.4rem .55rem;font-size:.875rem;font-weight:500;line-height:1.35}
+.jl-roster-controls .jl-button{margin:0;min-height:44px;padding:.4rem .55rem}
 .jl-roster-controls details[open]{display:contents}
-/* #422: a smaller consent label and a larger chevron, still a 44px target; no second Safari marker. */
-.jl-roster-controls summary{display:grid;place-items:center;min-width:44px;min-height:44px;cursor:pointer;border:1px solid var(--line);border-radius:.6rem;background:var(--soft);color:var(--ink);list-style:none;font-size:1.5rem;line-height:1}
-.jl-roster-controls summary::-webkit-details-marker{display:none}
+.jl-roster-controls summary{display:grid;place-items:center;min-width:44px;min-height:44px;cursor:pointer;border:1px solid var(--line);border-radius:.6rem;background:var(--soft)}
 .jl-roster-controls summary:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 .jl-roster-controls details>.jl-button{grid-column:1/-1}
 .jl-roster-list ul{margin:.15rem 0 .5rem;padding-inline-start:1.4rem}
@@ -49,8 +44,6 @@ h1{font-size:1.5rem;margin:.5rem 0}h2{font-size:1.25rem;margin:.25rem 0 .5rem}h3
 .jl-invite-target{scroll-margin-top:6rem}
 /* .jl-button's display:block beats the hidden attribute: without Web Share (or JavaScript) the share button must not show. */
 .jl-invite [data-share-url][hidden]{display:none}
-/* The same for "Restore unsaved writing from this device": it takes no space and no focus until the script finds a device copy (#429). */
-.jl-recover-writing[hidden]{display:none}
 .jl-daynav{display:grid;grid-template-columns:2.75rem minmax(0,1fr) 2.75rem;align-items:center;gap:.25rem;margin:.5rem 0 0}
 .jl-daynav .jl-day{margin:0;text-align:center;overflow-wrap:anywhere}
 .jl-sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
@@ -84,7 +77,7 @@ h1{font-size:1.5rem;margin:.5rem 0}h2{font-size:1.25rem;margin:.25rem 0 .5rem}h3
 .jl-soap{margin-top:1.25rem}
 .jl-soap label{display:block;font-weight:700;margin-top:1rem}
 .jl-soap small{display:block;color:var(--muted)}
-.jl-soap textarea{width:100%;min-height:18rem;margin-top:.35rem;padding:.6rem;border:1px solid var(--line);border-radius:.5rem;font:inherit;background:var(--bg);color:var(--ink);resize:vertical}
+.jl-soap textarea{width:100%;min-height:18rem;margin-top:.35rem;padding:.6rem;border:1px solid var(--line);border-radius:.5rem;font:inherit;background:var(--bg);color:var(--ink)}
 .jl-saved{min-height:1.5em;color:var(--muted);font-size:.875rem;margin:.5rem 0 0}
 .jl-note{border:1px solid var(--line);background:var(--soft);padding:.75rem;border-radius:.6rem}
 .jl-note p{margin:0 0 .4rem;font-weight:600}.jl-note ul{margin:0;padding-left:1.25rem}
@@ -162,11 +155,6 @@ h1{font-size:1.5rem;margin:.5rem 0}h2{font-size:1.25rem;margin:.25rem 0 .5rem}h3
 .jl-bible-picker .jl-field{flex-direction:column;align-items:stretch;gap:.25rem;margin:.5rem 0}
 .jl-bible-picker select{width:100%;min-height:2.75rem}
 .jl-hint{margin:.25rem 0 0;color:var(--muted);font-size:.875rem}
-.jl-appearance fieldset{margin:0;padding:0;border:0;min-width:0}
-.jl-appearance legend{padding:0;margin:.25rem 0 .5rem;font-size:1.25rem;font-weight:700}
-.jl-appearance-option{display:flex;align-items:center;gap:.6rem;min-height:44px;cursor:pointer}
-.jl-appearance-option input{width:1.25rem;height:1.25rem;margin:0;accent-color:var(--accent)}
-.jl-appearance[hidden]{display:none}
 /* Help, Rules and Privacy links at the foot of every participant screen (#65). */
 .jl-help-links{max-width:34rem;margin:0 auto;padding:0 1rem 2rem;text-align:center;font-size:.875rem;color:var(--muted)}
 .jl-help-links a{display:inline-flex;align-items:center;min-height:2.75rem;padding:0 .5rem;margin:.25rem 0}
@@ -267,20 +255,11 @@ h1{font-size:1.5rem;margin:.5rem 0}h2{font-size:1.25rem;margin:.25rem 0 .5rem}h3
 @media (min-width:48rem){
 	.jl-screen-today main:has(.jl-cols){max-width:42rem}
 }
-/* Wide (64rem, 1024px): the reading on the left, the writing on the right. The reflection form stays in view while the reading scrolls (#419). */
+/* Wide (64rem, 1024px): the reading on the left, the writing on the right; the page scrolls as one, nothing is sticky. */
 @media (min-width:64rem){
 	.jl-screen-today main:has(.jl-cols){max-width:72rem}
 	.jl-screen-today main:has(.jl-cols) .jl-cols{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);column-gap:2rem;align-items:start}
 	.jl-screen-today .jl-col-read,.jl-screen-today .jl-col-write{min-width:0}
-	/* Only in a window tall enough (36rem) for the form beside the nav; a shorter one keeps the page scrolling as one. The writing column spans the row and the form takes the height left after any starters' thoughts, so the pinned part has room to travel and what follows the form (Ask the Pastors, the reminder) sits below it, never behind it. The pin holds the whole form: the writing box gives up height first (down to 8rem); if the form still cannot fit, the pin scrolls inside itself and the Save / Submit row stays at its foot. The order is unchanged, so the share choice still comes before Submit. */
-	@media (min-height:36rem){
-		.jl-screen-today .jl-col-write{align-self:stretch;display:flex;flex-direction:column}
-		.jl-screen-today .jl-col-write>.jl-soap{flex:1 1 auto}
-		.jl-screen-today .jl-soap>.jl-soap-pin{position:sticky;top:3.75rem;display:flex;flex-direction:column;box-sizing:border-box;max-height:calc(100vh - 4.5rem);max-height:calc(100dvh - 4.5rem);overflow-y:auto;margin-inline:-.25rem;padding:0 .25rem .25rem;background:var(--bg)}
-		.jl-screen-today .jl-soap-pin>*{flex:none}
-		.jl-screen-today .jl-soap-pin>#jl-text{height:35vh;min-height:8rem}
-		.jl-screen-today .jl-soap-actions{position:sticky;bottom:0;background:var(--bg)}
-	}
 }
 /* My Marathon on larger screens (#315). Keep settings, score, calendar and history in phone source order. */
 @media (min-width:48rem){

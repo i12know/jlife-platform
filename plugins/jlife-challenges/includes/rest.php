@@ -280,9 +280,8 @@ function jlife_challenges_rest_save_draft( WP_REST_Request $request ) {
 		}
 		$text = jlife_challenges_join_sections( $sections, jlife_challenges_soap_headings_en() );
 	}
-	// The database wins: writing made without sight of the saved record ("fresh") never replaces it. Nothing is written.
-	if ( $request['fresh'] && jlife_challenges_find_entry( get_current_user_id(), (int) $request['campaign_id'], (string) $request['day_key'] ) ) {
-		return new WP_Error( 'jlife_device_copy_stale', __( 'This reflection was not saved', 'jlife-challenges' ), array( 'status' => 409 ) );
+	if ( $request['fresh'] ) {
+		jlife_challenges_carry_discard( get_current_user_id(), (int) $request['campaign_id'], (string) $request['day_key'] );
 	}
 	$id = jlife_challenges_save_draft(
 		get_current_user_id(),

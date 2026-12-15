@@ -118,15 +118,14 @@ function jlife_challenges_page_html( $title, $body, $active = '', $script = '', 
 
 	$scripts  = '';
 	$versions = array(
-		'soap'       => 14,
-		'share'      => 5,
-		'reminder'   => 3,
-		'bible'      => 2,
-		'language'   => 2,
-		'launcher'   => 1,
-		'see-more'   => 2,
-		'roster'     => 2,
-		'appearance' => 1,
+		'soap'     => 13,
+		'share'    => 5,
+		'reminder' => 3,
+		'bible'    => 2,
+		'language' => 2,
+		'launcher' => 1,
+		'see-more' => 2,
+		'roster'   => 2,
 	);
 	if ( false !== strpos( $body, 'jl-launcher-hint' ) ) {
 		$script = array_merge( (array) $script, array( 'launcher' ) );
@@ -168,8 +167,7 @@ function jlife_challenges_page_html( $title, $body, $active = '', $script = '', 
 		. '<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex, nofollow">'
 		. jlife_challenges_launcher_head_tags()
 		. '<title>' . esc_html( $title ) . '</title>'
-		. ( $public ? '' : jlife_challenges_appearance_head_script() ) // Light/Dark before the first paint (#420); the public page stays script-free and follows the device.
-		. '<link rel="stylesheet" href="' . esc_url( $base . 'screens.css?v=48' ) . '">' // phpcs:ignore WordPress.WP.EnqueuedResources.NonEnqueuedStylesheet -- standalone page without wp_head.
+		. '<link rel="stylesheet" href="' . esc_url( $base . 'screens.css?v=45' ) . '">' // phpcs:ignore WordPress.WP.EnqueuedResources.NonEnqueuedStylesheet -- standalone page without wp_head.
 		. $reader_css
 		. ( $public ? '' : '<script>' . file_get_contents( dirname( __DIR__ ) . '/assets/busy.js' ) . '</script>' ) // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- a local file. Inline: ready before the first button and before the scripts that use it (#385).
 		. '</head><body' . $body_class . '>' . ( $public ? '' : '<nav class="jl-nav">' . $nav . '</nav>' ) . '<main>' . ( $public ? '' : jlife_challenges_practice_banner( get_current_user_id(), $active ) ) . $body . '</main>' . ( $public ? jlife_challenges_pilot_feedback_footer() : jlife_challenges_help_footer() ) . $dialog
@@ -964,12 +962,6 @@ function jlife_challenges_process_soap_request( $user_id, $view, $screen ) {
 		jlife_challenges_recover_soap_post();
 	}
 	// phpcs:enable WordPress.Security.NonceVerification.Missing
-	// The database wins: a page that put device writing in the box without sight of the saved record (jl_fresh)
-	// is refused once the day has one. Nothing is written; the redirect shows what is saved.
-	if ( isset( $_POST['jl_fresh'] ) && jlife_challenges_find_entry( $user_id, (int) $view['campaign']['id'], $view['day_key'] ) ) {
-		$state['redirect'] = add_query_arg( 'stale', 1, jlife_challenges_soap_return_url( $view, $screen ) );
-		return $state;
-	}
 	$text            = jlife_challenges_posted_text();
 	$state['text']   = $text;
 	$state['posted'] = true;
@@ -991,6 +983,10 @@ function jlife_challenges_process_soap_request( $user_id, $view, $screen ) {
 			$state['notice'] = __( 'Photo removed.', 'jlife-challenges' );
 		}
 		return $state;
+	}
+	// The script says this text was written without the carried practice draft (#305): drop its photo and ticks first.
+	if ( isset( $_POST['jl_fresh'] ) && in_array( $action, array( 'draft', 'submit' ), true ) ) {
+		jlife_challenges_carry_discard( $user_id, $cid, $view['day_key'] );
 	}
 	$photo = in_array( $action, array( 'draft', 'submit' ), true ) ? jlife_challenges_posted_photo() : null;
 	if ( $photo && jlife_challenges_campaign_accepts_photos( $view['campaign'] ) ) {
@@ -1057,7 +1053,6 @@ function jlife_challenges_return_flags() {
 		'incomplete'   => isset( $_GET['incomplete'] ),
 		'shared'       => $shared,
 		'share_failed' => $failed,
-		'stale'        => isset( $_GET['stale'] ),
 	);
 	// phpcs:enable WordPress.Security.NonceVerification.Recommended
 }
@@ -1087,7 +1082,6 @@ function jlife_challenges_page_state( $state ) {
 			'incomplete'   => false,
 			'shared'       => array(),
 			'share_failed' => array(),
-			'stale'        => false,
 		)
 	);
 	return $state;
@@ -1131,10 +1125,6 @@ function jlife_challenges_render_soap_feedback( $view, $state ) {
 	$flags = $state['flags'];
 	if ( '' !== $state['error'] ) {
 		return '<p class="jl-err" role="alert">' . esc_html( $state['error'] ) . '</p>';
-	}
-	if ( $flags['stale'] ) {
-		// An older device copy was refused; the box below shows what is saved.
-		return '<p class="jl-err" role="alert">' . esc_html__( 'This reflection was not saved', 'jlife-challenges' ) . '. ' . esc_html__( 'Review your writing and sharing choices before trying again.', 'jlife-challenges' ) . '</p>';
 	}
 	$out = '' !== $state['notice'] ? '<p class="jl-ok" role="status">' . esc_html( $state['notice'] ) . '</p>' : '';
 	if ( $flags['done'] && jlife_challenges_is_submitted( $view ) ) {
@@ -1284,10 +1274,7 @@ function jlife_challenges_render_soap_panel_parts( $view, $state = array() ) {
 		) . '"'
 		. ' data-owner="' . esc_attr( get_current_blog_id() . '-' . get_current_user_id() ) . '" data-campaign="' . esc_attr( (string) $view['campaign']['id'] ) . '" data-day="' . esc_attr( $view['day_key'] ) . '"'
 		. ( empty( $state['posted'] ) ? '' : ' data-unsaved="1"' )
-		. ( empty( $entry ) ? '' : ' data-entry="1"' ) // The day has a saved record: soap.js never refills it from the device by itself.
 		. ( $carried ? ' data-carried="' . ( (int) $entry['carried_untouched'] ? 'untouched' : 'edited' ) . '"' : '' ) . '>'
-		// Everything in the form sits in one pin (#419): on wide screens the form spans the reading's height and the pin sticks inside it, so what follows the form (Ask the Pastors, the reminder) comes after the form and is never behind the pinned part. Plain divs elsewhere.
-		. '<div class="jl-soap-pin">'
 		. wp_nonce_field( 'jlife_soap_' . $view['campaign']['id'] . '_' . $view['day_key'], '_jlife_soap', true, false )
 		. '<input type="hidden" name="jl_day" value="' . esc_attr( $view['day_key'] ) . '">'
 		. '<input type="hidden" name="jl_campaign" value="' . esc_attr( (string) $view['campaign']['id'] ) . '">'
@@ -1340,10 +1327,9 @@ function jlife_challenges_render_soap_panel_parts( $view, $state = array() ) {
 	$out .= '<p class="jl-saved" aria-live="polite"></p>'
 		. '<button type="button" class="jl-button jl-recover-writing" hidden>' . esc_html__( 'Restore unsaved writing from this device', 'jlife-challenges' ) . '</button>'
 		. jlife_challenges_render_share_boxes( $groups, (array) $state['share_groups'], ! empty( $view['ahead'] ) ? (string) $view['release_label'] : '' );
-	// The two buttons share one wrapper (#419) so the stylesheet can keep them in view on wide screens; the order and the markup of the buttons are unchanged.
-	$out .= '<div class="jl-soap-actions"><button type="submit" name="jl_action" value="submit" class="jl-button jl-primary">' . esc_html( $submitted ? __( 'Save changes', 'jlife-challenges' ) : ( $guided || $free ? __( 'Submit', 'jlife-challenges' ) : __( 'Submit SOAP', 'jlife-challenges' ) ) ) . '</button>'
+	$out .= '<button type="submit" name="jl_action" value="submit" class="jl-button jl-primary">' . esc_html( $submitted ? __( 'Save changes', 'jlife-challenges' ) : ( $guided || $free ? __( 'Submit', 'jlife-challenges' ) : __( 'Submit SOAP', 'jlife-challenges' ) ) ) . '</button>'
 		. ( $submitted ? '' : '<button type="submit" name="jl_action" value="draft" class="jl-button" formnovalidate>' . esc_html__( 'Save draft', 'jlife-challenges' ) . '</button>' )
-		. '</div></div></form>'
+		. '</form>'
 		// Ask the Pastors (#249, moved by #333): a plain link to its own screen, after the form's buttons and outside the form, so it never submits or changes the reflection.
 		. jlife_questions_entry_html( $view );
 	return array(
@@ -1704,7 +1690,7 @@ function jlife_challenges_screen_marathon() {
 	}
 	// Settings first (#204): Language, Bible and, in Live mode only (#189), the reminder checkbox.
 	$body = jlife_challenges_marathon_body( $view, $user_id, $cid, isset( $_GET['reminders'] ), isset( $_GET['bible'] ), isset( $_GET['language'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- display flags after a redirect.
-	jlife_challenges_send_page( __( 'My Marathon', 'jlife-challenges' ), $body, 'marathon', array( 'language', 'reminder', 'bible', 'appearance' ) );
+	jlife_challenges_send_page( __( 'My Marathon', 'jlife-challenges' ), $body, 'marathon', array( 'language', 'reminder', 'bible' ) );
 }
 
 /**
