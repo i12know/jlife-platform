@@ -838,10 +838,10 @@ return array(
 		'This server cannot use the libsodium XChaCha20-Poly1305 cipher.' => 'Máy chủ này không dùng được thuật toán mã hóa libsodium XChaCha20-Poly1305.',
 		'J-Life: group invitations are in one-time mode.' => 'J-Life: lời mời vào nhóm đang ở chế độ chỉ hiển thị một lần.',
 		'Starters see a new invitation code only once and cannot share it again later. Set the key as described in the invitation-key runbook, then check with: wp jlife invite-key status' => 'Người lập nhóm chỉ thấy mã tự mời mới một lần và không thể chia sẻ lại sau đó. Hãy đặt khóa theo hướng dẫn vận hành khóa lời mời, rồi kiểm tra bằng: wp jlife invite-key status',
-		'Show my name in this group' => 'Đồng ý hiển thị tên trong nhóm này',
-		'Show my name in all my groups' => 'Đồng ý hiển thị tên trong mọi nhóm',
-		'Hide my name in this group' => 'Ẩn tên tôi trong nhóm này',
-		'Hide my name in all my groups' => 'Ẩn tên tôi trong mọi nhóm',
+		'Agree to visibility in this group' => 'Đồng ý hiển thị tên trong nhóm này',
+		'Agree to visibility in all my groups on this site' => 'Đồng ý hiển thị tên trong tất cả các nhóm của tôi trên trang này',
+		'Remove my visibility in this group' => 'Ẩn tên tôi khỏi danh sách nhóm này',
+		'Remove my visibility in all my groups on this site' => 'Ẩn tên tôi khỏi danh sách tất cả các nhóm của tôi trên trang này',
 		'More roster visibility choices' => 'Thêm lựa chọn hiển thị tên trong danh sách nhóm',
 		'Could not read the groups for this campaign.' => 'Không thể đọc danh sách nhóm của chiến dịch này.',
 		'Roster visibility updated.' => 'Đã cập nhật cách hiển thị tên trong danh sách nhóm.',
@@ -850,11 +850,5 @@ return array(
 		// Group members can share the invitation (#372). DRAFT for native-speaker review.
 		'Send this link or invitation code only to people you want in this group. It stays the same unless the group starter or an organizer makes a new one. You can find it again on My Group.' => 'Chỉ gửi liên kết hoặc mã tự mời này cho những người bạn muốn mời vào nhóm. Mã không đổi, trừ khi người lập nhóm hoặc ban tổ chức tạo mã mới. Bạn có thể xem lại mã trong Nhóm của tôi.',
 		'We can\'t share an invitation for this group right now. The group starter or an organizer can help.' => 'Hiện chúng tôi chưa thể chia sẻ lời mời của nhóm này. Người lập nhóm hoặc ban tổ chức có thể giúp bạn.',
-		// Settings > Appearance (#420). DRAFT for native-speaker review.
-		'Appearance' => 'Giao diện',
-		'System (same as this device)' => 'Hệ thống (giống thiết bị này)',
-		'Light' => 'Sáng',
-		'Dark' => 'Tối',
-		'Kept only in this browser on this device.' => 'Chỉ lưu trong trình duyệt này trên thiết bị này.',
 	),
 );

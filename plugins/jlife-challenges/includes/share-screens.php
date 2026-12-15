@@ -499,11 +499,11 @@ function jlife_challenges_roster_controls( $view ) {
 		. '<input type="hidden" name="_jlife_group" value="' . esc_attr( wp_create_nonce( 'jlife_group_manage' ) ) . '">'
 		. '<input type="hidden" name="jl_group_action" value="roster_agree"><input type="hidden" name="jl_group_id" value="' . (int) $view['group_id'] . '">'
 		. '<input type="hidden" name="jl_roster_agree" value="' . esc_attr( JLIFE_CHALLENGES_ROSTER_VERSION ) . '">'
-		. '<button type="submit" name="jl_roster_choice" value="agree_group" class="jl-button">' . esc_html__( 'Show my name in this group', 'jlife-challenges' ) . '</button>'
+		. '<button type="submit" name="jl_roster_choice" value="agree_group" class="jl-button">' . esc_html__( 'Agree to visibility in this group', 'jlife-challenges' ) . '</button>'
 		. '<details><summary aria-label="' . esc_attr__( 'More roster visibility choices', 'jlife-challenges' ) . '">▾</summary>'
-		. '<button type="submit" name="jl_roster_choice" value="agree_site" class="jl-button">' . esc_html__( 'Show my name in all my groups', 'jlife-challenges' ) . '</button>'
-		. '<button type="submit" name="jl_roster_choice" value="remove_group" class="jl-button">' . esc_html__( 'Hide my name in this group', 'jlife-challenges' ) . '</button>'
-		. '<button type="submit" name="jl_roster_choice" value="remove_site" class="jl-button">' . esc_html__( 'Hide my name in all my groups', 'jlife-challenges' ) . '</button></details></form>';
+		. '<button type="submit" name="jl_roster_choice" value="agree_site" class="jl-button">' . esc_html__( 'Agree to visibility in all my groups on this site', 'jlife-challenges' ) . '</button>'
+		. '<button type="submit" name="jl_roster_choice" value="remove_group" class="jl-button">' . esc_html__( 'Remove my visibility in this group', 'jlife-challenges' ) . '</button>'
+		. '<button type="submit" name="jl_roster_choice" value="remove_site" class="jl-button">' . esc_html__( 'Remove my visibility in all my groups on this site', 'jlife-challenges' ) . '</button></details></form>';
 }
 
 /**
