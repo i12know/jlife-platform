@@ -199,6 +199,58 @@ class Test_Carry_Forward extends JLife_Challenges_TestCase {
 	}
 
 	/**
+	 * Every saved Marathon row and photo file.
+	 *
+	 * @return array
+	 */
+	private function saved_state() {
+		global $wpdb;
+		$state = array();
+		foreach ( array( 'soap_entries', 'photos', 'group_shares', 'score_ledger' ) as $table ) {
+			$state[ $table ] = $wpdb->get_results( $wpdb->prepare( 'SELECT * FROM ' . jlife_challenges_table( $table ) . ' WHERE campaign_id = %d ORDER BY id', $this->official ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- table name from $wpdb->prefix.
+		}
+		$state['files'] = $this->sorted( (array) glob( $this->base . '/*/*' ) );
+		return $state;
+	}
+
+	/**
+	 * The form from a page that restored device writing (jl_fresh), a photo chosen too.
+	 *
+	 * @param string $action draft or submit.
+	 * @return array Page state.
+	 */
+	private function post_stale_form( $action ) {
+		wp_set_current_user( $this->p['me'] );
+		$view                 = jlife_challenges_screen_day_view( $this->p['me'], 'd001' );
+		$_POST['jl_action']   = $action;
+		$_POST['jl_text']     = $this->text( 'stale' );
+		$_POST['jl_fresh']    = '1';
+		$_POST['jl_day']      = 'd001';
+		$_POST['jl_campaign'] = (string) $this->official;
+		$_POST['_jlife_soap'] = wp_create_nonce( 'jlife_soap_' . $this->official . '_d001' );
+		$_FILES['jl_photo']   = $this->upload();
+		$state                = jlife_challenges_process_soap_request( $this->p['me'], $view, 'soap' );
+		unset( $_POST['jl_action'], $_POST['jl_fresh'], $_FILES['jl_photo'] );
+		return $state;
+	}
+
+	/**
+	 * Give a submitted practice day a photo, as the story's d001 has.
+	 *
+	 * @param string $day  Day key.
+	 * @param string $when A time on that practice day.
+	 */
+	private function submitted_source_photo( $day, $when ) {
+		global $wpdb;
+		$this->set_now( $when );
+		wp_set_current_user( $this->p['me'] );
+		$wpdb->update( jlife_challenges_table( 'campaigns' ), array( 'status' => 'active' ), array( 'id' => $this->pilot ) );
+		$got = jlife_challenges_photo_attach( $this->p['me'], $this->pilot, $day, $this->upload() );
+		$this->assertIsArray( $got, is_wp_error( $got ) ? $got->get_error_code() : '' );
+		$wpdb->update( jlife_challenges_table( 'campaigns' ), array( 'status' => 'closed' ), array( 'id' => $this->pilot ) );
+	}
+
+	/**
 	 * Count rows of a table in the Marathon.
 	 *
 	 * @param string $table Short name.
@@ -429,32 +481,88 @@ class Test_Carry_Forward extends JLife_Challenges_TestCase {
 	}
 
 	/**
-	 * Writing that was only on the device replaces an untouched carried draft, photo and ticks included.
+	 * The database wins: once the day has a record, writing that was only on the device
+	 * is refused over REST and by the form, and the refusal writes nothing.
 	 */
-	public function test_device_writing_replaces_an_untouched_draft_only() {
+	public function test_device_writing_is_refused_once_the_day_has_a_record() {
 		$this->open_day();
-		$request = new WP_REST_Request( 'POST', '/jlife/v1/soap/draft' );
-		$request->set_body_params(
-			array(
-				'campaign_id' => $this->official,
-				'day_key'     => 'd001',
-				'text'        => 'Written offline.',
-				'fresh'       => true,
-			)
+		$states = array(
+			'carried, untouched' => function () {},
+			'edited'             => function () {
+				// An ordinary save, without the flag, still edits the record.
+				$this->assertSame( 200, $this->autosave( 'me', 'd001', 'Changed here.' ) );
+				$this->assertSame( 'Changed here.', $this->open_day()['body'] );
+			},
+			'cleared'            => function () {
+				$this->assertSame( 200, $this->autosave( 'me', 'd001', '' ) );
+				$this->assertSame( '', $this->open_day()['body'] );
+			},
+			'submitted'          => function () {
+				jlife_challenges_save_and_share( $this->p['me'], $this->official, 'd001', $this->text( 'sent' ), array() );
+			},
 		);
-		$this->assertSame( 200, rest_do_request( $request )->get_status() );
-		$entry = $this->open_day();
-		$this->assertSame( 'Written offline.', $entry['body'] );
-		$this->assertFalse( jlife_challenges_is_carried_draft( $entry ) );
-		$this->assertSame( 0, $this->official_rows( 'photos' ) );
-		$this->assertNotNull( jlife_challenges_day_photo( $this->p['me'], $this->pilot, 'd001' ) );
+		foreach ( $states as $label => $make ) {
+			$make();
+			$before = $this->saved_state();
+			$this->assertSame( 409, $this->autosave( 'me', 'd001', 'Written offline.', array( 'fresh' => true ) ), $label );
+			foreach ( array( 'draft', 'submit' ) as $action ) {
+				$state = $this->post_stale_form( $action );
+				$this->assertStringContainsString( 'stale=1', $state['redirect'], $label . ' ' . $action );
+				$this->assertSame( '', $state['error'], $label . ' ' . $action );
+			}
+			$this->assertSame( $before, $this->saved_state(), $label );
+		}
+	}
 
-		// Once the person has worked on a carried draft, nothing can drop it.
-		$this->set_now( '2026-12-22 18:00:00' );
-		$this->open_day( 'me', 'd002' );
-		jlife_challenges_save_draft( $this->p['me'], $this->official, 'd002', 'Changed here.' );
-		$this->assertFalse( jlife_challenges_carry_discard( $this->p['me'], $this->official, 'd002' ) );
-		$this->assertSame( 'Changed here.', $this->open_day( 'me', 'd002' )['body'] );
+	/**
+	 * With no record for the day there is nothing to protect: the writing is saved.
+	 */
+	public function test_device_writing_is_saved_when_the_day_has_no_record() {
+		$this->assertNull( $this->open_day( 'newcomer' ) );
+		$this->assertSame( 200, $this->autosave( 'newcomer', 'd001', 'Written offline.', array( 'fresh' => true ) ) );
+		$this->assertSame( 'Written offline.', $this->open_day( 'newcomer' )['body'] );
+	}
+
+	/**
+	 * A carried draft posted to a group before any writing keeps its text and both photos
+	 * when stale device writing arrives afterwards: before the day and once it is open.
+	 */
+	public function test_a_refused_device_save_keeps_the_photos_of_a_shared_carried_draft() {
+		$this->submitted_source_photo( 'd002', '2026-11-30 18:00:00' );
+		$this->read_ahead();
+		$entry = $this->open_day();
+		$this->assertIsInt( jlife_challenges_share( $this->p['me'], (int) $entry['id'], $this->mg['friday'] ) );
+		$this->assertSame( array( 'scheduled' ), $this->share_statuses() );
+		$before = $this->saved_state();
+		$this->assertCount( 2, $before['photos'], 'the draft photo and the share copy' );
+		$this->assertSame( 409, $this->autosave( 'me', 'd001', 'Written offline.', array( 'fresh' => true ) ) );
+		$this->assertSame( $before, $this->saved_state() );
+
+		// Day open: a second day, carried at day-open and posted at once.
+		$this->set_now( '2026-12-21 18:00:00' );
+		$entry = $this->open_day( 'me', 'd002' );
+		$this->assertIsInt( jlife_challenges_share( $this->p['me'], (int) $entry['id'], $this->mg['friday'] ) );
+		$before = $this->saved_state();
+		$this->assertSame( 409, $this->autosave( 'me', 'd002', 'Written offline.', array( 'fresh' => true ) ) );
+		$this->assertSame( $before, $this->saved_state() );
+	}
+
+	/**
+	 * The page says a record exists, and says when a device save was refused.
+	 */
+	public function test_the_page_marks_a_saved_record_and_reports_a_refusal() {
+		wp_set_current_user( $this->p['newcomer'] );
+		$none = jlife_challenges_screen_day_view( $this->p['newcomer'], 'd001' );
+		$this->assertStringNotContainsString( 'data-entry=', jlife_challenges_render_soap_panel_parts( $none )['writing'] );
+		wp_set_current_user( $this->p['me'] );
+		$view = jlife_challenges_screen_day_view( $this->p['me'], 'd001' );
+		$this->assertStringContainsString( 'data-entry="1"', jlife_challenges_render_soap_panel_parts( $view )['writing'] );
+
+		$_GET['stale'] = '1';
+		$flags         = jlife_challenges_return_flags();
+		unset( $_GET['stale'] );
+		$this->assertStringContainsString( 'This reflection was not saved', jlife_challenges_render_soap_feedback( $view, array( 'flags' => $flags ) ) );
+		$this->assertStringNotContainsString( 'This reflection was not saved', jlife_challenges_render_soap_feedback( $view, array() ) );
 	}
 
 	/**
@@ -796,21 +904,6 @@ class Test_Carry_Forward extends JLife_Challenges_TestCase {
 		);
 		$this->assertSame( 200, $this->autosave( 'me', 'd001', 'Edited.', array( 'share_groups' => array( $this->mg['friday'], $this->mg['youth'], $this->g['g1'] ) ) ) );
 		$this->assertSame( array( $this->mg['friday'] ), jlife_challenges_carried_ticks( $this->open_day() ) );
-	}
-
-	/**
-	 * Device writing replaces an untouched early draft, photo and every tick included.
-	 */
-	public function test_device_writing_replaces_an_early_draft() {
-		$this->read_ahead();
-		$this->open_day();
-		$this->assertSame( 200, $this->autosave( 'me', 'd001', 'Written offline.', array( 'fresh' => true ) ) );
-		$entry = $this->open_day();
-		$this->assertSame( 'Written offline.', $entry['body'] );
-		$this->assertFalse( jlife_challenges_is_carried_draft( $entry ) );
-		$this->assertSame( '', $entry['carried_ticks'] );
-		$this->assertSame( 0, $this->official_rows( 'photos' ) );
-		$this->assertNotNull( jlife_challenges_day_photo( $this->p['me'], $this->pilot, 'd001' ) );
 	}
 
 	/**

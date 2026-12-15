@@ -118,7 +118,7 @@ function jlife_challenges_page_html( $title, $body, $active = '', $script = '', 
 
 	$scripts  = '';
 	$versions = array(
-		'soap'       => 13,
+		'soap'       => 14,
 		'share'      => 5,
 		'reminder'   => 3,
 		'bible'      => 2,
@@ -964,6 +964,12 @@ function jlife_challenges_process_soap_request( $user_id, $view, $screen ) {
 		jlife_challenges_recover_soap_post();
 	}
 	// phpcs:enable WordPress.Security.NonceVerification.Missing
+	// The database wins: a page that put device writing in the box without sight of the saved record (jl_fresh)
+	// is refused once the day has one. Nothing is written; the redirect shows what is saved.
+	if ( isset( $_POST['jl_fresh'] ) && jlife_challenges_find_entry( $user_id, (int) $view['campaign']['id'], $view['day_key'] ) ) {
+		$state['redirect'] = add_query_arg( 'stale', 1, jlife_challenges_soap_return_url( $view, $screen ) );
+		return $state;
+	}
 	$text            = jlife_challenges_posted_text();
 	$state['text']   = $text;
 	$state['posted'] = true;
@@ -985,10 +991,6 @@ function jlife_challenges_process_soap_request( $user_id, $view, $screen ) {
 			$state['notice'] = __( 'Photo removed.', 'jlife-challenges' );
 		}
 		return $state;
-	}
-	// The script says this text was written without the carried practice draft (#305): drop its photo and ticks first.
-	if ( isset( $_POST['jl_fresh'] ) && in_array( $action, array( 'draft', 'submit' ), true ) ) {
-		jlife_challenges_carry_discard( $user_id, $cid, $view['day_key'] );
 	}
 	$photo = in_array( $action, array( 'draft', 'submit' ), true ) ? jlife_challenges_posted_photo() : null;
 	if ( $photo && jlife_challenges_campaign_accepts_photos( $view['campaign'] ) ) {
@@ -1055,6 +1057,7 @@ function jlife_challenges_return_flags() {
 		'incomplete'   => isset( $_GET['incomplete'] ),
 		'shared'       => $shared,
 		'share_failed' => $failed,
+		'stale'        => isset( $_GET['stale'] ),
 	);
 	// phpcs:enable WordPress.Security.NonceVerification.Recommended
 }
@@ -1084,6 +1087,7 @@ function jlife_challenges_page_state( $state ) {
 			'incomplete'   => false,
 			'shared'       => array(),
 			'share_failed' => array(),
+			'stale'        => false,
 		)
 	);
 	return $state;
@@ -1127,6 +1131,10 @@ function jlife_challenges_render_soap_feedback( $view, $state ) {
 	$flags = $state['flags'];
 	if ( '' !== $state['error'] ) {
 		return '<p class="jl-err" role="alert">' . esc_html( $state['error'] ) . '</p>';
+	}
+	if ( $flags['stale'] ) {
+		// An older device copy was refused; the box below shows what is saved.
+		return '<p class="jl-err" role="alert">' . esc_html__( 'This reflection was not saved', 'jlife-challenges' ) . '. ' . esc_html__( 'Review your writing and sharing choices before trying again.', 'jlife-challenges' ) . '</p>';
 	}
 	$out = '' !== $state['notice'] ? '<p class="jl-ok" role="status">' . esc_html( $state['notice'] ) . '</p>' : '';
 	if ( $flags['done'] && jlife_challenges_is_submitted( $view ) ) {
@@ -1276,6 +1284,7 @@ function jlife_challenges_render_soap_panel_parts( $view, $state = array() ) {
 		) . '"'
 		. ' data-owner="' . esc_attr( get_current_blog_id() . '-' . get_current_user_id() ) . '" data-campaign="' . esc_attr( (string) $view['campaign']['id'] ) . '" data-day="' . esc_attr( $view['day_key'] ) . '"'
 		. ( empty( $state['posted'] ) ? '' : ' data-unsaved="1"' )
+		. ( empty( $entry ) ? '' : ' data-entry="1"' ) // The day has a saved record: soap.js never refills it from the device by itself.
 		. ( $carried ? ' data-carried="' . ( (int) $entry['carried_untouched'] ? 'untouched' : 'edited' ) . '"' : '' ) . '>'
 		// Everything in the form sits in one pin (#419): on wide screens the form spans the reading's height and the pin sticks inside it, so what follows the form (Ask the Pastors, the reminder) comes after the form and is never behind the pinned part. Plain divs elsewhere.
 		. '<div class="jl-soap-pin">'

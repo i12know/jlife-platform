@@ -205,7 +205,7 @@ Owner decision 2026-11-30 ([#305](https://github.com/i12know/jlife-platform/issu
 
 **Before the day opens (#433).** The form lists only the groups the person starts (§4i), so a draft save keeps the stored ticks of the other groups the person is still in, and cannot add one. An untick of a listed group is remembered. When the day opens, a draft not yet submitted shows the kept ticks. The first Submit, early or not, clears them all: nothing is shared or ticked again at day-open, and the person can still share to another group by choice. An early Submit earns the day's one point and schedules the ticked started groups for the day (§4i).
 
-**The person's own writing wins, also when it is only on their device.** `soap.js` keeps a backup of text that has not reached the server. While the carried draft is still untouched (`carried_untouched`), a backup that was **not** written on top of it is new writing: it replaces the practice text, the boxes are unticked, and the next save drops the carried photo and ticks (`carried_from` back to 0). A backup written on the carried draft (an offline edit of it) is restored and keeps the photo and ticks.
+**The database wins over a device copy** (owner decision 2026-12-14; replaces "device writing replaces an untouched carried draft"). `soap.js` keeps a best-effort backup of text that has not reached the server. It is never applied over a carried draft it was not written on, and a blank saved record (cleared, or photo only) is refilled only when the person taps Restore. A save flagged as written without sight of the record (`fresh` over REST, `jl_fresh` from a page still open from before) is refused once the day has a record: it writes nothing and the page shows what is saved. Carried text, photos and ticks are never cleared ahead of a save. A backup written on the carried draft (an offline edit of it) is restored as before. A practice draft is still carried only when the day has no record.
 
 **Consent wording (owner decision 2026-11-30).** The practice-period sentence on `/consent` is deliberately unchanged: it keeps saying reflections "might not be shown in the journey".
 
@@ -741,6 +741,7 @@ Owner decisions on [#298](https://github.com/i12know/jlife-platform/issues/298) 
 | Organizer, site admin | ❌ | ❌ text and photo; an untouched CD does not appear in the Daily view or CSV |
 | Anonymous, magic-link actor | ❌ | ❌ |
 | Not enrolled in the source (or removed from it), practice entry only a draft, day not open for someone who may not read ahead, closed or personal campaign, no recorded rollover, another reading plan | ❌ | n/a |
+| Stale device save (`fresh` / `jl_fresh`) once the day has a record | n/a | ❌ refused for the author too; nothing is written (§3e) |
 | Account deletion, test-campaign removal | n/a | Deleted with the entry and photo; nothing else is stored |
 
 ## 5. Required tests (written first; CI)

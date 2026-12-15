@@ -230,44 +230,6 @@ function jlife_challenges_carried_ticks( $entry ) {
 }
 
 /**
- * The person wrote something else before they saw the carried draft (text kept
- * only on their device): take the carried photo and ticks away, so their own
- * writing wins. Only while the draft is untouched, so it never removes anything
- * they did to it. The text is replaced by the save that follows, so nothing is
- * dropped for a day that save would refuse (#433: read-ahead can be lost).
- *
- * @param int    $user_id     Author.
- * @param int    $campaign_id Campaign.
- * @param string $day_key     Day.
- * @return bool Whether a carried draft was dropped.
- */
-function jlife_challenges_carry_discard( $user_id, $campaign_id, $day_key ) {
-	$entry = jlife_challenges_can_write_entry( $user_id, $campaign_id ) ? jlife_challenges_find_entry( $user_id, $campaign_id, $day_key ) : null;
-	if ( ! jlife_challenges_is_carried_draft( $entry ) || ! (int) $entry['carried_untouched'] || ! jlife_challenges_campaign_accepts_writes( (int) $campaign_id )
-		|| is_wp_error( jlife_challenges_resolve_day( $campaign_id, $day_key, $user_id ) ) ) {
-		return false;
-	}
-	jlife_challenges_delete_photos(
-		array(
-			'user_id'  => (int) $user_id,
-			'entry_id' => (int) $entry['id'],
-		)
-	);
-	global $wpdb;
-	$wpdb->update(
-		jlife_challenges_table( 'soap_entries' ),
-		array(
-			'body'              => '',
-			'carried_from'      => 0,
-			'carried_untouched' => 0,
-			'carried_ticks'     => '',
-		),
-		array( 'id' => (int) $entry['id'] )
-	);
-	return true;
-}
-
-/**
  * Mark a carried draft as the person's own: they changed its photo.
  *
  * @param int $entry_id Entry.

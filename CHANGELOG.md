@@ -8,6 +8,9 @@ The format follows the spirit of [Keep a Changelog](https://keepachangelog.com/e
 
 ## Unreleased
 
+### Fixed
+- **What is saved now wins over an older copy on a device.** Once a day has a saved record, even a cleared one, writing kept only in a browser is no longer written over it: the page shows what is saved. This replaces the earlier rule that device writing took the place of an untouched practice draft, which removed the draft's photo and could leave a post already made from it without one. A blank saved record is refilled from the device only if the person taps Restore. Ordinary editing is unchanged. No schema change.
+
 ### Changed
 - **A group starter reading ahead gets their practice reflection as a draft** (#433). An active starter who opens a coming Marathon day now finds the same private draft, with its photo, that everyone gets when the day opens. Viewing it shares and scores nothing. Before the day, only the groups they start are listed; a saved draft keeps the ticks of their other groups for the day itself. No schema change.
 - **Scripture audio: iPhone Safari starts a verse range at the verse, not the chapter** (#399, follow-up to #289). Safari reported the wanted place from a start-time link while the sound began at the chapter start; pause and resume corrected it. The player no longer uses the link: once playback has begun it makes one explicit seek to the range, silent, and unmutes when that seek has landed. First tap, passage switching, progression, lock screen and the 15-second stall watch are unchanged. Fixtures model the observed Safari behavior; a real iPhone check is still required.

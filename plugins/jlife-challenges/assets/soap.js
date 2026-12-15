@@ -27,7 +27,6 @@
 
 	// A practice draft brought over for this day (#305): '' (not one), 'untouched' or 'edited'.
 	var carried = form.dataset.carried || '';
-	var fresh = false; // writing made without the carried draft replaces it: the next save says so
 	var ticks = Array.from(form.querySelectorAll('input[name="jl_share_groups[]"]'));
 	var trustedTicks = ticks.map(function (tick) { return tick.defaultChecked; });
 	var recover = form.querySelector('.jl-recover-writing');
@@ -60,32 +59,6 @@
 		return changed;
 	}
 
-	// The person's own writing, made without the carried draft, takes its place: no ticks, no carried note or photo.
-	function dropCarried() {
-		fresh = true;
-		carried = '';
-		form.dataset.carried = '';
-		trustedTicks.fill(false);
-		reconcile();
-		var note = form.querySelector('.jl-carried-note');
-		if (note) { note.hidden = true; }
-		var flag = document.createElement('input'); // for Save draft or Submit, if the save below does not get through
-		flag.type = 'hidden';
-		flag.name = 'jl_fresh';
-		flag.value = '1';
-		form.appendChild(flag);
-		var preview = form.querySelector('.jl-photo-preview');
-		if (preview && !preview.hidden) {
-			var add = form.querySelector('.jl-photo-add');
-			var groupNote = form.querySelector('.jl-share-photo-note');
-			preview.hidden = true;
-			if (add) { add.hidden = false; }
-			if (groupNote) { groupNote.hidden = true; }
-			var block = form.querySelector('.jl-photo');
-			if (block) { block.dataset.has = '0'; }
-		}
-	}
-
 	// Only read copies scoped to this account, site, campaign and day. Older
 	// browser copies had no owner, so they cannot safely be attached to an account.
 	var raw = deviceCopy();
@@ -95,7 +68,8 @@
 			if (lastSaved !== null && kept.text.trim() === lastSaved.trim()) {
 				// A fresh server-rendered page is the acknowledgement for a plain POST.
 				acknowledge(raw);
-			} else {
+			} else if (carried !== 'untouched' || kept.carried) {
+				// The database wins: writing made without sight of a carried practice draft is never applied over it.
 				var current = trustedText.trim();
 				var untouched = lastSaved !== null && form.dataset.status !== 'submitted'
 					&& (carried === 'untouched' || current === '' || current === template.trim() || (prefill !== '' && current === prefill.trim()));
@@ -103,12 +77,12 @@
 					if (deviceCopy() !== raw) { return; }
 					trustedText = kept.text;
 					snapshot = raw;
-					if (carried === 'untouched' && !kept.carried) { dropCarried(); }
 					reconcile();
 					status.textContent = msg.restored;
 					if (recover) { recover.hidden = true; }
 				};
-				if (untouched && hasWriting(kept.text)) {
+				// A saved record that is blank (cleared, or photo only) is not refilled unless the person asks.
+				if (untouched && hasWriting(kept.text) && (carried === 'untouched' || !form.dataset.entry)) {
 					restore();
 				} else if (recover && (hasWriting(kept.text) || !untouched)) {
 					recover.hidden = false;
@@ -126,8 +100,7 @@
 		if (saving) { return saving.then(save); } // Keep autosaves on this page in request order.
 		var sent = trustedText;
 		var copy = snapshot;
-		var sentFresh = fresh;
-		if (sent === lastSaved && carried === '' && !sentFresh) {
+		if (sent === lastSaved && carried === '') {
 			acknowledge(copy);
 			return Promise.resolve(true);
 		}
@@ -136,7 +109,6 @@
 		if (carried !== '') { // a carried draft remembers which boxes are ticked
 			data.share_groups = Array.prototype.filter.call(ticks, function (t) { return t.checked; }).map(function (t) { return Number(t.value); });
 		}
-		if (sentFresh) { data.fresh = true; }
 		status.textContent = written ? msg.saving : '';
 		saving = fetch(form.dataset.rest, {
 			method: 'POST',
@@ -147,11 +119,6 @@
 			if (!r.ok) { throw new Error(String(r.status)); }
 			if (trustedText === sent) { status.textContent = written ? msg.saved : ''; }
 			lastSaved = sent;
-			if (sentFresh) {
-				fresh = false;
-				var flag = form.querySelector('input[name="jl_fresh"]');
-				if (flag) { flag.remove(); }
-			}
 			acknowledge(copy);
 			return true;
 		}).catch(function () {
