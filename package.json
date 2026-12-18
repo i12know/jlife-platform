@@ -28,6 +28,6 @@
     "test:js": "node --test bin/test/*.test.js"
   },
   "devDependencies": {
-    "@wordpress/env": "^12.2.0"
+    "@wordpress/env": "^12.3.0"
   }
 }
