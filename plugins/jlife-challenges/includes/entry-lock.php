@@ -277,6 +277,27 @@ function jlife_challenges_atomic( callable $write, array $tables ) {
 	if ( false === $wpdb->query( $sql['begin'] ) ) {
 		return $fail( 'not_started' );
 	}
+	// The connection that holds the transaction and the caller's named locks. If it is lost ("server has gone
+	// away"), wpdb reconnects and re-runs the statement on a new connection with no transaction and no locks, where
+	// it would be stored on its own. A reconnect while this runs makes the new session read-only, so that re-run
+	// fails, and the outcome is unknown.
+	$thread      = (string) $wpdb->get_var( 'SELECT CONNECTION_ID()' );
+	$reconnected = false;
+	$fence       = static function ( $modes ) use ( $wpdb, &$reconnected ) {
+		$reconnected = true;
+		if ( $wpdb->dbh instanceof mysqli ) {
+			mysqli_query( $wpdb->dbh, 'SET SESSION TRANSACTION READ ONLY' ); // phpcs:ignore WordPress.DB.RestrictedFunctions -- runs inside wpdb's own reconnect, before its retry.
+		}
+		return $modes;
+	};
+	$lost        = static function () use ( $wpdb, &$reconnected, $thread ) {
+		if ( $reconnected ) {
+			$wpdb->query( 'SET SESSION TRANSACTION READ WRITE' );
+			return true;
+		}
+		return '' === $thread || (string) $wpdb->get_var( 'SELECT CONNECTION_ID()' ) !== $thread;
+	};
+	add_filter( 'incompatible_sql_modes', $fence, PHP_INT_MAX );
 	$undo = static function () use ( $wpdb, $sql, $nested ) {
 		if ( ! $nested && true !== jlife_challenges_in_transaction() ) {
 			return false; // Nothing open to roll back: what was written may already be stored.
@@ -293,15 +314,22 @@ function jlife_challenges_atomic( callable $write, array $tables ) {
 		return $failed ? 'SELECT 0 FROM DUAL WHERE 1 = 0' : $query;
 	};
 	add_filter( 'query', $barrier, PHP_INT_MAX );
+	$threw = false;
 	try {
 		$out = $write();
 	} catch ( Throwable $e ) {
-		remove_filter( 'query', $barrier, PHP_INT_MAX );
-		$undo();
-		throw $e;
+		$threw = true; // Not passed on: the caller gets an outcome, and the message may hold participant text.
+		$out   = null;
 	}
 	remove_filter( 'query', $barrier, PHP_INT_MAX );
-	$failed = $failed || '' !== (string) $wpdb->last_error;
+	remove_filter( 'incompatible_sql_modes', $fence, PHP_INT_MAX );
+	$failed = $failed || '' !== (string) $wpdb->last_error; // Before $lost() runs a statement of its own.
+	if ( $lost() ) {
+		return $fail( 'unknown' ); // The connection that held the transaction and the locks is gone.
+	}
+	if ( $threw ) {
+		return $fail( $undo() ? 'rolled_back' : 'unknown' );
+	}
 	if ( $failed || is_wp_error( $out ) ) {
 		if ( ! $undo() ) {
 			return $fail( 'unknown' );

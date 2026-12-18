@@ -304,8 +304,68 @@ function jlife_mobile_write( $action, $user, $data, $today ) {
 	$fingerprint = jlife_auth_hash( 'body|' . wp_json_encode( array( $action, $cid, $key, $data['version'], $text, $today ) ) );
 	$slot        = null === $request_id ? null : jlife_mobile_replay_slot( $cid, $key, $request_id );
 
-	// 3. Under the day's lock.
-	$out = jlife_challenges_with_entry_lock(
+	// 3. Under the day's lock. A failed statement here can hold reflection text, and wpdb's default error path
+	// logs or prints the failed SQL: keep it quiet and record only a generic diagnostic.
+	$quiet = jlife_mobile_quiet_db_begin();
+	try {
+		$out = jlife_mobile_write_under_lock( $action, $user, $cid, $current_cid, $key, $text, $data, $request_id, $slot, $fingerprint, $today, $changed );
+	} finally {
+		jlife_mobile_quiet_db_end( $quiet );
+	}
+	if ( is_wp_error( $out ) && 'jlife_entry_busy' === $out->get_error_code() ) {
+		return jlife_mobile_error( 'busy', $out->get_error_message(), 409 );
+	}
+	return $out;
+}
+
+/**
+ * Start a scope where database errors are neither logged with their SQL nor printed.
+ *
+ * @return array State for jlife_mobile_quiet_db_end().
+ */
+function jlife_mobile_quiet_db_begin() {
+	global $wpdb, $EZSQL_ERROR; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- wpdb's global.
+	return array(
+		'suppress' => $wpdb->suppress_errors( true ),
+		'count'    => is_array( $EZSQL_ERROR ) ? count( $EZSQL_ERROR ) : 0, // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase
+	);
+}
+
+/**
+ * End the quiet scope: restore wpdb's setting, drop the in-memory copies of failed SQL it kept, and log only a
+ * count.
+ *
+ * @param array $state jlife_mobile_quiet_db_begin().
+ */
+function jlife_mobile_quiet_db_end( $state ) {
+	global $wpdb, $EZSQL_ERROR; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- wpdb's global.
+	$wpdb->suppress_errors( $state['suppress'] );
+	$errors = is_array( $EZSQL_ERROR ) ? count( $EZSQL_ERROR ) - $state['count'] : 0; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase
+	if ( $errors > 0 ) {
+		array_splice( $EZSQL_ERROR, $state['count'] ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase
+		error_log( sprintf( 'jlife-mobile: %d database error(s) during an API write; SQL withheld (may hold participant text).', $errors ) ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- operational signal, no personal data.
+	}
+}
+
+/**
+ * The write under the day's lock (and, with a request ID, the participant's replay lock).
+ *
+ * @param string      $action      draft|submit.
+ * @param int         $user        Participant.
+ * @param int         $cid         The request's campaign.
+ * @param int         $current_cid The participant's current campaign.
+ * @param string      $key         Day key.
+ * @param string      $text        Text.
+ * @param array       $data        JSON body.
+ * @param string|null $request_id  Client request ID.
+ * @param string|null $slot        Replay slot.
+ * @param string      $fingerprint Request fingerprint.
+ * @param bool        $today       The `today` route.
+ * @param callable    $changed     Builds the day_changed error.
+ * @return array|WP_Error
+ */
+function jlife_mobile_write_under_lock( $action, $user, $cid, $current_cid, $key, $text, $data, $request_id, $slot, $fingerprint, $today, $changed ) {
+	return jlife_challenges_with_entry_lock(
 		$user,
 		$cid,
 		$key,
@@ -339,10 +399,6 @@ function jlife_mobile_write( $action, $user, $data, $today ) {
 			);
 		}
 	);
-	if ( is_wp_error( $out ) && 'jlife_entry_busy' === $out->get_error_code() ) {
-		return jlife_mobile_error( 'busy', $out->get_error_message(), 409 );
-	}
-	return $out;
 }
 
 /**

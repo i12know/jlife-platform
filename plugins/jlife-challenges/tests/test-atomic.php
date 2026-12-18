@@ -247,24 +247,64 @@ class Test_Atomic extends Jlife_Challenges_TestCase {
 	}
 
 	/**
-	 * A writer that throws: its writes are undone and the exception is passed on.
+	 * A writer that throws: its writes are undone and the answer is the rollback's outcome; the exception (whose
+	 * message may hold participant text) is not passed on.
 	 */
 	public function test_a_throwing_writer_is_undone() {
 		$table = $this->t['innodb'];
 		$conn  = $this->conn;
-		try {
-			jlife_challenges_atomic(
-				static function () use ( $table, $conn ) {
-					$conn->query( "INSERT INTO {$table} (id) VALUES (1)" );
-					throw new RuntimeException( 'boom' );
-				},
-				array( $table )
-			);
-			$this->fail( 'the exception is passed on' );
-		} catch ( RuntimeException $e ) {
-			$this->assertSame( 'boom', $e->getMessage() );
-		}
+		$out   = jlife_challenges_atomic(
+			static function () use ( $table, $conn ) {
+				$conn->query( "INSERT INTO {$table} (id) VALUES (1)" );
+				throw new RuntimeException( 'boom' );
+			},
+			array( $table )
+		);
+		$this->assertSame( 'rolled_back', $out->get_error_data()['outcome'] );
 		$this->assertSame( 0, $this->stored() );
+	}
+
+	/**
+	 * A writer that throws after the server ended the transaction: the rollback cannot be established, so unknown.
+	 */
+	public function test_a_throw_after_an_abort_is_uncertain() {
+		$table = $this->t['innodb'];
+		$conn  = $this->conn;
+		$out   = jlife_challenges_atomic(
+			static function () use ( $table, $conn ) {
+				$conn->query( "INSERT INTO {$table} (id) VALUES (1)" );
+				$conn->query( 'ROLLBACK' );
+				throw new RuntimeException( 'boom' );
+			},
+			array( $table )
+		);
+		$this->assertSame( 'unknown', $out->get_error_data()['outcome'] );
+	}
+
+	/**
+	 * The connection holding the transaction is killed mid-write. wpdb reconnects and re-runs the next statement on a
+	 * new connection; that re-run must not be stored, and the outcome is unknown. Checked from another connection.
+	 */
+	public function test_a_lost_connection_is_not_silently_replaced() {
+		$table  = $this->t['innodb'];
+		$conn   = $this->conn;
+		$check  = $this->check;
+		$errors = $conn->suppress_errors( true );
+		$out    = jlife_challenges_atomic(
+			static function () use ( $table, $conn, $check ) {
+				$conn->query( "INSERT INTO {$table} (id) VALUES (1)" );
+				$check->query( 'KILL ' . (int) $conn->get_var( 'SELECT CONNECTION_ID()' ) );
+				$conn->query( "INSERT INTO {$table} (id) VALUES (2)" ); // Re-run by wpdb on a new connection.
+				$conn->query( "INSERT INTO {$table} (id) VALUES (3)" );
+				return 'ok';
+			},
+			array( $table )
+		);
+		$conn->suppress_errors( $errors );
+		$this->assertSame( 'unknown', $out->get_error_data()['outcome'] );
+		$this->assertSame( 0, $this->stored(), 'nothing was stored on the new connection' );
+		$conn->query( "INSERT INTO {$table} (id) VALUES (9)" );
+		$this->assertSame( 1, $this->stored(), 'the new connection is writable again afterwards' );
 	}
 
 	/**

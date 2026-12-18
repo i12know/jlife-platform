@@ -123,6 +123,19 @@ server-side abort. On that error path the wrapper checks again that the
 transaction is still open before it rolls back. If it cannot establish that
 the rollback happened, the answer is `save_uncertain`, never `not_saved`.
 
+If the connection holding the transaction and the named locks is lost
+("server has gone away"), wpdb reconnects and re-runs the statement on a new
+connection. While a write runs, a reconnect makes that new session read-only,
+so the re-run fails instead of being stored on its own. The connection ID is
+also compared before and after. Either sign answers `save_uncertain`. A writer
+that throws is rolled back and answered with that outcome; the exception is
+not passed on.
+
+**No reflection text in database error logs.** During an API write, wpdb's
+default error path is off: failed SQL is neither logged nor printed, and its
+in-memory copy is dropped. The PHP error log gets only a count, "SQL
+withheld". Answers stay generic.
+
 Score awards still rely on the ledger's unique key. Submitting never posts to
 a group.
 
@@ -346,6 +359,8 @@ They cover:
 - a cross-account write: another participant's version, entry ID or user ID
   in the body changes nothing of theirs, and an outsider's token writes
   nothing;
+- failed SQL carrying reflection text kept out of the error log, the output
+  and the answer;
 - the app code email's HTML and plain-text parts, in English and Vietnamese;
 - an app code past its ten minutes refused end to end;
 - app and website code requests sharing one send limit;
@@ -389,6 +404,9 @@ Tests for jlife-challenges' own parts:
   - failed `START TRANSACTION`, `COMMIT` and `ROLLBACK`;
   - a transaction the server ended early;
   - statements after a server abort stopped, with the outcome unknown;
+  - a killed connection: wpdb's re-run on the new connection not stored,
+    outcome unknown;
+  - a throwing writer after an abort reported as unknown;
   - a failed read inside the transaction rolling back;
   - a writer error after an abort reported as unknown, not as a rollback;
   - a throwing writer;
@@ -434,6 +452,14 @@ it; PHPUnit does not load them. They refuse to run unless the environment is
 - `run.py cap-pair`: one participant at 199 live replay records, with two
   submits for different days released together. In 6 of 6 rounds exactly one
   was admitted and the other got 429, leaving 200 records.
+- `run.py` refuses any base URL that is not loopback, before it reads the
+  fixture or sends a session or cookie.
+- `abort.php reconnect`: the write's connection killed from another
+  connection mid-write. The answer was 503 `save_uncertain`, and nothing was
+  stored.
+- `abort.php leak`: a failing write with a synthetic marker in the text. The
+  marker was in neither the PHP error log, the output nor the answer; the
+  log had only the generic line.
 - `abort.php`: a native submit through the real REST route. When the
   transaction was rolled back mid-write with an error, the answer was 503
   `save_uncertain`. When the replay read-back failed, the answer was 503

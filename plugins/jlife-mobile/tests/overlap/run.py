@@ -142,8 +142,22 @@ def cap_pair(fx, base, n, rnd):
     }
 
 
+LOOPBACK = ('localhost', '127.0.0.1', '::1')
+
+
+def loopback_only(base):
+    """Refuse any base URL that is not plain HTTP(S) on this machine's loopback."""
+    url = urllib.parse.urlsplit(base)
+    host = (url.hostname or '').lower()
+    if url.scheme not in ('http', 'https') or url.username or url.password or not (host in LOOPBACK or host.endswith('.localhost')):
+        sys.exit('Refused: the base URL must be a loopback address (localhost, 127.0.0.1 or ::1).')
+
+
 def main():
+    if len(sys.argv) < 4:
+        sys.exit(__doc__)
     mode, fixture, base = sys.argv[1], sys.argv[2], sys.argv[3].rstrip('/')
+    loopback_only(base)  # Before the fixture (sessions, cookies) is read or anything is sent.
     with open(fixture, encoding='utf-8') as f:
         fx = json.load(f)
     if mode == 'same-day':

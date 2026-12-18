@@ -432,4 +432,39 @@ class Test_Mobile_Replay extends Jlife_Mobile_TestCase {
 			$this->assertSame( 0, $this->rows( 'score_ledger', $this->u['a'] ), $marker );
 		}
 	}
+
+	/**
+	 * A failed statement that carries reflection text reaches neither the error log, the output nor the answer; the
+	 * log gets only a generic line.
+	 */
+	public function test_failed_sql_with_reflection_text_is_not_logged() {
+		global $wpdb, $EZSQL_ERROR; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase
+		$a      = $this->sign_in( 'a' );
+		$day    = $this->api( 'GET', 'today', array(), $a )->get_data();
+		$marker = 'ZZPRIVATEMARKER' . wp_rand( 1000, 9999 );
+		$break  = static function ( $query ) use ( $marker ) {
+			// The first write that carries the text goes to a missing table; the failed SQL still holds the text.
+			return false !== strpos( $query, $marker ) && preg_match( '/^\s*(INSERT|UPDATE)/i', $query ) ? preg_replace( '/`[^`]+`/', '`jlife_no_such_table`', $query, 1 ) : $query;
+		};
+		$log      = wp_tempnam( 'jlife-log' );
+		$previous = ini_set( 'error_log', $log ); // phpcs:ignore WordPress.PHP.IniSet.Risky
+		$shown    = $wpdb->show_errors( true );
+		$before   = is_array( $EZSQL_ERROR ) ? count( $EZSQL_ERROR ) : 0; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase
+		add_filter( 'query', $break );
+		ob_start();
+		$r = $this->write( 'submit', $a, $day, $this->soap( $marker ), array( 'request_id' => self::RID ) );
+		$printed = ob_get_clean();
+		remove_filter( 'query', $break );
+		$wpdb->show_errors( $shown );
+		ini_set( 'error_log', $previous ); // phpcs:ignore WordPress.PHP.IniSet.Risky
+		$logged = (string) file_get_contents( $log ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+		unlink( $log ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+		$this->assertSame( 503, $r->get_status() );
+		$this->assertStringNotContainsString( $marker, wp_json_encode( $r->get_data() ) );
+		$this->assertStringNotContainsString( $marker, $printed );
+		$this->assertStringNotContainsString( $marker, $logged );
+		$this->assertStringContainsString( 'SQL withheld', $logged );
+		$this->assertSame( $before, is_array( $EZSQL_ERROR ) ? count( $EZSQL_ERROR ) : 0 ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase
+		$this->assertFalse( $wpdb->suppress_errors, 'the setting is restored' );
+	}
 }
