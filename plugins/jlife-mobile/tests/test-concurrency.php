@@ -64,7 +64,7 @@ class Test_Mobile_Concurrency extends Jlife_Mobile_TestCase {
 	 * @param string      $action  draft|submit.
 	 * @param string      $text    Text.
 	 * @param string|null $base    The page's jl_base, or null for a page from before jl_base.
-	 * @return array Page state.
+	 * @return array Page state, or { recovery: the copy-only page } when the form was refused as stale.
 	 */
 	private function web_form( $user_id, $action, $text, $base ) {
 		wp_set_current_user( $user_id );
@@ -79,9 +79,18 @@ class Test_Mobile_Concurrency extends Jlife_Mobile_TestCase {
 		if ( null !== $base ) {
 			$_POST['jl_base'] = $base;
 		}
-		$state = jlife_challenges_process_soap_request( $user_id, $view, 'soap' );
-		$_POST = array();
-		wp_set_current_user( 0 );
+		try {
+			$state = jlife_challenges_process_soap_request( $user_id, $view, 'soap' );
+		} catch ( WPDieException $e ) {
+			$state = array(
+				'recovery' => $e->getMessage(),
+				'redirect' => '',
+				'error'    => '',
+			);
+		} finally {
+			$_POST = array();
+			wp_set_current_user( 0 );
+		}
 		return $state;
 	}
 
@@ -115,7 +124,7 @@ class Test_Mobile_Concurrency extends Jlife_Mobile_TestCase {
 		$this->assertSame( 'jlife_entry_changed', $auto->get_data()['code'] );
 
 		$form = $this->web_form( $this->u['a'], 'submit', $this->soap( 'old browser' ), $base );
-		$this->assertStringContainsString( 'stale=1', $form['redirect'] );
+		$this->assertStringContainsString( '(old browser)', $form['recovery'], 'the refused text is shown back to copy' );
 
 		$entry = jlife_challenges_find_entry( $this->u['a'], $this->campaign, 'd001' );
 		$this->assertStringContainsString( '(native)', $entry['body'], 'the native save is what remains' );
@@ -158,22 +167,22 @@ class Test_Mobile_Concurrency extends Jlife_Mobile_TestCase {
 	}
 
 	/**
-	 * While the API is open, a page with no saved version (markup or script from before jl_base) is treated as having
-	 * seen nothing: before the day has an entry it saves; once it has one it writes nothing and is refreshed.
+	 * While the API is open, a page with no saved version (markup or script from before jl_base) may only start the
+	 * day: before the day has a record it saves; once it has one it writes nothing, and the form shows its text back.
 	 */
-	public function test_unversioned_page_is_refreshed_once_an_entry_exists() {
-		$this->assertTrue( jlife_challenges_entry_guard_on(), 'the API is open in this test site' );
+	public function test_unversioned_page_is_refused_once_a_record_exists() {
+		$this->assertTrue( jlife_challenges_entry_guard_on( $this->campaign ), 'the API is open in this test site' );
 		$first = $this->web_autosave( $this->u['a'], 'Words.', null );
 		$this->assertSame( 200, $first->get_status(), 'no entry yet: nothing to overwrite' );
 		$auto = $this->web_autosave( $this->u['a'], 'Old page words.', null );
 		$this->assertSame( 409, $auto->get_status() );
 		$this->assertSame( 'jlife_entry_changed', $auto->get_data()['code'] );
 		$form = $this->web_form( $this->u['a'], 'submit', $this->soap( 'old page' ), null );
-		$this->assertStringContainsString( 'stale=1', (string) $form['redirect'], 'the refresh path: the page reloads with what is saved' );
+		$this->assertStringContainsString( '(old page)', $form['recovery'], 'the refused text is shown back to copy' );
 		$entry = jlife_challenges_find_entry( $this->u['a'], $this->campaign, 'd001' );
 		$this->assertSame( 'Words.', $entry['body'] );
 		$this->assertSame( 0, $this->rows( 'score_ledger', $this->u['a'] ) );
-		// After the refresh the page carries the version and saves normally.
+		// A reloaded page carries the version and saves normally.
 		$this->assertSame( '', $this->web_form( $this->u['a'], 'submit', $this->soap(), jlife_challenges_entry_version( $entry ) )['error'] );
 		$this->assertSame( 1, $this->rows( 'score_ledger', $this->u['a'] ) );
 	}

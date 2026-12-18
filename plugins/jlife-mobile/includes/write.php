@@ -4,38 +4,47 @@
  *
  * Order (P1A review):
  * 1. Authorization, before anything else: an enrolled participant, the S5
- *    app-session surface `own_entry`, and the challenges author gate.
+ *    app-session surface `own_entry`, and the challenges author gate for the
+ *    campaign the request names.
  * 2. Input checks.
  * 3. Under the day's entry lock (shared with the website when the API is
  *    open), keyed by participant, campaign and day:
  *    a. Request-ID replay. A request ID is unique per participant, campaign
  *       and day, the same scope as the lock. A retry with the same body
  *       returns the first confirmed outcome (`replayed: true`) for an hour,
- *       even if the day has since closed or moved on. With a different body
- *       it is refused.
- *    b. The day rules (today, opened, not closed) and the version check,
- *       read inside the lock. A stale version gets 409 entry_changed plus
- *       the current saved day, and nothing is written.
- *    c. One transaction: JLife's own save or scorer, then a read-back of the
- *       entry, its revision history, the official ledger row, and the
- *       replay record. If any of these is missing or different, everything
- *       is undone and nothing is saved (503 not_saved). So a success
- *       receipt always means all of them are stored together.
+ *       even if the day has since closed, moved on, or the participant's
+ *       current campaign has changed, as long as they can still write to the
+ *       request's campaign. With a different body it is refused.
+ *    b. The day rules (the participant's current campaign, today, opened, not
+ *       closed) and the version check, read inside the lock. A stale version
+ *       gets 409 entry_changed plus the current saved day; nothing is written.
+ *    c. One transaction (jlife_challenges_atomic(), which fails closed):
+ *       JLife's own save or scorer, then a read-back of the entry, its
+ *       revision history, the official ledger row and the replay record. Any
+ *       mismatch undoes everything (503 not_saved). If the database cannot say
+ *       whether the transaction was stored, the answer is 503 save_uncertain:
+ *       reload, or retry with the same request ID, which returns the stored
+ *       outcome if there is one.
  * - The ledger's UNIQUE key gives one point per person per day; nothing here
  *   awards points. No route calls group-sharing code.
- * - The replay record keeps no reflection text: only a keyed fingerprint of
- *   the request, the outcome and the signed receipt. It is stored with the
- *   participant's account on this site, in the database, and pruned after
- *   an hour.
+ * - Each replay record is its own database row (a per-site user option per
+ *   request scope), so writers of different days never rewrite each other's
+ *   records. It keeps no reflection text: a keyed fingerprint of the request,
+ *   the outcome and the signed receipt. A record is honoured for one hour and
+ *   never removed before then. Expired rows are deleted after the
+ *   participant's next confirmed write that carries a request ID. A
+ *   participant may have at most JLIFE_MOBILE_REPLAY_MAX live records; past
+ *   that, a new request ID is refused (429 slow_down) rather than dropping a
+ *   live record.
  *
  * @package jlife-mobile
  */
 
 defined( 'ABSPATH' ) || exit;
 
-const JLIFE_MOBILE_REPLAY_TTL  = HOUR_IN_SECONDS;
-const JLIFE_MOBILE_REPLAY_KEEP = 50;
-const JLIFE_MOBILE_REPLAY_META = 'jlife_mobile_replay'; // A per-site user option.
+const JLIFE_MOBILE_REPLAY_TTL    = HOUR_IN_SECONDS;
+const JLIFE_MOBILE_REPLAY_MAX    = 200;
+const JLIFE_MOBILE_REPLAY_PREFIX = 'jlife_mobile_replay_'; // Per-site user option name prefix; the scope's slot follows.
 
 /**
  * The replay slot for a request ID: participant, campaign and day (the lock's scope).
@@ -43,27 +52,126 @@ const JLIFE_MOBILE_REPLAY_META = 'jlife_mobile_replay'; // A per-site user optio
  * @param int    $cid        Campaign.
  * @param string $key        Day key.
  * @param string $request_id Client request ID.
- * @return string
+ * @return string 32 hex.
  */
 function jlife_mobile_replay_slot( $cid, $key, $request_id ) {
 	return substr( jlife_auth_hash( 'replay|' . (int) $cid . '|' . $key . '|' . $request_id ), 0, 32 );
 }
 
 /**
- * Unexpired replay records for this participant on this site.
+ * The full user-meta key of a replay record on this site.
+ *
+ * @param string $slot jlife_mobile_replay_slot().
+ * @return string
+ */
+function jlife_mobile_replay_key( $slot ) {
+	global $wpdb;
+	return $wpdb->get_blog_prefix() . JLIFE_MOBILE_REPLAY_PREFIX . $slot;
+}
+
+/**
+ * Read a live replay record straight from the database (never a cache). Call under the day's lock.
+ *
+ * @param int    $user Participant.
+ * @param string $slot jlife_mobile_replay_slot().
+ * @return array|null { f, e, r }
+ */
+function jlife_mobile_replay_read( $user, $slot ) {
+	global $wpdb;
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- authoritative read under the lock.
+	$raw = $wpdb->get_var( $wpdb->prepare( "SELECT meta_value FROM {$wpdb->usermeta} WHERE user_id = %d AND meta_key = %s ORDER BY umeta_id DESC LIMIT 1", (int) $user, jlife_mobile_replay_key( $slot ) ) );
+	$rec = null === $raw ? null : maybe_unserialize( $raw );
+	return is_array( $rec ) && (int) ( $rec['e'] ?? 0 ) > time() ? $rec : null;
+}
+
+/**
+ * This participant's replay rows on this site.
  *
  * @param int $user Participant.
- * @return array slot => { f, e, r }
+ * @return array[] { umeta_id, meta_value }
  */
-function jlife_mobile_replay_records( $user ) {
-	$all = get_user_option( JLIFE_MOBILE_REPLAY_META, $user );
+function jlife_mobile_replay_rows( $user ) {
+	global $wpdb;
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- this participant's own rows.
+	return (array) $wpdb->get_results( $wpdb->prepare( "SELECT umeta_id, meta_value FROM {$wpdb->usermeta} WHERE user_id = %d AND meta_key LIKE %s", (int) $user, $wpdb->esc_like( $wpdb->get_blog_prefix() . JLIFE_MOBILE_REPLAY_PREFIX ) . '%' ), ARRAY_A );
+}
+
+/**
+ * How many live replay records this participant has on this site.
+ *
+ * @param int $user Participant.
+ * @return int
+ */
+function jlife_mobile_replay_live_count( $user ) {
 	$now = time();
-	return array_filter(
-		is_array( $all ) ? $all : array(),
-		static function ( $r ) use ( $now ) {
-			return is_array( $r ) && (int) ( $r['e'] ?? 0 ) > $now;
+	$n   = 0;
+	foreach ( jlife_mobile_replay_rows( $user ) as $row ) {
+		$rec = maybe_unserialize( $row['meta_value'] );
+		$n  += is_array( $rec ) && (int) ( $rec['e'] ?? 0 ) > $now ? 1 : 0;
+	}
+	return $n;
+}
+
+/**
+ * Store a replay record inside the write's transaction and read it back.
+ *
+ * @param int    $user   Participant.
+ * @param string $slot   jlife_mobile_replay_slot().
+ * @param array  $record { f, e, r }.
+ * @return bool Stored exactly.
+ */
+function jlife_mobile_replay_store( $user, $slot, $record ) {
+	global $wpdb;
+	$key   = jlife_mobile_replay_key( $slot );
+	$value = maybe_serialize( $record );
+	// phpcs:disable WordPress.DB.DirectDatabaseQuery,WordPress.DB.SlowDBQuery.slow_db_query_meta_key,WordPress.DB.SlowDBQuery.slow_db_query_meta_value -- one scope's own row, inside the write's transaction.
+	if ( false === $wpdb->delete(
+		$wpdb->usermeta,
+		array(
+			'user_id'  => (int) $user,
+			'meta_key' => $key,
+		)
+	) || 1 !== $wpdb->insert(
+		$wpdb->usermeta,
+		array(
+			'user_id'    => (int) $user,
+			'meta_key'   => $key,
+			'meta_value' => $value,
+		)
+	) ) {
+		return false;
+	}
+	$back = $wpdb->get_var( $wpdb->prepare( "SELECT meta_value FROM {$wpdb->usermeta} WHERE user_id = %d AND meta_key = %s", (int) $user, $key ) );
+	// phpcs:enable WordPress.DB.DirectDatabaseQuery,WordPress.DB.SlowDBQuery.slow_db_query_meta_key,WordPress.DB.SlowDBQuery.slow_db_query_meta_value
+	return $value === $back;
+}
+
+/**
+ * Delete this participant's expired replay rows. Housekeeping after a confirmed write; never touches a live record.
+ *
+ * @param int $user Participant.
+ */
+function jlife_mobile_replay_prune( $user ) {
+	global $wpdb;
+	$now = time();
+	foreach ( jlife_mobile_replay_rows( $user ) as $row ) {
+		$rec = maybe_unserialize( $row['meta_value'] );
+		if ( ! is_array( $rec ) || (int) ( $rec['e'] ?? 0 ) <= $now ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- an expired row of this participant's own.
+			$wpdb->delete( $wpdb->usermeta, array( 'umeta_id' => (int) $row['umeta_id'] ), array( '%d' ) );
 		}
-	);
+	}
+	wp_cache_delete( (int) $user, 'user_meta' );
+}
+
+/**
+ * The tables an API write may change, for jlife_challenges_atomic().
+ *
+ * @return string[]
+ */
+function jlife_mobile_write_tables() {
+	global $wpdb;
+	return array( jlife_challenges_table( 'soap_entries' ), jlife_challenges_table( 'soap_revisions' ), jlife_challenges_table( 'score_ledger' ), $wpdb->usermeta );
 }
 
 /**
@@ -113,22 +221,26 @@ function jlife_mobile_unavailable( $view, $key ) {
  * @return array|WP_Error
  */
 function jlife_mobile_write( $action, $user, $data, $today ) {
-	// 1. Authorization.
+	$changed = static function () {
+		return jlife_mobile_error( 'day_changed', __( 'This day is not open for editing. Reload the reading you selected.', 'jlife-mobile' ), 409 );
+	};
+	// 1. Authorization, for the campaign the request names.
 	$pc = jlife_challenges_participant_campaign( $user );
 	if ( ! $pc ) {
 		return jlife_mobile_error( 'not_enrolled', __( 'Enroll on the website first.', 'jlife-mobile' ), 403 );
 	}
-	$cid = (int) $pc['campaign']['id'];
-	if ( $cid < 1 || ! jlife_huddles_app_session_can( 'own_entry' ) || ! jlife_challenges_can_write_entry( $user, $cid ) ) {
+	$current_cid = (int) $pc['campaign']['id'];
+	$cid         = is_int( $data['campaign_id'] ?? null ) ? $data['campaign_id'] : 0;
+	if ( ! jlife_huddles_app_session_can( 'own_entry' ) ) {
 		return jlife_mobile_error( 'jlife_denied', __( 'This reflection is not available.', 'jlife-mobile' ), 403 );
+	}
+	if ( $cid < 1 || ! jlife_challenges_can_write_entry( $user, $cid ) ) {
+		return $cid !== $current_cid ? $changed() : jlife_mobile_error( 'jlife_denied', __( 'This reflection is not available.', 'jlife-mobile' ), 403 );
 	}
 	// 2. Input.
 	$key = $data['day_key'] ?? null;
 	if ( ! is_string( $key ) || ! preg_match( '/^d(?!000)[0-9]{3}$/D', $key ) ) {
 		return jlife_mobile_error( 'invalid_day', __( 'Choose a valid reading day.', 'jlife-mobile' ), 400 );
-	}
-	if ( ( $data['campaign_id'] ?? null ) !== $cid ) {
-		return jlife_mobile_error( 'day_changed', __( 'This day is not open for editing. Reload the reading you selected.', 'jlife-mobile' ), 409 );
 	}
 	if ( ! isset( $data['text'] ) || ! is_string( $data['text'] ) || mb_strlen( $data['text'] ) > JLIFE_CHALLENGES_BODY_MAX || ( 'submit' === $action && '' === trim( $data['text'] ) ) ) {
 		return jlife_mobile_error( 'invalid_text', __( 'Enter a reflection within the allowed length.', 'jlife-mobile' ), 400 );
@@ -145,23 +257,30 @@ function jlife_mobile_write( $action, $user, $data, $today ) {
 	}
 	$text        = $data['text'];
 	$fingerprint = jlife_auth_hash( 'body|' . wp_json_encode( array( $action, $cid, $key, $data['version'], $text, $today ) ) );
+	$slot        = null === $request_id ? null : jlife_mobile_replay_slot( $cid, $key, $request_id );
 
 	// 3. Under the day's lock.
 	$out = jlife_challenges_with_entry_lock(
 		$user,
 		$cid,
 		$key,
-		static function () use ( $action, $user, $cid, $key, $text, $data, $request_id, $fingerprint, $today ) {
-			if ( null !== $request_id ) {
-				$seen = jlife_mobile_replay_records( $user )[ jlife_mobile_replay_slot( $cid, $key, $request_id ) ] ?? null;
-				if ( is_array( $seen ) ) {
+		static function () use ( $action, $user, $cid, $current_cid, $key, $text, $data, $request_id, $slot, $fingerprint, $today, $changed ) {
+			if ( null !== $slot ) {
+				$seen = jlife_mobile_replay_read( $user, $slot );
+				if ( $seen ) {
 					if ( ! hash_equals( (string) $seen['f'], $fingerprint ) ) {
 						return jlife_mobile_error( 'request_id_reused', __( 'This request was already used for different writing.', 'jlife-mobile' ), 409 );
 					}
-					return jlife_mobile_replayed( $user, $key, $seen['r'] );
+					return jlife_mobile_replayed( $user, $cid, $key, $seen['r'] );
+				}
+				if ( jlife_mobile_replay_live_count( $user ) >= JLIFE_MOBILE_REPLAY_MAX ) {
+					return jlife_mobile_error( 'slow_down', __( 'Too many attempts. Try again in a few minutes.', 'jlife-mobile' ), 429 );
 				}
 			}
 			// The day rules, read now, inside the lock.
+			if ( $cid !== $current_cid ) {
+				return $changed();
+			}
 			$view = jlife_mobile_view( $user, $key );
 			if ( ! empty( $view['closed'] ) ) {
 				return jlife_mobile_error( 'jlife_campaign_closed', __( 'Submissions are closed for this Marathon.', 'jlife-mobile' ), 409 );
@@ -171,7 +290,7 @@ function jlife_mobile_write( $action, $user, $data, $today ) {
 				return $unavailable;
 			}
 			if ( (int) $view['campaign']['id'] !== $cid || ( $today && ( jlife_mobile_view( $user )['day_key'] ?? null ) !== $key ) ) {
-				return jlife_mobile_error( 'day_changed', __( 'This day is not open for editing. Reload the reading you selected.', 'jlife-mobile' ), 409 );
+				return $changed();
 			}
 			if ( ! hash_equals( jlife_challenges_entry_version( $view['entry'] ), $data['version'] ) ) {
 				$current = jlife_mobile_day( $user, $view );
@@ -185,7 +304,7 @@ function jlife_mobile_write( $action, $user, $data, $today ) {
 				);
 			}
 			$saved = jlife_challenges_atomic(
-				static function () use ( $action, $user, $cid, $key, $text, $request_id, $fingerprint ) {
+				static function () use ( $action, $user, $cid, $key, $text, $request_id, $slot, $fingerprint ) {
 					// Do not invoke group-sharing code. Website shares are explicit snapshots.
 					$result = 'draft' === $action
 						? jlife_challenges_save_draft( $user, $cid, $key, $text )
@@ -193,11 +312,19 @@ function jlife_mobile_write( $action, $user, $data, $today ) {
 					if ( is_wp_error( $result ) ) {
 						return jlife_mobile_error( $result->get_error_code(), $result->get_error_message(), 'jlife_denied' === $result->get_error_code() ? 403 : 409 );
 					}
-					return jlife_mobile_confirm( $action, $user, $cid, $key, $text, $result, $request_id, $fingerprint );
-				}
+					return jlife_mobile_confirm( $action, $user, $cid, $key, $text, $result, $request_id, $slot, $fingerprint );
+				},
+				jlife_mobile_write_tables()
 			);
-			if ( is_wp_error( $saved ) ) {
-				wp_cache_delete( $user, 'user_meta' ); // Undone in the database: drop any cached copy of the replay record.
+			wp_cache_delete( $user, 'user_meta' ); // The replay row was written directly: drop any cached copy either way.
+			if ( is_wp_error( $saved ) && 'jlife_db' === $saved->get_error_code() ) {
+				$data = (array) $saved->get_error_data();
+				return 'unknown' === ( $data['outcome'] ?? '' )
+					? jlife_mobile_error( 'save_uncertain', __( 'We could not confirm whether your reflection was saved. Reload this day before trying again.', 'jlife-mobile' ), 503 )
+					: jlife_mobile_error( 'not_saved', __( 'Your reflection was not saved. Please try again.', 'jlife-mobile' ), 503 );
+			}
+			if ( ! is_wp_error( $saved ) && null !== $slot ) {
+				jlife_mobile_replay_prune( $user );
 			}
 			return $saved;
 		}
@@ -209,22 +336,36 @@ function jlife_mobile_write( $action, $user, $data, $today ) {
 }
 
 /**
- * A replayed outcome: the stored outcome and receipt, with the day as it is now.
+ * A replayed outcome. The original outcome and receipt exactly as first
+ * confirmed (a historical record), plus:
+ * - `current`: whether that receipt's writing and official score still hold
+ *   (see jlife_mobile_receipt_freshness()), so a later edit, moderation or
+ *   correction is visible;
+ * - `day`: the day as it is now, or null when the request's campaign is no
+ *   longer the participant's current campaign.
  *
  * @param int    $user   Participant.
+ * @param int    $cid    The request's campaign.
  * @param string $key    Day key.
  * @param array  $stored { passes, reasons, result?, receipt }.
  * @return array|WP_Error
  */
-function jlife_mobile_replayed( $user, $key, $stored ) {
-	$day = jlife_mobile_day( $user, jlife_mobile_view( $user, $key ) );
-	if ( is_wp_error( $day ) ) {
-		return $day;
+function jlife_mobile_replayed( $user, $cid, $key, $stored ) {
+	$pc  = jlife_challenges_participant_campaign( $user );
+	$day = null;
+	if ( $pc && (int) $pc['campaign']['id'] === (int) $cid ) {
+		$day = jlife_mobile_day( $user, jlife_mobile_view( $user, $key ) );
+		if ( is_wp_error( $day ) ) {
+			return $day;
+		}
 	}
 	return array_merge(
 		array( 'day' => $day ),
 		$stored,
-		array( 'replayed' => true )
+		array(
+			'current'  => jlife_mobile_receipt_freshness( $user, (array) $stored['receipt'] ),
+			'replayed' => true,
+		)
 	);
 }
 
@@ -240,10 +381,11 @@ function jlife_mobile_replayed( $user, $key, $stored ) {
  * @param string      $text        Text sent.
  * @param mixed       $result      Save or submit result.
  * @param string|null $request_id  Client request ID.
+ * @param string|null $slot        Replay slot, when there is a request ID.
  * @param string      $fingerprint Request body fingerprint.
  * @return array|WP_Error
  */
-function jlife_mobile_confirm( $action, $user, $cid, $key, $text, $result, $request_id, $fingerprint ) {
+function jlife_mobile_confirm( $action, $user, $cid, $key, $text, $result, $request_id, $slot, $fingerprint ) {
 	global $wpdb;
 	$not_saved = jlife_mobile_error( 'not_saved', __( 'Your reflection was not saved. Please try again.', 'jlife-mobile' ), 503 );
 	$entry     = jlife_challenges_find_entry( $user, $cid, $key );
@@ -284,20 +426,13 @@ function jlife_mobile_confirm( $action, $user, $cid, $key, $text, $result, $requ
 		);
 	}
 	$stored['receipt'] = jlife_mobile_build_receipt( $user, $action, $day, $entry, $first, $request_id );
-	if ( null !== $request_id ) {
-		$records = jlife_mobile_replay_records( $user );
-		$records[ jlife_mobile_replay_slot( $cid, $key, $request_id ) ] = array(
+	if ( null !== $slot ) {
+		$record = array(
 			'f' => $fingerprint,
 			'e' => time() + JLIFE_MOBILE_REPLAY_TTL,
 			'r' => $stored, // No reflection text: the outcome and the signed receipt only.
 		);
-		uasort(
-			$records,
-			static function ( $a, $b ) {
-				return (int) $b['e'] <=> (int) $a['e'];
-			}
-		);
-		if ( false === update_user_option( $user, JLIFE_MOBILE_REPLAY_META, array_slice( $records, 0, JLIFE_MOBILE_REPLAY_KEEP, true ) ) ) {
+		if ( ! jlife_mobile_replay_store( $user, $slot, $record ) ) {
 			return $not_saved;
 		}
 	}

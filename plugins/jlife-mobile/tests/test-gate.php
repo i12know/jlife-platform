@@ -94,7 +94,7 @@ class Test_Mobile_Gate extends Jlife_Mobile_TestCase {
 	 */
 	public function test_entry_guard_follows_the_gate() {
 		$this->assertTrue( jlife_mobile_enabled() );
-		$this->assertTrue( jlife_challenges_entry_guard_on() );
+		$this->assertTrue( jlife_challenges_entry_guard_on( $this->campaign ) );
 	}
 
 	/**
@@ -109,7 +109,7 @@ class Test_Mobile_Gate extends Jlife_Mobile_TestCase {
 		switch_to_blog( $blog );
 		$this->reset_server();
 		$this->assertFalse( jlife_mobile_enabled() );
-		$this->assertFalse( jlife_challenges_entry_guard_on(), 'the website there keeps its own behaviour: no lock, no version check' );
+		$this->assertFalse( jlife_challenges_entry_guard_on( $this->campaign ), 'the website there keeps its own behaviour: no lock, no version check' );
 		$this->assertSame( array(), rest_get_server()->get_routes( 'jlife-mobile/v1' ) );
 		$this->assertSame( 404, $this->api( 'GET', 'today', array(), $token )->get_status() );
 		$this->assertSame( 0, jlife_mobile_identity( self::bearer_request( $token ) ), 'the token is bound to the site that issued it' );

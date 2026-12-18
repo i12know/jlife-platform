@@ -28,6 +28,9 @@ define( 'JLIFE_MOBILE_BLOG_ID', 1 );
 
 require_once "{$_tests_dir}/includes/functions.php";
 
+// Tests run inside the framework's transaction: let jlife_challenges_atomic() use a savepoint there.
+tests_add_filter( 'jlife_challenges_atomic_nested', '__return_true' );
+
 tests_add_filter(
 	'muplugins_loaded',
 	function () {

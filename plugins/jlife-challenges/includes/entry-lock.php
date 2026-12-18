@@ -15,13 +15,16 @@
  * one row per person per day.
  *
  * The guard is OFF unless something turns on `jlife_challenges_entry_guard`
- * (the participant API does, only on a site where it is open). Off, the
- * website's form and autosave behave exactly as before: no lock, no version
- * check, and the #436 device-copy rule as it was. On, every web draft and
- * submit takes the lock, the #436 rule is decided inside it, and a page that
- * sends no version (markup or script from before this change) is treated as
- * having seen no saved writing: once the day has an entry it writes nothing
- * and the page is refreshed, so an old page can never replace newer text.
+ * for a campaign (the participant API does, only on a site where it is open,
+ * and never for the personal campaign 0, which it cannot write). The caller
+ * decides once per request and passes that decision on. Off, the website's
+ * form and autosave behave exactly as before: no lock, no version field, no
+ * version in the autosave response, and the #436 device-copy rule as it was.
+ * On, every web draft and submit takes the lock, the #436 rule is decided
+ * inside it, and a page that sends no version (markup or script from before
+ * the guard was on) may write only while the day has no record at all. Once
+ * any record exists, even a blank or photo-only draft, it writes nothing, and
+ * the form shows the refused text back so it can be copied.
  *
  * @package jlife-challenges
  */
@@ -97,31 +100,36 @@ function jlife_challenges_entry_version_is_current( $user_id, $campaign_id, $day
 }
 
 /**
- * Is the entry guard on for this site? Off by default.
+ * Is the entry guard on for this campaign on this site? Off by default, and
+ * always off for the personal campaign (0). Evaluate it once per request and
+ * pass the answer on, so the lock and the checks agree.
  *
+ * @param int $campaign_id Campaign.
  * @return bool
  */
-function jlife_challenges_entry_guard_on() {
-	return true === apply_filters( 'jlife_challenges_entry_guard', false );
+function jlife_challenges_entry_guard_on( $campaign_id ) {
+	return (int) $campaign_id > 0 && true === apply_filters( 'jlife_challenges_entry_guard', false, (int) $campaign_id );
 }
 
 /**
  * Run a web draft or submit: under the day's lock when the guard is on,
  * directly (as before) when it is off.
  *
+ * @param bool     $guard       jlife_challenges_entry_guard_on() for this request.
  * @param int      $user_id     Author.
  * @param int      $campaign_id Campaign.
  * @param string   $day_key     Day key.
  * @param callable $write       Does the checks and the write.
  * @return mixed|WP_Error
  */
-function jlife_challenges_with_entry_guard( $user_id, $campaign_id, $day_key, callable $write ) {
-	return jlife_challenges_entry_guard_on() ? jlife_challenges_with_entry_lock( $user_id, $campaign_id, $day_key, $write ) : $write();
+function jlife_challenges_with_entry_guard( $guard, $user_id, $campaign_id, $day_key, callable $write ) {
+	return $guard ? jlife_challenges_with_entry_lock( $user_id, $campaign_id, $day_key, $write ) : $write();
 }
 
 /**
  * May a web page write this day now? Called inside jlife_challenges_with_entry_guard().
  *
+ * @param bool        $guard       The same decision the caller locked with.
  * @param int         $user_id     Author.
  * @param int         $campaign_id Campaign.
  * @param string      $day_key     Day key.
@@ -129,16 +137,23 @@ function jlife_challenges_with_entry_guard( $user_id, $campaign_id, $day_key, ca
  * @param bool        $fresh       The page put device writing in the box without sight of the saved record (#436).
  * @return true|WP_Error jlife_device_copy_stale or jlife_entry_changed: write nothing and show what is saved.
  */
-function jlife_challenges_web_write_allowed( $user_id, $campaign_id, $day_key, $base, $fresh ) {
+function jlife_challenges_web_write_allowed( $guard, $user_id, $campaign_id, $day_key, $base, $fresh ) {
+	if ( ! $guard ) {
+		// Exactly as before this change: only the #436 rule, with the same single read.
+		return $fresh && jlife_challenges_find_entry( $user_id, $campaign_id, $day_key )
+			? new WP_Error( 'jlife_device_copy_stale', __( 'This reflection was not saved', 'jlife-challenges' ), array( 'status' => 409 ) )
+			: true;
+	}
 	$entry = jlife_challenges_find_entry( $user_id, $campaign_id, $day_key );
 	if ( $fresh && $entry ) {
 		return new WP_Error( 'jlife_device_copy_stale', __( 'This reflection was not saved', 'jlife-challenges' ), array( 'status' => 409 ) );
 	}
-	if ( ! jlife_challenges_entry_guard_on() ) {
-		return true; // As before this change.
-	}
 	if ( null === $base || '' === $base ) {
-		$base = jlife_challenges_entry_version( null ); // An unversioned page has seen no saved writing.
+		// A page with no version has seen no record: it may only start the day. Any record, even a blank
+		// revision-0 or photo-only draft (whose version equals "no entry"), is never replaced by it.
+		return $entry
+			? new WP_Error( 'jlife_entry_changed', __( 'This reflection was not saved', 'jlife-challenges' ), array( 'status' => 409 ) )
+			: true;
 	}
 	return hash_equals( jlife_challenges_entry_version( $entry ), $base )
 		? true
@@ -146,21 +161,94 @@ function jlife_challenges_web_write_allowed( $user_id, $campaign_id, $day_key, $
 }
 
 /**
+ * Are these tables transactional (InnoDB)? Read from each table's definition,
+ * which also works for temporary tables.
+ *
+ * @param string[] $tables Full table names.
+ * @return bool
+ */
+function jlife_challenges_tables_transactional( array $tables ) {
+	global $wpdb;
+	foreach ( $tables as $table ) {
+		if ( ! preg_match( '/\A[A-Za-z0-9_]+\z/', (string) $table ) ) {
+			return false;
+		}
+		$errors = $wpdb->suppress_errors( true );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- a checked identifier; SHOW takes no placeholders.
+		$row = $wpdb->get_row( "SHOW CREATE TABLE `{$table}`", ARRAY_N );
+		$wpdb->suppress_errors( $errors );
+		if ( ! is_array( $row ) || ! preg_match( '/\bENGINE=InnoDB\b/i', (string) ( $row[1] ?? '' ) ) ) {
+			return false;
+		}
+	}
+	return true;
+}
+
+/**
+ * Is a transaction open on this connection now?
+ *
+ * @return bool|null Null when it cannot be told.
+ */
+function jlife_challenges_in_transaction() {
+	global $wpdb;
+	$errors = $wpdb->suppress_errors( true );
+	// phpcs:disable WordPress.DB.DirectDatabaseQuery -- transaction state has no WordPress API.
+	$flag = $wpdb->get_var( 'SELECT @@in_transaction' ); // MariaDB.
+	if ( null === $flag ) {
+		// Elsewhere: a savepoint outside a transaction is gone when its statement ends.
+		$wpdb->query( 'SAVEPOINT jlife_probe' );
+		$open = false !== $wpdb->query( 'ROLLBACK TO SAVEPOINT jlife_probe' );
+		if ( $open ) {
+			$wpdb->query( 'RELEASE SAVEPOINT jlife_probe' );
+		}
+		$flag = $open ? '1' : '0';
+	}
+	// phpcs:enable WordPress.DB.DirectDatabaseQuery
+	$wpdb->suppress_errors( $errors );
+	return '1' === (string) $flag ? true : ( '0' === (string) $flag ? false : null );
+}
+
+/**
  * Run $write so that its database changes are kept together or not at all.
  * $write returns a WP_Error (or throws) to undo everything it wrote.
  *
- * Opens a transaction, or, when one is already open (autocommit off), a
- * savepoint inside it. Needs transactional tables (InnoDB).
+ * It fails closed. Before $write runs, the connection must have no open
+ * transaction, every table in $tables must be InnoDB, and START TRANSACTION
+ * must succeed; otherwise $write never runs. Success is returned only after
+ * COMMIT succeeds. Every failure is a WP_Error `jlife_db` whose
+ * `data.outcome` says what is known:
+ * - `not_started`: nothing was written;
+ * - `rolled_back`: what $write wrote was undone;
+ * - `unknown`: a COMMIT or ROLLBACK failed, so the changes may or may not be
+ *   stored. Read the data again before anything else.
+ * A WP_Error from $write is returned as it is when the rollback succeeds.
  *
- * @param callable $write Does the writes and checks them.
+ * Tests run inside a transaction the test framework opens (autocommit off).
+ * Only where the `jlife_challenges_atomic_nested` filter allows it does this
+ * use a savepoint inside that transaction instead, which is not durable until
+ * the outer transaction commits. Otherwise an autocommit-off connection is
+ * refused like an open transaction.
+ *
+ * @param callable $write  Does the writes and checks them.
+ * @param string[] $tables Every table $write may change.
  * @return mixed|WP_Error
  * @throws Throwable Whatever $write throws, after undoing its writes.
  */
-function jlife_challenges_atomic( callable $write ) {
+function jlife_challenges_atomic( callable $write, array $tables ) {
 	global $wpdb;
+	$fail = static function ( $outcome ) {
+		return new WP_Error( 'jlife_db', __( 'This reflection was not saved', 'jlife-challenges' ), array( 'outcome' => $outcome ) );
+	};
 	// phpcs:disable WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared -- transaction control has no WordPress API; fixed statements only.
-	$nested = '0' === (string) $wpdb->get_var( 'SELECT @@autocommit' );
-	$sql    = $nested
+	$autocommit = $wpdb->get_var( 'SELECT @@autocommit' );
+	$nested     = '0' === (string) $autocommit;
+	if ( null === $autocommit || ( $nested && true !== apply_filters( 'jlife_challenges_atomic_nested', false ) ) || ( ! $nested && false !== jlife_challenges_in_transaction() ) ) {
+		return $fail( 'not_started' );
+	}
+	if ( ! $tables || ! jlife_challenges_tables_transactional( $tables ) ) {
+		return $fail( 'not_started' );
+	}
+	$sql = $nested
 		? array(
 			'begin'  => 'SAVEPOINT jlife_atomic',
 			'undo'   => 'ROLLBACK TO SAVEPOINT jlife_atomic',
@@ -171,9 +259,11 @@ function jlife_challenges_atomic( callable $write ) {
 			'undo'   => 'ROLLBACK',
 			'commit' => 'COMMIT',
 		);
-	$wpdb->query( $sql['begin'] );
+	if ( false === $wpdb->query( $sql['begin'] ) ) {
+		return $fail( 'not_started' );
+	}
 	$undo = static function () use ( $wpdb, $sql ) {
-		$wpdb->query( $sql['undo'] );
+		return false !== $wpdb->query( $sql['undo'] );
 	};
 	try {
 		$out = $write();
@@ -182,12 +272,17 @@ function jlife_challenges_atomic( callable $write ) {
 		throw $e;
 	}
 	if ( is_wp_error( $out ) ) {
+		return $undo() ? $out : $fail( 'unknown' );
+	}
+	if ( ! $nested && true !== jlife_challenges_in_transaction() ) {
+		// The server ended the transaction early (a deadlock or lock timeout rolls it back), so later statements
+		// may have been stored one by one. Nothing can be confirmed.
 		$undo();
-		return $out;
+		return $fail( 'unknown' );
 	}
 	if ( false === $wpdb->query( $sql['commit'] ) ) {
 		$undo();
-		return new WP_Error( 'jlife_db', __( 'This reflection was not saved', 'jlife-challenges' ) );
+		return $fail( 'unknown' ); // A failed COMMIT does not say whether the changes were stored.
 	}
 	// phpcs:enable WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared
 	return $out;

@@ -1,0 +1,269 @@
+<?php
+/**
+ * The transaction helper on a real autocommit connection: it fails closed,
+ * confirms only after COMMIT, and tells a known rollback from an uncertain
+ * outcome (P1A review).
+ *
+ * These tests use their own database connection and their own real tables,
+ * outside the test framework's transaction, so a COMMIT here is a real
+ * commit. A third connection checks what is stored. The tables are dropped
+ * afterwards.
+ *
+ * @package jlife-challenges
+ */
+
+// phpcs:disable WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQL.NotPrepared -- test tables made and read here.
+
+/**
+ * Transaction outcome tests.
+ */
+class Test_Atomic extends Jlife_Challenges_TestCase {
+
+	/**
+	 * The connection the helper runs on (autocommit on, as in a web request).
+	 *
+	 * @var wpdb
+	 */
+	private $conn;
+
+	/**
+	 * A connection that only reads, to see what is committed.
+	 *
+	 * @var wpdb
+	 */
+	private $check;
+
+	/**
+	 * The framework's connection, put back after each test.
+	 *
+	 * @var wpdb
+	 */
+	private $saved;
+
+	/**
+	 * Test tables: InnoDB and MyISAM.
+	 *
+	 * @var string[]
+	 */
+	private $t = array();
+
+	/**
+	 * Make the connections and the real tables.
+	 */
+	public function set_up() {
+		parent::set_up();
+		global $wpdb;
+		$this->saved = $wpdb;
+		$this->conn  = new wpdb( DB_USER, DB_PASSWORD, DB_NAME, DB_HOST );
+		$this->check = new wpdb( DB_USER, DB_PASSWORD, DB_NAME, DB_HOST );
+		$this->conn->suppress_errors( true );
+		$suffix  = strtolower( wp_generate_password( 8, false ) );
+		$this->t = array(
+			'innodb' => 'jlife_atomic_i_' . $suffix,
+			'myisam' => 'jlife_atomic_m_' . $suffix,
+		);
+		// Real tables: the framework would otherwise make them temporary, which other connections cannot see.
+		remove_filter( 'query', array( $this, '_create_temporary_tables' ) );
+		$this->check->query( "CREATE TABLE {$this->t['innodb']} (id INT NOT NULL PRIMARY KEY) ENGINE=InnoDB" );
+		$this->check->query( "CREATE TABLE {$this->t['myisam']} (id INT NOT NULL PRIMARY KEY) ENGINE=MyISAM" );
+		add_filter( 'query', array( $this, '_create_temporary_tables' ) );
+		$GLOBALS['wpdb'] = $this->conn; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- the helper uses the global connection.
+	}
+
+	/**
+	 * Put the framework's connection back and drop the tables.
+	 */
+	public function tear_down() {
+		$GLOBALS['wpdb'] = $this->saved; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- restore.
+		$this->conn->query( 'ROLLBACK' );
+		$this->conn->close();
+		remove_filter( 'query', array( $this, '_drop_temporary_tables' ) );
+		$this->check->query( "DROP TABLE IF EXISTS {$this->t['innodb']}, {$this->t['myisam']}" );
+		add_filter( 'query', array( $this, '_drop_temporary_tables' ) );
+		$this->check->close();
+		parent::tear_down();
+	}
+
+	/**
+	 * Rows committed in a test table, seen from another connection.
+	 *
+	 * @param string $which innodb|myisam.
+	 * @return int
+	 */
+	private function stored( $which = 'innodb' ) {
+		return (int) $this->check->get_var( "SELECT COUNT(*) FROM {$this->t[ $which ]}" );
+	}
+
+	/**
+	 * A writer that inserts one row and returns $result.
+	 *
+	 * @param mixed $result What the writer returns.
+	 * @param bool  $ran    Set when the writer runs.
+	 * @return callable
+	 */
+	private function writer( $result, &$ran ) {
+		$table = $this->t['innodb'];
+		$conn  = $this->conn;
+		return static function () use ( $table, $conn, $result, &$ran ) {
+			$ran = true;
+			$conn->query( "INSERT INTO {$table} (id) VALUES (1)" );
+			return $result;
+		};
+	}
+
+	/**
+	 * Replace one exact statement with one that fails, while $run runs.
+	 *
+	 * @param string   $statement The statement to break.
+	 * @param callable $run       What to run.
+	 * @return mixed
+	 */
+	private function breaking( $statement, callable $run ) {
+		$break = static function ( $query ) use ( $statement ) {
+			return trim( $query ) === $statement ? 'SELECT * FROM jlife_no_such_table' : $query;
+		};
+		add_filter( 'query', $break );
+		try {
+			return $run();
+		} finally {
+			remove_filter( 'query', $break );
+		}
+	}
+
+	/**
+	 * Success is returned only after COMMIT, and the row is then visible to another connection.
+	 */
+	public function test_success_is_a_durable_commit() {
+		$ran = false;
+		$this->assertSame( 'ok', jlife_challenges_atomic( $this->writer( 'ok', $ran ), array( $this->t['innodb'] ) ) );
+		$this->assertTrue( $ran );
+		$this->assertSame( 1, $this->stored() );
+		$this->assertFalse( jlife_challenges_in_transaction() );
+	}
+
+	/**
+	 * A WP_Error from the writer is a known rollback: it is returned as it is, and nothing is stored.
+	 */
+	public function test_writer_error_is_a_known_rollback() {
+		$ran = false;
+		$out = jlife_challenges_atomic( $this->writer( new WP_Error( 'mine', 'x' ), $ran ), array( $this->t['innodb'] ) );
+		$this->assertSame( 'mine', $out->get_error_code() );
+		$this->assertSame( 0, $this->stored() );
+	}
+
+	/**
+	 * A non-transactional table, an unknown table or no table list: the writer never runs.
+	 */
+	public function test_non_transactional_tables_are_refused_before_writing() {
+		foreach ( array( array( $this->t['innodb'], $this->t['myisam'] ), array( 'jlife_no_such_table' ), array() ) as $tables ) {
+			$ran = false;
+			$out = jlife_challenges_atomic( $this->writer( 'ok', $ran ), $tables );
+			$this->assertSame( 'not_started', $out->get_error_data()['outcome'], wp_json_encode( $tables ) );
+			$this->assertFalse( $ran );
+		}
+		$this->assertSame( 0, $this->stored() );
+	}
+
+	/**
+	 * A transaction already open on the connection: the writer never runs, and the open transaction is left alone.
+	 */
+	public function test_an_open_transaction_is_refused() {
+		$this->conn->query( 'START TRANSACTION' );
+		$this->assertTrue( jlife_challenges_in_transaction() );
+		$ran = false;
+		$out = jlife_challenges_atomic( $this->writer( 'ok', $ran ), array( $this->t['innodb'] ) );
+		$this->assertSame( 'not_started', $out->get_error_data()['outcome'] );
+		$this->assertFalse( $ran );
+		$this->assertTrue( jlife_challenges_in_transaction() );
+		$this->conn->query( 'ROLLBACK' );
+	}
+
+	/**
+	 * START TRANSACTION fails: the writer never runs.
+	 */
+	public function test_failed_start_writes_nothing() {
+		$ran = false;
+		$out = $this->breaking(
+			'START TRANSACTION',
+			function () use ( &$ran ) {
+				return jlife_challenges_atomic( $this->writer( 'ok', $ran ), array( $this->t['innodb'] ) );
+			}
+		);
+		$this->assertSame( 'not_started', $out->get_error_data()['outcome'] );
+		$this->assertFalse( $ran );
+		$this->assertSame( 0, $this->stored() );
+	}
+
+	/**
+	 * COMMIT fails: the outcome is unknown, never success.
+	 */
+	public function test_failed_commit_is_uncertain() {
+		$ran = false;
+		$out = $this->breaking(
+			'COMMIT',
+			function () use ( &$ran ) {
+				return jlife_challenges_atomic( $this->writer( 'ok', $ran ), array( $this->t['innodb'] ) );
+			}
+		);
+		$this->assertSame( 'jlife_db', $out->get_error_code() );
+		$this->assertSame( 'unknown', $out->get_error_data()['outcome'] );
+		$this->assertTrue( $ran );
+	}
+
+	/**
+	 * ROLLBACK fails after a writer error: the outcome is unknown, not the writer's error.
+	 */
+	public function test_failed_rollback_is_uncertain() {
+		$ran = false;
+		$out = $this->breaking(
+			'ROLLBACK',
+			function () use ( &$ran ) {
+				return jlife_challenges_atomic( $this->writer( new WP_Error( 'mine', 'x' ), $ran ), array( $this->t['innodb'] ) );
+			}
+		);
+		$this->assertSame( 'jlife_db', $out->get_error_code() );
+		$this->assertSame( 'unknown', $out->get_error_data()['outcome'] );
+		$this->conn->query( 'ROLLBACK' );
+		$this->assertSame( 0, $this->stored() );
+	}
+
+	/**
+	 * The server ends the transaction early (as a deadlock does): nothing is confirmed, even though COMMIT would succeed.
+	 */
+	public function test_a_transaction_ended_early_is_uncertain() {
+		$table = $this->t['innodb'];
+		$conn  = $this->conn;
+		$out   = jlife_challenges_atomic(
+			static function () use ( $table, $conn ) {
+				$conn->query( "INSERT INTO {$table} (id) VALUES (1)" );
+				$conn->query( 'ROLLBACK' ); // Stands in for the server's own rollback.
+				$conn->query( "INSERT INTO {$table} (id) VALUES (2)" ); // Now stored on its own (autocommit).
+				return 'ok';
+			},
+			array( $table )
+		);
+		$this->assertSame( 'unknown', $out->get_error_data()['outcome'] );
+		$this->assertSame( 1, $this->stored(), 'the lone statement is stored, which is why this is not a success' );
+	}
+
+	/**
+	 * A writer that throws: its writes are undone and the exception is passed on.
+	 */
+	public function test_a_throwing_writer_is_undone() {
+		$table = $this->t['innodb'];
+		$conn  = $this->conn;
+		try {
+			jlife_challenges_atomic(
+				static function () use ( $table, $conn ) {
+					$conn->query( "INSERT INTO {$table} (id) VALUES (1)" );
+					throw new RuntimeException( 'boom' );
+				},
+				array( $table )
+			);
+			$this->fail( 'the exception is passed on' );
+		} catch ( RuntimeException $e ) {
+			$this->assertSame( 'boom', $e->getMessage() );
+		}
+		$this->assertSame( 0, $this->stored() );
+	}
+}

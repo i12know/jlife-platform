@@ -115,18 +115,40 @@ function jlife_mobile_verify_receipt( $user_id, $data ) {
 	if ( ! $out['valid'] ) {
 		return $out;
 	}
-	$key   = (string) ( $receipt['day_key'] ?? '' );
-	$entry = jlife_challenges_find_entry( $user_id, $cid, $key );
+	$entry = jlife_challenges_find_entry( $user_id, $cid, (string) ( $receipt['day_key'] ?? '' ) );
 	if ( $entry && ! jlife_challenges_can_read_entry( $user_id, $entry ) ) {
 		return jlife_mobile_error( 'entry_denied', __( 'This reflection is not available.', 'jlife-mobile' ), 403 );
 	}
-	$ledger                 = jlife_challenges_ledger_row( $cid, $user_id, $key );
-	$total                  = (int) jlife_challenges_progress( $user_id, $user_id, $cid )['points'];
-	$out['writing_current'] = hash_equals( jlife_challenges_entry_version( $entry ), (string) ( $receipt['version'] ?? '' ) );
-	$day_status             = $ledger['status'] ?? null;
-	$out['score_current']   = ( null === $day_status || (string) ( $receipt['day_status'] ?? '' ) === (string) $day_status )
-		&& (int) ( $ledger['points'] ?? 0 ) === (int) ( $receipt['day_points'] ?? -1 )
-		&& (int) ( $receipt['campaign_points'] ?? -1 ) === $total;
-	$out['current']         = $out['writing_current'] && $out['score_current'];
+	return array_merge( $out, jlife_mobile_receipt_freshness( $user_id, $receipt ) );
+}
+
+/**
+ * Does a genuine receipt still describe what is stored? Callers check the
+ * signature, the subject and access first.
+ * - `writing_current`: the saved writing has the receipt's version;
+ * - `score_current`: the official day status (the ledger row's status, or,
+ *   with no ledger row, the entry's own state, as the day payload reports
+ *   it), the day's points and the campaign total all equal the receipt's. A
+ *   ledger row that appeared, changed or disappeared makes this false, even
+ *   at zero points;
+ * - `current`: both.
+ *
+ * @param int   $user_id Participant.
+ * @param array $receipt Receipt fields.
+ * @return array { current, writing_current, score_current }
+ */
+function jlife_mobile_receipt_freshness( $user_id, $receipt ) {
+	$cid            = (int) ( $receipt['campaign_id'] ?? 0 );
+	$key            = (string) ( $receipt['day_key'] ?? '' );
+	$entry          = jlife_challenges_find_entry( $user_id, $cid, $key );
+	$ledger         = jlife_challenges_ledger_row( $cid, $user_id, $key );
+	$status         = $ledger ? (string) $ledger['status'] : ( $entry ? ( 'submitted' === $entry['status'] ? 'submitted' : 'draft' ) : 'not_started' );
+	$out            = array(
+		'writing_current' => hash_equals( jlife_challenges_entry_version( $entry ), (string) ( $receipt['version'] ?? '' ) ),
+		'score_current'   => (string) ( $receipt['day_status'] ?? '' ) === $status
+			&& (int) ( $receipt['day_points'] ?? -1 ) === (int) ( $ledger['points'] ?? 0 )
+			&& (int) ( $receipt['campaign_points'] ?? -1 ) === (int) jlife_challenges_progress( $user_id, $user_id, $cid )['points'],
+	);
+	$out['current'] = $out['writing_current'] && $out['score_current'];
 	return $out;
 }

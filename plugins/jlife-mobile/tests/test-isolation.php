@@ -157,4 +157,32 @@ class Test_Mobile_Isolation extends Jlife_Mobile_TestCase {
 			$this->api( 'POST', 'receipt-verify', array( 'receipt' => $receipt ), $a )->get_data()
 		);
 	}
+
+	/**
+	 * A zero-point ledger row that disappears makes the receipt's score not current, although points and total are
+	 * unchanged.
+	 */
+	public function test_score_not_current_when_a_zero_point_row_disappears() {
+		global $wpdb;
+		$this->set_now( '2026-12-25 18:00:00' ); // Day 6: d001 is past its grace.
+		$a   = $this->sign_in( 'a' );
+		$day = $this->api( 'GET', 'day', array( 'day_key' => 'd001' ), $a )->get_data();
+		$w   = $this->write( 'day/submit', $a, $day, $this->soap() )->get_data();
+		$this->assertSame( 0, $w['result']['points'] );
+		$this->assertNotSame( 'earned', $w['result']['status'] );
+		$this->assertTrue( $this->api( 'POST', 'receipt-verify', array( 'receipt' => $w['receipt'] ), $a )->get_data()['score_current'] );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- the row disappears.
+		$wpdb->delete(
+			jlife_challenges_table( 'score_ledger' ),
+			array(
+				'campaign_id' => $this->campaign,
+				'user_id'     => $this->u['a'],
+				'day_key'     => 'd001',
+			)
+		);
+		$v = $this->api( 'POST', 'receipt-verify', array( 'receipt' => $w['receipt'] ), $a )->get_data();
+		$this->assertTrue( $v['writing_current'] );
+		$this->assertFalse( $v['score_current'] );
+		$this->assertFalse( $v['current'] );
+	}
 }

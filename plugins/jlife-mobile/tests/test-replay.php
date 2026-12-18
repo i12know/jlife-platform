@@ -5,6 +5,8 @@
  * @package jlife-mobile
  */
 
+// phpcs:disable WordPress.DB.SlowDBQuery.slow_db_query_meta_key,WordPress.DB.SlowDBQuery.slow_db_query_meta_value -- tests read and age a participant's own replay rows.
+
 /**
  * Replay and persistence tests.
  */
@@ -13,15 +15,33 @@ class Test_Mobile_Replay extends Jlife_Mobile_TestCase {
 	const RID = 'dddddddd-0000-4000-8000-000000000001';
 
 	/**
-	 * The replay record stored for a participant, as the database holds it.
+	 * A request ID numbered $n.
+	 *
+	 * @param int $n Number.
+	 * @return string
+	 */
+	private function rid( $n ) {
+		return sprintf( 'eeeeeeee-0000-4000-8000-%012d', $n );
+	}
+
+	/**
+	 * A participant's replay rows, as the database holds them.
 	 *
 	 * @param int $user User.
-	 * @return string Raw stored value ('' when none).
+	 * @return array[] { umeta_id, meta_value }
+	 */
+	private function replay_rows( $user ) {
+		return jlife_mobile_replay_rows( $user );
+	}
+
+	/**
+	 * All of a participant's stored replay values, joined ('' when none).
+	 *
+	 * @param int $user User.
+	 * @return string
 	 */
 	private function stored_record( $user ) {
-		global $wpdb;
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- read straight from the table, not a cache.
-		return (string) $wpdb->get_var( $wpdb->prepare( "SELECT meta_value FROM {$wpdb->usermeta} WHERE user_id = %d AND meta_key = %s", $user, $wpdb->get_blog_prefix() . JLIFE_MOBILE_REPLAY_META ) );
+		return implode( '|', array_column( $this->replay_rows( $user ), 'meta_value' ) );
 	}
 
 	/**
@@ -90,19 +110,226 @@ class Test_Mobile_Replay extends Jlife_Mobile_TestCase {
 	}
 
 	/**
-	 * Expired records are dropped and the record is bounded.
+	 * An expired record is no longer honoured, and is deleted after the participant's next confirmed write with a
+	 * request ID. A live record is never deleted.
 	 */
-	public function test_replay_records_expire() {
+	public function test_replay_records_expire_and_are_pruned() {
+		global $wpdb;
 		$a   = $this->sign_in( 'a' );
 		$day = $this->api( 'GET', 'today', array(), $a )->get_data();
 		$this->write( 'draft', $a, $day, 'Words.', array( 'request_id' => self::RID ) );
-		$records = get_user_option( JLIFE_MOBILE_REPLAY_META, $this->u['a'] );
-		foreach ( $records as $slot => $r ) {
-			$records[ $slot ]['e'] = time() - 1;
-		}
-		update_user_option( $this->u['a'], JLIFE_MOBILE_REPLAY_META, $records );
-		$this->assertSame( array(), jlife_mobile_replay_records( $this->u['a'] ) );
+		$rows = $this->replay_rows( $this->u['a'] );
+		$this->assertCount( 1, $rows );
+		$rec      = maybe_unserialize( $rows[0]['meta_value'] );
+		$rec['e'] = time() - 1;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- age the stored record.
+		$wpdb->update( $wpdb->usermeta, array( 'meta_value' => maybe_serialize( $rec ) ), array( 'umeta_id' => (int) $rows[0]['umeta_id'] ) );
 		$this->assertSame( 409, $this->write( 'draft', $a, $day, 'Words.', array( 'request_id' => self::RID ) )->get_status(), 'expired: an ordinary stale write' );
+		$this->assertCount( 1, $this->replay_rows( $this->u['a'] ), 'kept until the next confirmed write' );
+		$now = $this->api( 'GET', 'today', array(), $a )->get_data();
+		$this->assertSame( 200, $this->write( 'draft', $a, $now, 'More.', array( 'request_id' => $this->rid( 1 ) ) )->get_status() );
+		$left = $this->replay_rows( $this->u['a'] );
+		$this->assertCount( 1, $left, 'the expired row is gone; the new one stays' );
+		$this->assertNotSame( $rows[0]['umeta_id'], $left[0]['umeta_id'] );
+	}
+
+	/**
+	 * Writers of different days never rewrite each other's records. Each scope is its own row, read from the database
+	 * under its own day's lock, so even a writer holding a stale cached copy keeps the other day's record.
+	 */
+	public function test_writers_of_different_days_keep_each_others_records() {
+		$this->set_now( '2027-01-26 18:00:00' ); // Day 38: d038 is today, d001 is a past open day.
+		$a      = $this->sign_in( 'a' );
+		$d001   = $this->api( 'GET', 'day', array( 'day_key' => 'd001' ), $a )->get_data();
+		$d038   = $this->api( 'GET', 'day', array( 'day_key' => 'd038' ), $a )->get_data();
+		$before = wp_cache_get( $this->u['a'], 'user_meta' ); // What a parallel writer might have read before d001 saved.
+		$first  = $this->write( 'day/draft', $a, $d001, 'Day one.', array( 'request_id' => $this->rid( 1 ) ) )->get_data();
+		$row    = $this->replay_rows( $this->u['a'] )[0];
+		if ( false !== $before ) {
+			wp_cache_set( $this->u['a'], $before, 'user_meta' );
+		} else {
+			wp_cache_delete( $this->u['a'], 'user_meta' );
+			get_user_meta( $this->u['a'] ); // Prime the cache now that d001 is stored ...
+			$cached = wp_cache_get( $this->u['a'], 'user_meta' );
+			foreach ( array_keys( $cached ) as $k ) { // ... and take d001's record back out of it.
+				if ( false !== strpos( $k, JLIFE_MOBILE_REPLAY_PREFIX ) ) {
+					unset( $cached[ $k ] );
+				}
+			}
+			wp_cache_set( $this->u['a'], $cached, 'user_meta' );
+		}
+		$this->assertSame( 200, $this->write( 'day/draft', $a, $d038, 'Day thirty-eight.', array( 'request_id' => $this->rid( 2 ) ) )->get_status() );
+		$rows = array_column( $this->replay_rows( $this->u['a'] ), 'meta_value', 'umeta_id' );
+		$this->assertCount( 2, $rows );
+		$this->assertSame( $row['meta_value'], $rows[ $row['umeta_id'] ], "d001's row is untouched" );
+		$retry = $this->write( 'day/draft', $a, $d001, 'Day one.', array( 'request_id' => $this->rid( 1 ) ) )->get_data();
+		$this->assertTrue( $retry['replayed'] );
+		$this->assertSame( $first['receipt'], $retry['receipt'] );
+	}
+
+	/**
+	 * No live record is dropped to make room: more records than the old cap of 50 are all honoured. Past the limit,
+	 * a new request ID is refused, nothing is written, and a write without a request ID still works.
+	 */
+	public function test_live_records_are_never_dropped() {
+		global $wpdb;
+		$a     = $this->sign_in( 'a' );
+		$first = null;
+		for ( $i = 1; $i <= 60; $i++ ) {
+			$day = $this->api( 'GET', 'today', array(), $a )->get_data();
+			$r   = $this->write( 'draft', $a, $day, "Words {$i}.", array( 'request_id' => $this->rid( $i ) ) );
+			$this->assertSame( 200, $r->get_status() );
+			$first = $first ?? array( $day, $r->get_data()['receipt'] );
+		}
+		$retry = $this->write( 'draft', $a, $first[0], 'Words 1.', array( 'request_id' => $this->rid( 1 ) ) )->get_data();
+		$this->assertTrue( $retry['replayed'], 'the first of 60 is still honoured' );
+		$this->assertSame( $first[1], $retry['receipt'] );
+
+		$live = maybe_serialize(
+			array(
+				'f' => 'x',
+				'e' => time() + HOUR_IN_SECONDS,
+				'r' => array(),
+			)
+		);
+		for ( $i = 61; $i <= JLIFE_MOBILE_REPLAY_MAX; $i++ ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- fill up to the limit.
+			$wpdb->insert(
+				$wpdb->usermeta,
+				array(
+					'user_id'    => $this->u['a'],
+					'meta_key'   => jlife_mobile_replay_key( 'fill' . $i ),
+					'meta_value' => $live,
+				)
+			);
+		}
+		$day  = $this->api( 'GET', 'today', array(), $a )->get_data();
+		$full = $this->write( 'draft', $a, $day, 'One more.', array( 'request_id' => $this->rid( 999 ) ) );
+		$this->assertSame( 429, $full->get_status() );
+		$this->assertSame( 'slow_down', $full->get_data()['code'] );
+		$this->assertSame( 'Words 60.', jlife_challenges_find_entry( $this->u['a'], $this->campaign, 'd001' )['body'] );
+		$this->assertCount( JLIFE_MOBILE_REPLAY_MAX, $this->replay_rows( $this->u['a'] ) );
+		$this->assertSame( 200, $this->write( 'draft', $a, $day, 'Without an ID.' )->get_status() );
+	}
+
+	/**
+	 * A retry after the participant's current campaign changed still gets its original outcome while they can still
+	 * write to the request's campaign. `day` is then null. A new request to the old campaign is refused.
+	 */
+	public function test_replay_survives_a_campaign_change() {
+		$a     = $this->sign_in( 'a' );
+		$day   = $this->api( 'GET', 'today', array(), $a )->get_data();
+		$first = $this->write( 'submit', $a, $day, $this->soap(), array( 'request_id' => self::RID ) )->get_data();
+		$this->set_now( '2026-12-01 18:00:00' );
+		$newer = jlife_challenges_create_campaign(
+			$this->u['organizer'],
+			array(
+				'campaign_key' => 'second-' . wp_generate_password( 6, false ),
+				'plan_id'      => 'rpl-life-and-teachings-of-jesus-2026',
+				'title'        => 'Second campaign (test)',
+				'start_date'   => '2026-12-20',
+				'end_date'     => '2027-04-02',
+				'status'       => 'active',
+			)
+		);
+		$group = jlife_challenges_create_group( $this->u['organizer'], $newer, 'Second group' )['id'];
+		$this->assertIsInt( jlife_challenges_enroll( $this->u['organizer'], $this->u['a'], $group ) );
+		$this->set_now( '2026-12-20 18:00:00' );
+		$this->assertSame( $newer, (int) jlife_challenges_participant_campaign( $this->u['a'] )['campaign']['id'], 'the newer campaign is now current' );
+		$this->assertTrue( jlife_challenges_can_write_entry( $this->u['a'], $this->campaign ), 'the first campaign is still writable' );
+
+		$retry = $this->write( 'submit', $a, $day, $this->soap(), array( 'request_id' => self::RID ) );
+		$this->assertSame( 200, $retry->get_status(), wp_json_encode( $retry->get_data() ) );
+		$this->assertTrue( $retry->get_data()['replayed'] );
+		$this->assertNull( $retry->get_data()['day'] );
+		$this->assertSame( $first['receipt'], $retry->get_data()['receipt'] );
+		$this->assertTrue( $retry->get_data()['current']['current'] );
+		$this->assertSame( 'day_changed', $this->write( 'submit', $a, $day, $this->soap(), array( 'request_id' => $this->rid( 5 ) ) )->get_data()['code'] );
+	}
+
+	/**
+	 * A replay returns the original outcome and receipt as first confirmed. `current` and `day` show what happened
+	 * since: a later edit makes the writing not current, and a moderation makes the score not current.
+	 */
+	public function test_replay_after_a_later_edit_or_moderation() {
+		global $wpdb;
+		$a     = $this->sign_in( 'a' );
+		$day   = $this->api( 'GET', 'today', array(), $a )->get_data();
+		$first = $this->write( 'submit', $a, $day, $this->soap( 'first' ), array( 'request_id' => self::RID ) )->get_data();
+		$this->assertTrue( $this->write( 'submit', $a, $day, $this->soap( 'first' ), array( 'request_id' => self::RID ) )->get_data()['current']['current'] );
+
+		$this->write( 'submit', $a, $first['day'], $this->soap( 'edited' ) );
+		$edit = $this->write( 'submit', $a, $day, $this->soap( 'first' ), array( 'request_id' => self::RID ) )->get_data();
+		$this->assertSame( $first['receipt'], $edit['receipt'] );
+		$this->assertSame( $first['result'], $edit['result'] );
+		$this->assertFalse( $edit['current']['writing_current'] );
+		$this->assertTrue( $edit['current']['score_current'], 'an edit keeps the day\'s point' );
+		$this->assertStringContainsString( '(edited)', $edit['day']['reflection'] );
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- a reviewer removes the point.
+		$wpdb->update(
+			jlife_challenges_table( 'score_ledger' ),
+			array(
+				'points' => 0,
+				'status' => 'removed_by_review',
+			),
+			array(
+				'campaign_id' => $this->campaign,
+				'user_id'     => $this->u['a'],
+				'day_key'     => 'd001',
+			)
+		);
+		$mod = $this->write( 'submit', $a, $day, $this->soap( 'first' ), array( 'request_id' => self::RID ) )->get_data();
+		$this->assertSame( $first['result'], $mod['result'], 'the original outcome, as it was' );
+		$this->assertFalse( $mod['current']['score_current'] );
+		$this->assertSame( 'removed_by_review', $mod['day']['day_result']['status'] );
+	}
+
+	/**
+	 * A failed replay-record insert undoes the whole write: no entry, no point, no record.
+	 */
+	public function test_failed_replay_record_undoes_the_write() {
+		global $wpdb;
+		$a      = $this->sign_in( 'a' );
+		$day    = $this->api( 'GET', 'today', array(), $a )->get_data();
+		$table  = $wpdb->usermeta;
+		$break  = static function ( $query ) use ( $table ) {
+			return 0 === strpos( ltrim( $query ), "INSERT INTO `{$table}`" ) && false !== strpos( $query, JLIFE_MOBILE_REPLAY_PREFIX ) ? 'INSERT INTO `jlife_no_such_table` (x) VALUES (1)' : $query;
+		};
+		$errors = $wpdb->suppress_errors( true );
+		add_filter( 'query', $break );
+		$r = $this->write( 'submit', $a, $day, $this->soap(), array( 'request_id' => self::RID ) );
+		remove_filter( 'query', $break );
+		$wpdb->suppress_errors( $errors );
+		$this->assertSame( 503, $r->get_status() );
+		$this->assertSame( 'not_saved', $r->get_data()['code'] );
+		$this->assertNull( jlife_challenges_find_entry( $this->u['a'], $this->campaign, 'd001' ) );
+		$this->assertSame( 0, $this->rows( 'score_ledger', $this->u['a'] ) );
+		$this->assertSame( array(), $this->replay_rows( $this->u['a'] ) );
+	}
+
+	/**
+	 * When the database cannot confirm the transaction, the answer is save_uncertain, never success; a retry with the
+	 * same request ID then shows what is stored.
+	 */
+	public function test_an_unconfirmed_commit_is_uncertain() {
+		global $wpdb;
+		$a      = $this->sign_in( 'a' );
+		$day    = $this->api( 'GET', 'today', array(), $a )->get_data();
+		$break  = static function ( $query ) {
+			return 'RELEASE SAVEPOINT jlife_atomic' === trim( $query ) ? 'SELECT * FROM jlife_no_such_table' : $query;
+		};
+		$errors = $wpdb->suppress_errors( true );
+		add_filter( 'query', $break );
+		$r = $this->write( 'submit', $a, $day, $this->soap(), array( 'request_id' => self::RID ) );
+		remove_filter( 'query', $break );
+		$wpdb->suppress_errors( $errors );
+		$this->assertSame( 503, $r->get_status() );
+		$this->assertSame( 'save_uncertain', $r->get_data()['code'] );
+		$this->assertArrayNotHasKey( 'receipt', (array) $r->get_data() );
+		$retry = $this->write( 'submit', $a, $day, $this->soap(), array( 'request_id' => self::RID ) );
+		$this->assertSame( 200, $retry->get_status() );
+		$this->assertSame( 1, $this->rows( 'score_ledger', $this->u['a'] ) );
 	}
 
 	/**

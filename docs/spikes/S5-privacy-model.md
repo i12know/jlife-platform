@@ -51,11 +51,18 @@ save a private draft, submit, verify a receipt) and their **own** score.
 - **Entry gates.** Each read, write and receipt check also goes through the
   challenges author and enrollment gates (`jlife_challenges_can_read_entry` /
   `can_write_entry`). Sharing to a group is not offered.
-- **Retention.** A request-ID replay record (one hour, at most 50 per
-  participant, a per-site user option) holds no reflection text: a keyed
-  fingerprint, the scoring outcome and the signed receipt only. A receipt
-  holds no text either. The participant's subject in it is a site-scoped
-  hash, never the user ID.
+- **Retention.** A request-ID replay record holds no reflection text: a keyed
+  fingerprint, the scoring outcome and the signed receipt only. Each is its
+  own per-site user option, one per participant, campaign, day and request ID.
+  - **Lookup:** a record is honoured for one hour.
+  - **Storage:** expired records stay in the database until the participant's
+    next confirmed write with a request ID deletes them. If none comes, they
+    stay until deleted, for example when the plugin is removed. A live record
+    is never deleted early.
+  - **Limit:** at most 200 live records per participant per site.
+
+  A receipt holds no text either. The participant's subject in it is a
+  site-scoped hash, never the user ID.
 - **Tests:** `test_app_session_surfaces` (jlife-huddles), and in jlife-mobile
   `test-isolation.php` (no group state change, receipt gating) and the rest
   of the suite.

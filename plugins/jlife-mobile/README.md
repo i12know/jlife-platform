@@ -11,8 +11,16 @@ server adds to 0.2 is additive, and that client can ignore it: `request_id`,
 the signed `receipt` and `receipt-verify`, `capability_versions`, and
 `writing_current` / `score_current`. `tests/test-client-parity.php` encodes
 that client's decoding and validation steps, from discovery through a
-selected-day submit. A breaking change needs a new contract string agreed on
+selected-day submit. New error codes (`save_uncertain`) and replay fields
+reach only clients that send a request ID or handle unknown errors as
+failures. A breaking change needs a new contract string agreed on
 RPsportsApp#2.
+
+Open on the client side, for RPers:
+- confirming this pairing;
+- hard-disabling group routes and the share UI whatever discovery says
+  (RPsportsApp#2 §3);
+- native test evidence against this server.
 
 Architecture basis: it follows Accepted ADR 0001. Framework core holds no
 organisation identifiers, and the app name in email comes from the
@@ -73,66 +81,134 @@ uses the same gates. See the "Participant API session" row in
 
 The order of each write:
 
-1. **Authorization:** enrolled, S5 `own_entry`, and the author gate.
+1. **Authorization** for the campaign the request names: enrolled, S5
+   `own_entry`, and the author gate. A participant who can no longer write to
+   that campaign gets `day_changed` and learns nothing more.
 2. **Input checks.**
 3. **Under the per-participant, per-day database lock**, which the website
    shares while the API is open:
    - **Replay.** A request ID is unique per participant, campaign and day,
      the same scope as the lock. A retry with the same body returns the first
-     outcome and receipt (`replayed: true`) for one hour, even after the day
-     has moved on or the campaign has closed. The `day` in a replay is the day
-     as it is now. The same ID with a different body gets 409
-     `request_id_reused`.
-   - **Day rules and the version check.** Each day payload carries an opaque
-     `version`: a keyed hash of the entry's revision, status and body. A stale
-     version gets 409 `entry_changed` with the current saved day, so the
-     client can show both texts, and nothing is written.
-   - **One database transaction.** It runs JLife's own save or scorer, then
-     reads back the entry, its revision-history row, the official ledger row
-     and the replay record. If anything is missing or different, the whole
-     write is undone and nothing is saved (503 `not_saved`, safe to retry).
-     A success receipt therefore always means all of them are stored. The
-     transaction needs InnoDB tables.
+     outcome and receipt (`replayed: true`) for one hour. That holds even
+     after the day has moved on, the campaign has closed, or the participant's
+     current campaign has changed, as long as they can still write to the
+     request's campaign. The same ID with a different body gets 409
+     `request_id_reused`. See "What a replay returns" below.
+   - **Day rules and the version check.** The request's campaign must be the
+     participant's current campaign; otherwise `day_changed`. Each day payload
+     carries an opaque `version`: a keyed hash of the entry's revision, status
+     and body. A stale version gets 409 `entry_changed` with the current
+     saved day, so the client can show both texts, and nothing is written.
+   - **One database transaction** (`jlife_challenges_atomic()`). It runs
+     JLife's own save or scorer, then reads back the entry, its
+     revision-history row, the official ledger row and the replay record. If
+     anything is missing or different, the whole write is undone.
+
+**The transaction fails closed.** Before any write, the four tables it
+changes (`soap_entries`, `soap_revisions`, `score_ledger`, `usermeta`) must
+be InnoDB, the connection must have no open transaction, and `START
+TRANSACTION` must succeed. If any of these fails, nothing is written. Success,
+and a receipt, come only after `COMMIT` succeeds. Possible answers:
+- **503 `not_saved`:** nothing is stored, either because the write never
+  started or because it was rolled back. Safe to retry.
+- **503 `save_uncertain`:** a `COMMIT` or `ROLLBACK` failed, or the server
+  ended the transaction early (as a deadlock does), so the write may or may
+  not be stored. The client reloads the day, or retries with the same request
+  ID, which returns the stored outcome if there is one.
 
 Score awards still rely on the ledger's unique key. Submitting never posts to
 a group.
 
-**The replay record** keeps no reflection text: only a keyed fingerprint of
-the request, the outcome (`passes`, `reasons`, `result`) and the signed
-receipt. It is stored in the database as a per-site user option
-(`jlife_mobile_replay`), written in the same transaction as the save. It keeps
-at most 50 records, and expired records are dropped on the next write. When
-the plugin is removed, the option stays until it is deleted, and it holds no
-text.
+**The replay records.** Each request scope is its own database row: a
+per-site user option named `jlife_mobile_replay_<slot>`. It is written in the
+same transaction as the save, and read straight from the database under that
+day's lock. Writers of different days therefore never read or rewrite each
+other's records.
+
+A record keeps no reflection text. It holds only a keyed fingerprint of the
+request, the outcome (`passes`, `reasons`, `result`) and the signed receipt.
+
+Retention:
+- A record is honoured for one hour and is never deleted before then.
+- Expired rows stay in the database until the participant's next confirmed
+  write that carries a request ID, which deletes them. If that write never
+  comes, they stay until someone deletes them, for example when the plugin is
+  removed. They hold no text.
+- A participant may have at most 200 live records. Past that, a new request
+  ID gets 429 `slow_down` and nothing is written. A live record is never
+  dropped to make room. A write without a request ID still works.
+
+**What a replay returns:**
+- `passes`, `reasons`, `result` and `receipt` exactly as first confirmed.
+  These are a historical record and are never recomputed.
+- `current`: `writing_current`, `score_current` and `current`, with the same
+  meaning as in `receipt-verify`, for that receipt now. A later edit makes
+  `writing_current` false. A moderation or correction makes `score_current`
+  false.
+- `day`: the day as it is now. It is `null` when the request's campaign is no
+  longer the participant's current campaign.
+- `replayed: true`.
+
+The pinned client (`ddc44d3`) sends no request ID, so it never receives a
+replay.
 
 ## What changes on the website
 
 These changes ship with jlife-challenges and jlife-auth, so they matter even
 where this plugin is never installed.
 
-- **Where the API is not open** (the default, and every LATOC site today): the
-  entry guard is off (`jlife_challenges_entry_guard` filter, default false).
-  The SOAP form and autosave take no lock and check no version, and the #436
-  device-copy rule works as before. What still differs:
-  - the form carries a hidden `jl_base` field;
-  - an autosave response includes `version`;
-  - `soap.js` sends `base` and adopts the returned version (asset version 15);
+- **Everywhere, whatever the guard:**
+  - `soap.js` (asset version 15) sends `base` only when the form has a
+    `jl_base` field, and adopts a returned `version` only when one comes back.
+    With the guard off, neither exists, so it sends and does what it did
+    before.
   - jlife-auth has the extra `app_signin` purpose, which nothing on the
     website issues.
-- **Where the API is open:** jlife-mobile turns the guard on.
+  - The cleanup after a failed carried-photo copy deletes the carried draft
+    only while it is still the untouched blank placeholder it made. Writing
+    saved to that row in the meantime is kept, where before it was deleted.
+- **Where the API is not open** (the default, and every LATOC site today), and
+  always for personal writing (campaign 0): the entry guard is off
+  (`jlife_challenges_entry_guard` filter, default false). The form has no
+  `jl_base` field. The autosave reads nothing extra and returns no `version`.
+  No lock is taken, and the #436 device-copy rule works as before.
+- **Where the API is open:** jlife-mobile turns the guard on for that site's
+  campaigns. The guard is decided once per request, and the lock and the
+  checks use that one answer.
   - Every web draft and submit takes the day's lock. If the lock is not free
     within five seconds, or the database refuses it, nothing is written: the
     autosave returns 409 and the form shows a retry error with the typed text
     kept.
+  - Making a carried practice draft on page view takes the same lock. If the
+    lock is busy, the page shows without the carried draft, and the next view
+    tries again.
   - The #436 rule is decided inside the lock.
-  - A page that sends no version (markup or script from before this change)
-    is treated as having seen no saved writing. Before the day has an entry
-    it saves. Once it has one, it writes nothing. The form goes through the
-    existing stale redirect, which shows what is saved and offers "Restore
-    unsaved writing". An old autosave gets 409 and keeps its device copy.
+  - A page that sends no version (markup or script from before the guard was
+    on) may write only while the day has no record at all. Once any record
+    exists, even a blank revision-0 or photo-only draft, it writes nothing. An
+    old autosave gets 409 and keeps its device copy.
+  - A form refused for a stale or missing version shows the posted text on a
+    copy-only page, with a link back to the day. This is the same page the
+    nonce and day recovery already use. It needs no JavaScript or device
+    storage, and nothing is stored on the server.
   - These paths need browser and database evidence on a staging site before
     the API is opened anywhere. That covers cached markup and old scripts, an
     autosave whose response is lost, and `GET_LOCK` on that host's database.
+
+**Pilot preconditions** (to check on the staging host before the API is
+opened):
+- The four write tables are InnoDB. If not, every API write answers
+  `not_saved` and nothing is written.
+- The host's database answers `SELECT @@in_transaction` (MariaDB) or supports
+  the savepoint probe used instead (MySQL). The probe is tested here only on
+  MariaDB.
+- **No persistent object cache for sign-in codes,** or a confirmed policy for
+  one. App code requests and checks are serialized per address. But on a
+  persistent object cache, the website's own issue and claim paths share the
+  code record without that lock: a website claim can delete a replacement
+  issued by the app, and the reverse. Mixed app and website issuing and
+  claiming has not been exercised on such a cache. Website sign-in policy is
+  not changed here.
 
 **Receipt.** Every confirmed write returns a point-in-time receipt with these
 fields:
@@ -168,8 +244,8 @@ translation-ready, with a Vietnamese draft in `languages/`.
 | 401 | `signed_out` |
 | 403 | `https_required`, `setup_required` (writes), `not_enrolled`, `jlife_denied`, `entry_denied` |
 | 409 | `entry_changed` (+`data.day`), `day_changed`, `day_unavailable` (+`data.reason`: `outside_campaign`, `no_reading`, `not_open`), `jlife_campaign_closed`, `request_id_reused`, `busy` (a write or an app code check for the same day or address is in progress) |
-| 429 | `slow_down` |
-| 503 | `not_saved` (the write was undone; retry), `session_unavailable`, `sign_out_failed` |
+| 429 | `slow_down` (sign-in limits, or too many live request IDs) |
+| 503 | `not_saved` (nothing stored; retry), `save_uncertain` (may or may not be stored; reload or retry with the same request ID), `session_unavailable`, `sign_out_failed` |
 
 Every response, success or error, has `Cache-Control: private, no-store`.
 
@@ -235,10 +311,19 @@ They cover:
 - no group state change on any API call, with a control showing the website
   view does release;
 - receipt verification after losing enrollment or setup, and score freshness;
-- replay across closure and midnight, request-ID scope matching the lock,
-  durable storage without text, and expiry;
-- a failed revision-history insert undoing the whole write;
-- unversioned web pages refreshed while the API is open;
+- replay across closure, midnight and a campaign change, request-ID scope
+  matching the lock, durable storage without text, expiry and pruning;
+- what a replay returns after a later edit or a moderation;
+- writers of different days keeping each other's replay records, even with a
+  stale cached copy;
+- more live records than the old cap all honoured, and the live-record limit
+  refusing a new ID without dropping one;
+- a failed revision-history insert, or a failed replay-record insert, undoing
+  the whole write;
+- an unconfirmed commit answered as `save_uncertain`, then resolved by a retry;
+- a receipt's score not current after a zero-point ledger row disappears;
+- unversioned web pages refused once any record exists, blank ones included,
+  and the refused form's text shown back;
 - the #436 rule decided under the lock;
 - app code checks serialized per address;
 - an app code on an object-cache transient store;
@@ -263,8 +348,22 @@ They cover:
 - multisite isolation;
 - Vietnamese coverage.
 
-The website-side guard has its own tests in jlife-challenges
-(`tests/test-entry-lock.php`) and `bin/test/soap-form.test.js`.
+Tests for jlife-challenges' own parts:
+- the website-side guard: `tests/test-entry-lock.php` and
+  `bin/test/soap-form.test.js`;
+- the transaction helper: `tests/test-atomic.php`. It runs on its own
+  autocommit connection and real tables, outside the test framework's
+  transaction, and covers:
+  - a durable commit, seen from another connection;
+  - a known rollback;
+  - a MyISAM, unknown or missing table refused before writing;
+  - an already open transaction refused;
+  - failed `START TRANSACTION`, `COMMIT` and `ROLLBACK`;
+  - a transaction the server ended early;
+  - a throwing writer;
+- carry-forward: `tests/test-carry-forward.php`. A failed photo copy keeps
+  writing and a point saved in the meantime, and the carry waits for the
+  day's lock.
 
 **Test-only time control:** the engine's `jlife_challenges_now` filter, set
 by `Jlife_Challenges_TestCase::set_now()`. Nothing in this plugin moves the
@@ -277,21 +376,24 @@ clock.
 - a real campaign's grace settings;
 - a real browser session of the website's `jl_base` flow and the refresh
   path;
-- `GET_LOCK` and transactions on the production database version and engine;
+- `GET_LOCK` and transactions on the production database version and engine,
+  including the MySQL savepoint probe;
 - truly parallel writers. The tests hold a real lock from a second
-  connection, but do not run two competing requests at once;
-- a real persistent object cache (Redis or Memcached);
+  connection, simulate a stale cached copy, and inject failures. They do not
+  run two competing requests at once;
+- a real persistent object cache (Redis or Memcached), including mixed app
+  and website code issuing and claiming;
 - the native iPhone client itself against this server. Parity is checked as
   PHP fixtures of its decoder.
 
 **Residual risks (owner decisions, not fixed here):**
-- **Website sign-in on a persistent object cache.** This is jlife-auth
-  behaviour shared with the website, from before this change. The cache branch
-  of the code claim deletes by key, and the wrong-guess counter is
-  read-modify-write. App paths are serialized per address (above), but a
-  website code request or check can still interleave with them. A full fix
-  belongs in jlife-auth's issue and claim functions. It changes LATOC
-  sign-in, so it waits for the owner after launch.
+- **Website sign-in on a persistent object cache** (a pilot precondition,
+  above). This is jlife-auth behaviour shared with the website, from before
+  this change. The cache branch of the code claim deletes by key, and the
+  wrong-guess counter is read-modify-write. App paths are serialized per
+  address, but a website code request or check can still interleave with
+  them. A full fix belongs in jlife-auth's issue and claim functions. It
+  changes LATOC sign-in, so it waits for the owner after launch.
 - **One pending code per address.** An app request replaces a pending website
   code, and the reverse. Both share the send budget.
 - **Website writes are not transactional.** Only API writes run in a

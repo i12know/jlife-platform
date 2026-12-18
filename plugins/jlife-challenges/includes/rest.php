@@ -288,21 +288,41 @@ function jlife_challenges_rest_save_draft( WP_REST_Request $request ) {
 	$user_id = get_current_user_id();
 	$cid     = (int) $request['campaign_id'];
 	$day_key = (string) $request['day_key'];
-	$base    = isset( $request['base'] ) && is_string( $request['base'] ) ? $request['base'] : null;
 	$fresh   = (bool) $request['fresh'];
-	// The database wins (#436): writing made without sight of the saved record ("fresh") never replaces it. When the
-	// entry guard is on (entry-lock.php), an older or missing saved version ("base") is refused too, under the day's
-	// lock. Refused: nothing is written. With the guard off this behaves exactly as before.
+	$ticks   = isset( $request['share_groups'] ) ? (array) $request['share_groups'] : null;
+	$guard   = jlife_challenges_entry_guard_on( $cid ); // Decided once: the lock and the checks below use the same answer.
+	if ( ! $guard ) {
+		// Exactly as before the entry guard: the database wins (#436), and no version is read or returned.
+		if ( $fresh && jlife_challenges_find_entry( $user_id, $cid, $day_key ) ) {
+			return new WP_Error( 'jlife_device_copy_stale', __( 'This reflection was not saved', 'jlife-challenges' ), array( 'status' => 409 ) );
+		}
+		$id = jlife_challenges_save_draft( $user_id, $cid, $day_key, $text, $ticks );
+		if ( is_wp_error( $id ) ) {
+			$id->add_data( array( 'status' => 'jlife_denied' === $id->get_error_code() ? 403 : 400 ) );
+			return $id;
+		}
+		return new WP_REST_Response(
+			array(
+				'saved'    => true,
+				'entry_id' => $id,
+			),
+			200
+		);
+	}
+	// The entry guard is on (entry-lock.php): the #436 rule and the saved-version check ("base"), under the day's
+	// lock. Refused: nothing is written. The response carries the new version for the page to adopt.
+	$base  = isset( $request['base'] ) && is_string( $request['base'] ) ? $request['base'] : null;
 	$saved = jlife_challenges_with_entry_guard(
+		true,
 		$user_id,
 		$cid,
 		$day_key,
-		static function () use ( $user_id, $cid, $day_key, $text, $request, $base, $fresh ) {
-			$allowed = jlife_challenges_web_write_allowed( $user_id, $cid, $day_key, $base, $fresh );
+		static function () use ( $user_id, $cid, $day_key, $text, $ticks, $base, $fresh ) {
+			$allowed = jlife_challenges_web_write_allowed( true, $user_id, $cid, $day_key, $base, $fresh );
 			if ( true !== $allowed ) {
 				return $allowed;
 			}
-			$id = jlife_challenges_save_draft( $user_id, $cid, $day_key, $text, isset( $request['share_groups'] ) ? (array) $request['share_groups'] : null );
+			$id = jlife_challenges_save_draft( $user_id, $cid, $day_key, $text, $ticks );
 			if ( is_wp_error( $id ) ) {
 				return $id;
 			}

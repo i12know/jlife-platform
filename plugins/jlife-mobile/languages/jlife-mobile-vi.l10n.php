@@ -39,6 +39,7 @@ return array(
 		'This request was already used for different writing.' => 'Yêu cầu này đã được dùng cho một bài viết khác.',
 		'Too many attempts. Try again in a few minutes.' => 'Bạn đã thử quá nhiều lần. Vui lòng thử lại sau vài phút.',
 		'Your reflection was not saved. Please try again.' => 'Bài suy ngẫm của bạn chưa được lưu. Vui lòng thử lại.',
+		'We could not confirm whether your reflection was saved. Reload this day before trying again.' => 'Chúng tôi chưa xác nhận được bài suy ngẫm của bạn đã được lưu hay chưa. Vui lòng tải lại ngày này trước khi thử lại.',
 		'Another sign-in for this address is in progress. Please try again.' => 'Địa chỉ này đang được đăng nhập ở một nơi khác. Vui lòng thử lại.',
 	),
 );
