@@ -116,6 +116,13 @@ and a receipt, come only after `COMMIT` succeeds. Possible answers:
   not be stored. The client reloads the day, or retries with the same request
   ID, which returns the stored outcome if there is one.
 
+The write stops at the first failed statement. Once any statement inside the
+transaction reports an error (a write or a read), every later statement of
+that write is replaced with a no-op, so nothing can autocommit after a
+server-side abort. On that error path the wrapper checks again that the
+transaction is still open before it rolls back. If it cannot establish that
+the rollback happened, the answer is `save_uncertain`, never `not_saved`.
+
 Score awards still rely on the ledger's unique key. Submitting never posts to
 a group.
 
@@ -134,9 +141,16 @@ Retention:
   write that carries a request ID, which deletes them. If that write never
   comes, they stay until someone deletes them, for example when the plugin is
   removed. They hold no text.
-- A participant may have at most 200 live records. Past that, a new request
-  ID gets 429 `slow_down` and nothing is written. A live record is never
-  dropped to make room. A write without a request ID still works.
+- A participant may have at most 200 live records on a site. Past that, a
+  new request ID gets 429 `slow_down` and nothing is written. A live record is
+  never dropped to make room. A write without a request ID still works.
+- The limit is per participant, so a write with a request ID also holds that
+  participant's replay lock, taken after the day's lock (always in that
+  order), from the lookup and count through the commit. Two writes for
+  different days cannot both take the last place; the second waits, then
+  either gets 429 or 409 `busy`.
+- A replay lookup or count that fails is not read as "no record": the write
+  answers 503 `not_saved` and nothing is written.
 
 **What a replay returns:**
 - `passes`, `reasons`, `result` and `receipt` exactly as first confirmed.
@@ -199,11 +213,16 @@ where this plugin is never installed.
 opened):
 - The four write tables are InnoDB. If not, every API write answers
   `not_saved` and nothing is written.
-- The host's database answers `SELECT @@in_transaction` (MariaDB) or supports
-  the savepoint probe used instead (MySQL). The probe is tested here only on
-  MariaDB.
+- **MariaDB is the verified backend.** Transaction state is read with
+  `SELECT @@in_transaction`, which MariaDB has (verified on 12.3.4). MySQL
+  lacks it, so a savepoint probe is used instead. That probe is not verified
+  here: a failed `SAVEPOINT` now reads as "unknown", and every API write then
+  answers `not_saved` or `save_uncertain`. Limit the pilot to a MariaDB host,
+  or verify the probe on the host's MySQL version first.
 - **No persistent object cache for sign-in codes,** or a confirmed policy for
-  one. App code requests and checks are serialized per address. But on a
+  one. The supported pilot configuration has none, and local evidence covers
+  only that configuration: app and website code requests sharing one send
+  limit, a newer request replacing the other's code, and ten-minute expiry. App code requests and checks are serialized per address. But on a
   persistent object cache, the website's own issue and claim paths share the
   code record without that lock: a website claim can delete a replacement
   issued by the app, and the reverse. Mixed app and website issuing and
@@ -321,6 +340,15 @@ They cover:
 - a failed revision-history insert, or a failed replay-record insert, undoing
   the whole write;
 - an unconfirmed commit answered as `save_uncertain`, then resolved by a retry;
+- the participant replay lock held by another connection (409 `busy`, nothing
+  written), and a failed replay lookup or count (`not_saved`, nothing
+  written);
+- a cross-account write: another participant's version, entry ID or user ID
+  in the body changes nothing of theirs, and an outsider's token writes
+  nothing;
+- the app code email's HTML and plain-text parts, in English and Vietnamese;
+- an app code past its ten minutes refused end to end;
+- app and website code requests sharing one send limit;
 - a receipt's score not current after a zero-point ledger row disappears;
 - unversioned web pages refused once any record exists, blank ones included,
   and the refused form's text shown back;
@@ -360,6 +388,9 @@ Tests for jlife-challenges' own parts:
   - an already open transaction refused;
   - failed `START TRANSACTION`, `COMMIT` and `ROLLBACK`;
   - a transaction the server ended early;
+  - statements after a server abort stopped, with the outcome unknown;
+  - a failed read inside the transaction rolling back;
+  - a writer error after an abort reported as unknown, not as a rollback;
   - a throwing writer;
 - carry-forward: `tests/test-carry-forward.php`. A failed photo copy keeps
   writing and a point saved in the meantime, and the carry waits for the
@@ -378,13 +409,37 @@ clock.
   path;
 - `GET_LOCK` and transactions on the production database version and engine,
   including the MySQL savepoint probe;
-- truly parallel writers. The tests hold a real lock from a second
-  connection, simulate a stale cached copy, and inject failures. They do not
-  run two competing requests at once;
+- truly parallel writers in PHPUnit. The unit tests hold a real lock from a
+  second connection, simulate a stale cached copy, and inject failures.
+  Parallel requests were run separately on a local wp-env (see "Local
+  overlap evidence");
 - a real persistent object cache (Redis or Memcached), including mixed app
   and website code issuing and claiming;
 - the native iPhone client itself against this server. Parity is checked as
   PHP fixtures of its decoder.
+
+**Local overlap evidence.** `tests/overlap/` holds the scripts that produced
+it; PHPUnit does not load them. They refuse to run unless the environment is
+`local` and the API gate is open. Run 2026-12-18 on a loopback wp-env
+(MariaDB 12.3.4), with synthetic `@example.test` participants:
+- `setup.php`: a campaign, a group, participants, native sessions and website
+  cookies.
+- `run.py same-day`: a native submit and a website form submit for the same
+  participant and day, released together. 10 of 10 rounds overlapped by about
+  2.2 s, and each had exactly one accepted version (9 native, 1 web). The
+  refused native writer got 409 `entry_changed` with the stored day. The
+  refused web writer got the recovery page with its own text, read-only. Each
+  participant had one revision and one award. Group shares, members,
+  encouragements, replies and the audit log were unchanged.
+- `run.py cap-pair`: one participant at 199 live replay records, with two
+  submits for different days released together. In 6 of 6 rounds exactly one
+  was admitted and the other got 429, leaving 200 records.
+- `abort.php`: a native submit through the real REST route. When the
+  transaction was rolled back mid-write with an error, the answer was 503
+  `save_uncertain`. When the replay read-back failed, the answer was 503
+  `not_saved`. In both cases a fresh connection found no entry, revision,
+  award or replay record.
+- `check.php`: reads the stored state from a fresh connection.
 
 **Residual risks (owner decisions, not fixed here):**
 - **Website sign-in on a persistent object cache** (a pilot precondition,

@@ -386,4 +386,50 @@ class Test_Mobile_Replay extends Jlife_Mobile_TestCase {
 		$this->assertStringContainsString( '(first)', $entry['body'] );
 		$this->assertSame( $first['day']['version'], jlife_challenges_entry_version( $entry ) );
 	}
+
+	/**
+	 * The live-record limit is per participant, so a write with a request ID holds the participant's replay lock:
+	 * while another write of any day holds it, the write waits and then answers busy, writing nothing. A write without
+	 * a request ID does not need it.
+	 */
+	public function test_request_id_writes_take_the_participant_lock() {
+		global $wpdb;
+		$a     = $this->sign_in( 'a' );
+		$day   = $this->api( 'GET', 'today', array(), $a )->get_data();
+		$other = new wpdb( DB_USER, DB_PASSWORD, DB_NAME, DB_HOST );
+		$name  = 'jlife_r_' . substr( hash( 'sha256', $wpdb->prefix . '|replay|' . $this->u['a'] ), 0, 40 );
+		$this->assertSame( '1', (string) $other->get_var( $other->prepare( 'SELECT GET_LOCK(%s, 0)', $name ) ) ); // phpcs:ignore WordPress.DB
+		try {
+			$r = $this->write( 'draft', $a, $day, 'With an ID.', array( 'request_id' => self::RID ) );
+			$this->assertSame( 409, $r->get_status() );
+			$this->assertSame( 'busy', $r->get_data()['code'] );
+			$this->assertNull( jlife_challenges_find_entry( $this->u['a'], $this->campaign, 'd001' ) );
+			$this->assertSame( 200, $this->write( 'draft', $a, $day, 'Without an ID.' )->get_status() );
+		} finally {
+			$other->close();
+		}
+	}
+
+	/**
+	 * A replay lookup or count that fails is not "none": nothing is written and the answer is not_saved.
+	 */
+	public function test_unreadable_replay_storage_writes_nothing() {
+		global $wpdb;
+		$a   = $this->sign_in( 'a' );
+		$day = $this->api( 'GET', 'today', array(), $a )->get_data();
+		foreach ( array( 'ORDER BY umeta_id DESC LIMIT 1', 'meta_key LIKE' ) as $marker ) {
+			$break  = static function ( $query ) use ( $marker, $wpdb ) {
+				return false !== strpos( $query, $wpdb->usermeta ) && false !== strpos( $query, $marker ) ? 'SELECT * FROM jlife_no_such_table' : $query;
+			};
+			$errors = $wpdb->suppress_errors( true );
+			add_filter( 'query', $break );
+			$r = $this->write( 'submit', $a, $day, $this->soap(), array( 'request_id' => self::RID ) );
+			remove_filter( 'query', $break );
+			$wpdb->suppress_errors( $errors );
+			$this->assertSame( 503, $r->get_status(), $marker );
+			$this->assertSame( 'not_saved', $r->get_data()['code'], $marker );
+			$this->assertNull( jlife_challenges_find_entry( $this->u['a'], $this->campaign, 'd001' ), $marker );
+			$this->assertSame( 0, $this->rows( 'score_ledger', $this->u['a'] ), $marker );
+		}
+	}
 }

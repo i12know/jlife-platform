@@ -297,4 +297,70 @@ class Test_Mobile_Session extends Jlife_Mobile_TestCase {
 			wp_using_ext_object_cache( $was );
 		}
 	}
+
+	/**
+	 * The app code email has an HTML part and a plain-text part, both with the code, in English and in Vietnamese.
+	 */
+	public function test_app_code_mail_parts_in_english_and_vietnamese() {
+		foreach ( array(
+			'en' => array( '', 'Enter this code in', 'lang="en"' ),
+			'vi' => array( 'vi', 'Nhập mã này trong', 'lang="vi"' ),
+		) as $lang => $want ) {
+			update_user_meta( $this->u['a'], 'locale', $want[0] );
+			reset_phpmailer_instance();
+			$this->assertSame( 200, $this->api( 'POST', 'request-code', array( 'email' => 'mobile-a@example.test' ) )->get_status() );
+			$mailer = tests_retrieve_phpmailer_instance();
+			$html   = $mailer->mock_sent[0]['body'];
+			$text   = (string) $mailer->AltBody; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- PHPMailer's property.
+			$code   = $this->last_code();
+			$this->assertStringContainsString( '<html', $html, $lang . ': an HTML part' );
+			$this->assertNotSame( '', $text, $lang . ': a plain-text part' );
+			$this->assertStringContainsString( $want[2], $html, $lang );
+			foreach ( array( $html, $text ) as $part ) {
+				$this->assertStringContainsString( $code, $part, $lang );
+				$this->assertStringContainsString( $want[1], $part, $lang );
+				$this->assertStringNotContainsString( 'http', $part, $lang . ': code only, no link' );
+			}
+			$this->assertStringNotContainsString( '<', $text, $lang . ': the text part is plain' );
+		}
+	}
+
+	/**
+	 * End to end: an app code past its ten minutes is refused by verify-code and gives no session.
+	 */
+	public function test_app_code_expiry_end_to_end() {
+		$this->assertSame( 200, $this->api( 'POST', 'request-code', array( 'email' => 'mobile-a@example.test' ) )->get_status() );
+		$code             = $this->last_code();
+		$key              = jlife_auth_code_key( 'mobile-a@example.test' );
+		$state            = get_transient( $key );
+		$state['expires'] = time() - 1;
+		set_transient( $key, $state, 60 );
+		$r = $this->api(
+			'POST',
+			'verify-code',
+			array(
+				'email' => 'mobile-a@example.test',
+				'code'  => $code,
+			)
+		);
+		$this->assertSame( 400, $r->get_status() );
+		$this->assertSame( 'invalid_code', $r->get_data()['code'] );
+		$this->assertArrayNotHasKey( 'token', (array) $r->get_data() );
+		$this->assertSame( 600, JLIFE_AUTH_CODE_TTL, 'ten minutes' );
+	}
+
+	/**
+	 * Website and app code requests for one address share one send limit, in either order.
+	 */
+	public function test_app_and_website_requests_share_the_send_limit() {
+		$this->assertTrue( jlife_auth_request_code( 'mobile-a@example.test', 'signin' ) );
+		$this->assertSame( 200, $this->api( 'POST', 'request-code', array( 'email' => 'mobile-a@example.test' ) )->get_status() );
+		$this->assertTrue( jlife_auth_request_code( 'mobile-a@example.test', 'signin' ) );
+		$this->assertCount( 3, $this->sent() );
+		$app = $this->api( 'POST', 'request-code', array( 'email' => 'mobile-a@example.test' ) );
+		$this->assertSame( 429, $app->get_status() );
+		$this->assertSame( 'slow_down', $app->get_data()['code'] );
+		$this->assertSame( 'jlife_auth_slow_down', jlife_auth_request_code( 'mobile-a@example.test', 'signin' )->get_error_code() );
+		$this->assertCount( 3, $this->sent(), 'nothing more is sent' );
+	}
 }

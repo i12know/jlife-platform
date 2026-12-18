@@ -59,7 +59,9 @@ save a private draft, submit, verify a receipt) and their **own** score.
     next confirmed write with a request ID deletes them. If none comes, they
     stay until deleted, for example when the plugin is removed. A live record
     is never deleted early.
-  - **Limit:** at most 200 live records per participant per site.
+  - **Limit:** at most 200 live records per participant per site, enforced
+    under a per-participant replay lock. A failed lookup or count writes
+    nothing.
 
   A receipt holds no text either. The participant's subject in it is a
   site-scoped hash, never the user ID.

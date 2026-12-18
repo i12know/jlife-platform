@@ -193,15 +193,19 @@ function jlife_challenges_in_transaction() {
 	global $wpdb;
 	$errors = $wpdb->suppress_errors( true );
 	// phpcs:disable WordPress.DB.DirectDatabaseQuery -- transaction state has no WordPress API.
-	$flag = $wpdb->get_var( 'SELECT @@in_transaction' ); // MariaDB.
+	$flag = $wpdb->get_var( 'SELECT @@in_transaction' ); // MariaDB: the verified backend.
 	if ( null === $flag ) {
-		// Elsewhere: a savepoint outside a transaction is gone when its statement ends.
-		$wpdb->query( 'SAVEPOINT jlife_probe' );
-		$open = false !== $wpdb->query( 'ROLLBACK TO SAVEPOINT jlife_probe' );
-		if ( $open ) {
-			$wpdb->query( 'RELEASE SAVEPOINT jlife_probe' );
+		// Elsewhere (MySQL, not verified here): a savepoint outside a transaction is gone when its statement ends.
+		// Only a savepoint that was made and then could not be found means "no transaction"; a failed SAVEPOINT
+		// tells nothing.
+		$flag = null;
+		if ( false !== $wpdb->query( 'SAVEPOINT jlife_probe' ) ) {
+			$open = false !== $wpdb->query( 'ROLLBACK TO SAVEPOINT jlife_probe' );
+			if ( $open ) {
+				$wpdb->query( 'RELEASE SAVEPOINT jlife_probe' );
+			}
+			$flag = $open ? '1' : ( false !== strpos( (string) $wpdb->last_error, 'jlife_probe' ) ? '0' : null );
 		}
-		$flag = $open ? '1' : '0';
 	}
 	// phpcs:enable WordPress.DB.DirectDatabaseQuery
 	$wpdb->suppress_errors( $errors );
@@ -215,13 +219,24 @@ function jlife_challenges_in_transaction() {
  * It fails closed. Before $write runs, the connection must have no open
  * transaction, every table in $tables must be InnoDB, and START TRANSACTION
  * must succeed; otherwise $write never runs. Success is returned only after
- * COMMIT succeeds. Every failure is a WP_Error `jlife_db` whose
- * `data.outcome` says what is known:
+ * COMMIT succeeds.
+ *
+ * While $write runs, the first database statement that fails stops it: every
+ * later statement on this connection is replaced by one that changes nothing
+ * (code that ignores a failed result can no longer write, so nothing can be
+ * stored on its own after the server ended the transaction). The write then
+ * counts as failed whatever $write returns.
+ *
+ * On any failure the transaction must still be open before it is rolled back.
+ * Every failure is a WP_Error `jlife_db` whose `data.outcome` says what is
+ * known:
  * - `not_started`: nothing was written;
- * - `rolled_back`: what $write wrote was undone;
- * - `unknown`: a COMMIT or ROLLBACK failed, so the changes may or may not be
- *   stored. Read the data again before anything else.
- * A WP_Error from $write is returned as it is when the rollback succeeds.
+ * - `rolled_back`: the transaction was still open and ROLLBACK succeeded;
+ * - `unknown`: the transaction had already ended, or ROLLBACK or COMMIT
+ *   failed, so changes may or may not be stored. Read the data again before
+ *   anything else.
+ * A WP_Error from $write is returned as it is when the rollback is known to
+ * have happened.
  *
  * Tests run inside a transaction the test framework opens (autocommit off).
  * Only where the `jlife_challenges_atomic_nested` filter allows it does this
@@ -262,22 +277,40 @@ function jlife_challenges_atomic( callable $write, array $tables ) {
 	if ( false === $wpdb->query( $sql['begin'] ) ) {
 		return $fail( 'not_started' );
 	}
-	$undo = static function () use ( $wpdb, $sql ) {
+	$undo = static function () use ( $wpdb, $sql, $nested ) {
+		if ( ! $nested && true !== jlife_challenges_in_transaction() ) {
+			return false; // Nothing open to roll back: what was written may already be stored.
+		}
 		return false !== $wpdb->query( $sql['undo'] );
 	};
+	// Stop at the first failed statement. A filter runs before each statement, while $wpdb->last_error still
+	// describes the one before it.
+	$failed  = false;
+	$barrier = static function ( $query ) use ( $wpdb, &$failed ) {
+		if ( ! $failed && '' !== (string) $wpdb->last_error ) {
+			$failed = true;
+		}
+		return $failed ? 'SELECT 0 FROM DUAL WHERE 1 = 0' : $query;
+	};
+	add_filter( 'query', $barrier, PHP_INT_MAX );
 	try {
 		$out = $write();
 	} catch ( Throwable $e ) {
+		remove_filter( 'query', $barrier, PHP_INT_MAX );
 		$undo();
 		throw $e;
 	}
-	if ( is_wp_error( $out ) ) {
-		return $undo() ? $out : $fail( 'unknown' );
+	remove_filter( 'query', $barrier, PHP_INT_MAX );
+	$failed = $failed || '' !== (string) $wpdb->last_error;
+	if ( $failed || is_wp_error( $out ) ) {
+		if ( ! $undo() ) {
+			return $fail( 'unknown' );
+		}
+		return is_wp_error( $out ) ? $out : $fail( 'rolled_back' );
 	}
 	if ( ! $nested && true !== jlife_challenges_in_transaction() ) {
 		// The server ended the transaction early (a deadlock or lock timeout rolls it back), so later statements
 		// may have been stored one by one. Nothing can be confirmed.
-		$undo();
 		return $fail( 'unknown' );
 	}
 	if ( false === $wpdb->query( $sql['commit'] ) ) {

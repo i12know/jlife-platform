@@ -185,4 +185,49 @@ class Test_Mobile_Isolation extends Jlife_Mobile_TestCase {
 		$this->assertFalse( $v['score_current'] );
 		$this->assertFalse( $v['current'] );
 	}
+
+	/**
+	 * A participant's token writes only their own entry. Naming another participant's day, campaign or account in the
+	 * body changes nothing of theirs; a token of someone not enrolled writes nothing at all.
+	 */
+	public function test_cross_account_writes_are_denied() {
+		$b     = $this->sign_in( 'b' );
+		$bday  = $this->api( 'GET', 'today', array(), $b )->get_data();
+		$bw     = $this->write( 'submit', $b, $bday, $this->soap( 'b own' ) );
+		$this->assertSame( 200, $bw->get_status() );
+		$bday   = $bw->get_data()['day']; // B's day as saved: B's version.
+		$before = jlife_challenges_find_entry( $this->u['b'], $this->campaign, 'd001' );
+
+		$a = $this->sign_in( 'a' );
+		$w = $this->write(
+			'submit',
+			$a,
+			$bday, // B's day payload: B's version, the same campaign and day.
+			$this->soap( 'a into b' ),
+			array(
+				'user_id'  => $this->u['b'],
+				'author'   => $this->u['b'],
+				'entry_id' => (int) $before['id'],
+			)
+		);
+		$this->assertSame( 409, $w->get_status(), 'B\'s version is not A\'s' );
+		$this->assertSame( 'entry_changed', $w->get_data()['code'] );
+		$this->assertSame( '', $w->get_data()['data']['day']['reflection'], 'A sees only A\'s own (empty) day' );
+		$after = jlife_challenges_find_entry( $this->u['b'], $this->campaign, 'd001' );
+		$this->assertSame( $before, $after, 'B\'s entry is untouched' );
+		$this->assertSame( 1, $this->rows( 'score_ledger', $this->u['b'] ) );
+		$this->assertSame( 1, $this->revisions( (int) $before['id'] ) );
+
+		$own = $this->write( 'submit', $a, $this->api( 'GET', 'today', array(), $a )->get_data(), $this->soap( 'a own' ), array( 'user_id' => $this->u['b'] ) );
+		$this->assertSame( 200, $own->get_status() );
+		$this->assertStringContainsString( '(a own)', jlife_challenges_find_entry( $this->u['a'], $this->campaign, 'd001' )['body'] );
+		$this->assertSame( $before, jlife_challenges_find_entry( $this->u['b'], $this->campaign, 'd001' ) );
+
+		$o = $this->sign_in( 'outsider' );
+		$x = $this->write( 'submit', $o, $bday, $this->soap( 'outsider' ), array( 'user_id' => $this->u['b'] ) );
+		$this->assertSame( 403, $x->get_status() );
+		$this->assertSame( 'not_enrolled', $x->get_data()['code'] );
+		$this->assertSame( $before, jlife_challenges_find_entry( $this->u['b'], $this->campaign, 'd001' ) );
+		$this->assertSame( 0, $this->rows( 'soap_entries', $this->u['outsider'] ) );
+	}
 }

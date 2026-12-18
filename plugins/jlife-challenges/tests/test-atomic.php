@@ -266,4 +266,64 @@ class Test_Atomic extends Jlife_Challenges_TestCase {
 		}
 		$this->assertSame( 0, $this->stored() );
 	}
+
+	/**
+	 * The server ends the transaction with an error, as a deadlock does, and the writer ignores that and goes on.
+	 * Its later statements are stopped, so nothing is stored on its own, and the outcome is unknown because no
+	 * rollback could be established.
+	 */
+	public function test_statements_after_an_abort_are_stopped() {
+		$table = $this->t['innodb'];
+		$conn  = $this->conn;
+		$out   = jlife_challenges_atomic(
+			static function () use ( $table, $conn ) {
+				$conn->query( "INSERT INTO {$table} (id) VALUES (1)" );
+				$conn->query( 'ROLLBACK' ); // The server's own rollback ...
+				$conn->query( 'SELECT * FROM jlife_no_such_table' ); // ... reported as an error on the statement.
+				$conn->query( "INSERT INTO {$table} (id) VALUES (2)" ); // Result ignored, as the website submit does.
+				$conn->query( "INSERT INTO {$table} (id) VALUES (3)" );
+				return 'ok';
+			},
+			array( $table )
+		);
+		$this->assertSame( 'unknown', $out->get_error_data()['outcome'] );
+		$this->assertSame( 0, $this->stored(), 'nothing after the abort was stored' );
+	}
+
+	/**
+	 * A failed read inside the transaction (a read-back error) fails the write even if the writer reports success;
+	 * with the transaction still open, the rollback is established.
+	 */
+	public function test_a_failed_read_rolls_back() {
+		$table = $this->t['innodb'];
+		$conn  = $this->conn;
+		$out   = jlife_challenges_atomic(
+			static function () use ( $table, $conn ) {
+				$conn->query( "INSERT INTO {$table} (id) VALUES (1)" );
+				$conn->get_var( 'SELECT body FROM jlife_no_such_table' );
+				return 'ok';
+			},
+			array( $table )
+		);
+		$this->assertSame( 'rolled_back', $out->get_error_data()['outcome'] );
+		$this->assertSame( 0, $this->stored() );
+	}
+
+	/**
+	 * A writer error after the server ended the transaction is not reported as a rollback.
+	 */
+	public function test_a_writer_error_after_an_abort_is_uncertain() {
+		$table = $this->t['innodb'];
+		$conn  = $this->conn;
+		$out   = jlife_challenges_atomic(
+			static function () use ( $table, $conn ) {
+				$conn->query( "INSERT INTO {$table} (id) VALUES (1)" );
+				$conn->query( 'ROLLBACK' );
+				return new WP_Error( 'not_saved', 'x' );
+			},
+			array( $table )
+		);
+		$this->assertSame( 'jlife_db', $out->get_error_code() );
+		$this->assertSame( 'unknown', $out->get_error_data()['outcome'] );
+	}
 }
