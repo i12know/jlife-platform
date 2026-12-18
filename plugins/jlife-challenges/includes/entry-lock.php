@@ -274,14 +274,13 @@ function jlife_challenges_atomic( callable $write, array $tables ) {
 			'undo'   => 'ROLLBACK',
 			'commit' => 'COMMIT',
 		);
-	if ( false === $wpdb->query( $sql['begin'] ) ) {
-		return $fail( 'not_started' );
-	}
 	// The connection that holds the transaction and the caller's named locks. If it is lost ("server has gone
 	// away"), wpdb reconnects and re-runs the statement on a new connection with no transaction and no locks, where
-	// it would be stored on its own. A reconnect while this runs makes the new session read-only, so that re-run
-	// fails, and the outcome is unknown.
+	// it would be stored on its own. From before START to after COMMIT, a reconnect makes the new session read-only,
+	// so that re-run fails, and the outcome is unknown. wpdb runs that hook only when the session has an sql_mode,
+	// so without one, or without a connection ID, nothing is written.
 	$thread      = (string) $wpdb->get_var( 'SELECT CONNECTION_ID()' );
+	$modes       = (string) $wpdb->get_var( 'SELECT @@SESSION.sql_mode' );
 	$reconnected = false;
 	$fence       = static function ( $modes ) use ( $wpdb, &$reconnected ) {
 		$reconnected = true;
@@ -290,14 +289,22 @@ function jlife_challenges_atomic( callable $write, array $tables ) {
 		}
 		return $modes;
 	};
-	$lost        = static function () use ( $wpdb, &$reconnected, $thread ) {
+	$lost        = static function () use ( $wpdb, &$reconnected, $thread, $fence ) {
+		remove_filter( 'incompatible_sql_modes', $fence, PHP_INT_MAX );
 		if ( $reconnected ) {
 			$wpdb->query( 'SET SESSION TRANSACTION READ WRITE' );
 			return true;
 		}
-		return '' === $thread || (string) $wpdb->get_var( 'SELECT CONNECTION_ID()' ) !== $thread;
+		return (string) $wpdb->get_var( 'SELECT CONNECTION_ID()' ) !== $thread;
 	};
+	if ( '' === $thread || '' === $modes ) {
+		return $fail( 'not_started' );
+	}
 	add_filter( 'incompatible_sql_modes', $fence, PHP_INT_MAX );
+	if ( false === $wpdb->query( $sql['begin'] ) ) {
+		remove_filter( 'incompatible_sql_modes', $fence, PHP_INT_MAX );
+		return $fail( 'not_started' );
+	}
 	$undo = static function () use ( $wpdb, $sql, $nested ) {
 		if ( ! $nested && true !== jlife_challenges_in_transaction() ) {
 			return false; // Nothing open to roll back: what was written may already be stored.
@@ -322,26 +329,29 @@ function jlife_challenges_atomic( callable $write, array $tables ) {
 		$out   = null;
 	}
 	remove_filter( 'query', $barrier, PHP_INT_MAX );
-	remove_filter( 'incompatible_sql_modes', $fence, PHP_INT_MAX );
-	$failed = $failed || '' !== (string) $wpdb->last_error; // Before $lost() runs a statement of its own.
-	if ( $lost() ) {
+	$failed = $failed || '' !== (string) $wpdb->last_error;
+	if ( $reconnected ) {
+		$lost();
 		return $fail( 'unknown' ); // The connection that held the transaction and the locks is gone.
 	}
-	if ( $threw ) {
-		return $fail( $undo() ? 'rolled_back' : 'unknown' );
-	}
-	if ( $failed || is_wp_error( $out ) ) {
-		if ( ! $undo() ) {
+	if ( $threw || $failed || is_wp_error( $out ) ) {
+		$undone = $undo();
+		if ( $lost() || ! $undone ) {
 			return $fail( 'unknown' );
 		}
-		return is_wp_error( $out ) ? $out : $fail( 'rolled_back' );
+		return is_wp_error( $out ) ? $out : $fail( 'rolled_back' ); // After a throw, $out is null.
 	}
 	if ( ! $nested && true !== jlife_challenges_in_transaction() ) {
-		// The server ended the transaction early (a deadlock or lock timeout rolls it back), so later statements
-		// may have been stored one by one. Nothing can be confirmed.
+		// The server ended the transaction early (a deadlock or lock timeout rolls it back), or the connection was
+		// replaced, so later statements may have been stored one by one. Nothing can be confirmed.
+		$lost();
 		return $fail( 'unknown' );
 	}
-	if ( false === $wpdb->query( $sql['commit'] ) ) {
+	$committed = false !== $wpdb->query( $sql['commit'] );
+	if ( $lost() ) {
+		return $fail( 'unknown' ); // COMMIT ran on a replacement connection: the changes went with the old one.
+	}
+	if ( ! $committed ) {
 		$undo();
 		return $fail( 'unknown' ); // A failed COMMIT does not say whether the changes were stored.
 	}

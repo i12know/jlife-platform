@@ -38,7 +38,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-OPENER = urllib.request.build_opener(NoRedirect)
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)  # No proxy discovery.
 
 
 def http(method, url, headers=None, body=None):

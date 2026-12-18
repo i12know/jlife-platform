@@ -125,9 +125,11 @@ the rollback happened, the answer is `save_uncertain`, never `not_saved`.
 
 If the connection holding the transaction and the named locks is lost
 ("server has gone away"), wpdb reconnects and re-runs the statement on a new
-connection. While a write runs, a reconnect makes that new session read-only,
-so the re-run fails instead of being stored on its own. The connection ID is
-also compared before and after. Either sign answers `save_uncertain`. A writer
+connection. From before `START TRANSACTION` to after `COMMIT`, a reconnect
+makes that new session read-only, so the re-run fails instead of being stored
+on its own. The connection ID is also compared before the write and after
+`COMMIT`. If the session has no `sql_mode` (wpdb then skips that hook) or no
+connection ID can be read, nothing is written (`not_saved`). Either sign answers `save_uncertain`. A writer
 that throws is rolled back and answered with that outcome; the exception is
 not passed on.
 

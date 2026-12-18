@@ -308,6 +308,57 @@ class Test_Atomic extends Jlife_Challenges_TestCase {
 	}
 
 	/**
+	 * The connection is lost at COMMIT: wpdb reconnects and re-runs COMMIT on a new connection, where it succeeds with
+	 * nothing to commit. That is never a success.
+	 */
+	public function test_a_reconnect_at_commit_is_uncertain() {
+		$table  = $this->t['innodb'];
+		$conn   = $this->conn;
+		$check  = $this->check;
+		$kill   = static function ( $query ) use ( $conn, $check ) {
+			if ( 'COMMIT' === trim( $query ) ) {
+				$check->query( 'KILL ' . (int) mysqli_thread_id( $conn->dbh ) ); // phpcs:ignore WordPress.DB.RestrictedFunctions -- the id without a query of its own.
+			}
+			return $query;
+		};
+		$errors = $conn->suppress_errors( true );
+		add_filter( 'query', $kill );
+		$out = jlife_challenges_atomic(
+			static function () use ( $table, $conn ) {
+				$conn->query( "INSERT INTO {$table} (id) VALUES (1)" );
+				return 'ok';
+			},
+			array( $table )
+		);
+		remove_filter( 'query', $kill );
+		$conn->suppress_errors( $errors );
+		$this->assertWPError( $out );
+		$this->assertSame( 'unknown', $out->get_error_data()['outcome'] );
+		$this->assertSame( 0, $this->stored() );
+	}
+
+	/**
+	 * Without an sql_mode, wpdb would skip the hook that fences a reconnect, so nothing is written.
+	 */
+	public function test_no_fence_means_no_write() {
+		$table = $this->t['innodb'];
+		$conn  = $this->conn;
+		$mode  = $conn->get_var( 'SELECT @@SESSION.sql_mode' );
+		$conn->query( "SET SESSION sql_mode = ''" );
+		$ran = false;
+		$out = jlife_challenges_atomic(
+			static function () use ( &$ran ) {
+				$ran = true;
+				return 'ok';
+			},
+			array( $table )
+		);
+		$conn->query( $conn->prepare( 'SET SESSION sql_mode = %s', $mode ) );
+		$this->assertSame( 'not_started', $out->get_error_data()['outcome'] );
+		$this->assertFalse( $ran );
+	}
+
+	/**
 	 * The server ends the transaction with an error, as a deadlock does, and the writer ignores that and goes on.
 	 * Its later statements are stopped, so nothing is stored on its own, and the outcome is unknown because no
 	 * rollback could be established.
