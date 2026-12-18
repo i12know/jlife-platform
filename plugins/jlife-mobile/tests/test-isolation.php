@@ -1,0 +1,160 @@
+<?php
+/**
+ * S5 for the participant API: no group content is read and no group state
+ * changes (scheduled shares, roster participation) on any API call; receipt
+ * verification is gated like an entry read; receipt freshness covers the
+ * official score.
+ *
+ * @package jlife-mobile
+ */
+
+/**
+ * Isolation tests.
+ */
+class Test_Mobile_Isolation extends Jlife_Mobile_TestCase {
+
+	/**
+	 * Every row of the group tables that a share release could change.
+	 *
+	 * @return array
+	 */
+	private function group_state() {
+		global $wpdb;
+		$out = array();
+		foreach ( array( 'group_shares', 'group_members', 'audit_log' ) as $table ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared -- test snapshot of a custom table.
+			$out[ $table ] = $wpdb->get_results( 'SELECT * FROM ' . jlife_challenges_table( $table ) . ' ORDER BY id', ARRAY_A );
+		}
+		return $out;
+	}
+
+	/**
+	 * A share by b to the group a reads, waiting in `scheduled`. Any call to the release routine changes it
+	 * (b is not a starter, so it would be withdrawn).
+	 *
+	 * @return int Share ID.
+	 */
+	private function scheduled_share() {
+		global $wpdb;
+		$now = current_time( 'mysql', true );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- test fixture row.
+		$wpdb->insert(
+			jlife_challenges_table( 'group_shares' ),
+			array(
+				'entry_id'    => 999001,
+				'user_id'     => $this->u['b'],
+				'group_id'    => $this->g['g1'],
+				'campaign_id' => $this->campaign,
+				'day_key'     => 'd001',
+				'body'        => 'Synthetic scheduled share.',
+				'status'      => 'scheduled',
+				'created'     => $now,
+				'updated'     => $now,
+			)
+		);
+		return (int) $wpdb->insert_id;
+	}
+
+	/**
+	 * No API call reads group content or runs the share release; the website's own day view does (control).
+	 */
+	public function test_api_calls_never_touch_group_state() {
+		$share  = $this->scheduled_share();
+		$before = $this->group_state();
+		$a      = $this->sign_in( 'a' );
+		$day    = $this->api( 'GET', 'today', array(), $a )->get_data();
+		$this->assertArrayNotHasKey( 'leader_thoughts', $day );
+		$this->assertArrayNotHasKey( 'share_groups', $day );
+		$this->api( 'GET', 'day', array( 'day_key' => 'd001' ), $a );
+		$this->write( 'draft', $a, $day, 'Draft.' );
+		$this->assertSame( 409, $this->write( 'submit', $a, $day, $this->soap( 'stale' ) )->get_status(), 'a write refused as stale' );
+		$now = $this->api( 'GET', 'today', array(), $a )->get_data();
+		$s   = $this->write( 'submit', $a, $now, $this->soap(), array( 'request_id' => 'cccccccc-0000-4000-8000-000000000001' ) )->get_data();
+		$this->write( 'submit', $a, $now, $this->soap(), array( 'request_id' => 'cccccccc-0000-4000-8000-000000000001' ) );
+		$this->write( 'submit', $a, $s['day'], $this->soap( 'edit' ) );
+		$this->api( 'POST', 'receipt-verify', array( 'receipt' => $s['receipt'] ), $a );
+		$this->assertSame( $before, $this->group_state(), 'group shares, memberships (roster participation) and the audit log are unchanged' );
+
+		// Control: the website's full day view runs the release, so the check above would have seen it.
+		jlife_challenges_day_view( $this->u['a'] );
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared -- test read of a custom table.
+		$status = $wpdb->get_var( $wpdb->prepare( 'SELECT status FROM ' . jlife_challenges_table( 'group_shares' ) . ' WHERE id = %d', $share ) );
+		$this->assertNotSame( 'scheduled', $status );
+	}
+
+	/**
+	 * The private view the API uses reads no group content at all.
+	 */
+	public function test_private_view_has_no_group_content() {
+		$this->scheduled_share();
+		$view = jlife_mobile_view( $this->u['a'] );
+		$this->assertSame( array(), $view['leader_thoughts'] );
+		$this->assertSame( array(), $view['share_groups'] );
+	}
+
+	/**
+	 * A participant who loses their enrollment after a receipt was issued learns nothing from verifying it.
+	 */
+	public function test_receipt_verify_after_losing_enrollment() {
+		$a       = $this->sign_in( 'a' );
+		$receipt = $this->write( 'submit', $a, $this->api( 'GET', 'today', array(), $a )->get_data(), $this->soap() )->get_data()['receipt'];
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- revoke the enrollment directly.
+		$wpdb->update(
+			jlife_challenges_table( 'enrollments' ),
+			array( 'status' => 'removed' ),
+			array(
+				'user_id'     => $this->u['a'],
+				'campaign_id' => $this->campaign,
+			)
+		);
+		$r = $this->api( 'POST', 'receipt-verify', array( 'receipt' => $receipt ), $a );
+		$this->assertSame( 403, $r->get_status() );
+		$this->assertSame( 'not_enrolled', $r->get_data()['code'] );
+		$this->assertArrayNotHasKey( 'current', (array) $r->get_data() );
+	}
+
+	/**
+	 * Receipt verification needs finished account setup, like every other participant route.
+	 */
+	public function test_receipt_verify_needs_setup() {
+		$a       = $this->sign_in( 'a' );
+		$receipt = $this->write( 'submit', $a, $this->api( 'GET', 'today', array(), $a )->get_data(), $this->soap() )->get_data()['receipt'];
+		delete_user_meta( $this->u['a'], 'jlife_consent_version' );
+		$r = $this->api( 'POST', 'receipt-verify', array( 'receipt' => $receipt ), $a );
+		$this->assertSame( 403, $r->get_status() );
+		$this->assertSame( 'setup_required', $r->get_data()['code'] );
+	}
+
+	/**
+	 * A later change to the official score (moderation) makes an unchanged entry's receipt no longer current.
+	 */
+	public function test_receipt_freshness_covers_the_official_score() {
+		$a       = $this->sign_in( 'a' );
+		$receipt = $this->write( 'submit', $a, $this->api( 'GET', 'today', array(), $a )->get_data(), $this->soap() )->get_data()['receipt'];
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- a moderation outcome, written directly.
+		$wpdb->update(
+			jlife_challenges_table( 'score_ledger' ),
+			array(
+				'status' => 'removed_by_review',
+				'points' => 0,
+			),
+			array(
+				'user_id'     => $this->u['a'],
+				'campaign_id' => $this->campaign,
+				'day_key'     => 'd001',
+			)
+		);
+		$this->assertSame(
+			array(
+				'valid'           => true,
+				'current'         => false,
+				'writing_current' => true,
+				'score_current'   => false,
+			),
+			$this->api( 'POST', 'receipt-verify', array( 'receipt' => $receipt ), $a )->get_data()
+		);
+	}
+}

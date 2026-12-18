@@ -100,6 +100,33 @@ function jlife_mobile_sign_out( $request ) {
 }
 
 /**
+ * Run an app code request or check for one address under a database named
+ * lock, so app requests and checks for the same address never interleave:
+ * a check cannot claim a code an app request is replacing, and parallel wrong
+ * guesses are counted one after another. This covers the app path whatever the
+ * transient storage (options table or a persistent object cache). The
+ * website's own sign-in is unchanged (see README, residual risks).
+ *
+ * @param string   $email Normalized address.
+ * @param callable $run   The request or check.
+ * @return mixed|WP_Error WP_Error busy (409) when another one did not finish in time.
+ */
+function jlife_mobile_with_address_lock( $email, callable $run ) {
+	global $wpdb;
+	$name = 'jlife_m_' . substr( jlife_auth_hash( 'address-lock|' . $wpdb->prefix . '|' . $email ), 0, 40 );
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- a named lock has no WordPress API.
+	if ( '1' !== (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, %d)', $name, 5 ) ) ) {
+		return jlife_mobile_error( 'busy', __( 'Another sign-in for this address is in progress. Please try again.', 'jlife-mobile' ), 409 );
+	}
+	try {
+		return $run();
+	} finally {
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- releases the lock taken above.
+		$wpdb->query( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $name ) );
+	}
+}
+
+/**
  * `request-code` and `verify-code`.
  *
  * @param string $route request-code|verify-code.
@@ -112,7 +139,15 @@ function jlife_mobile_auth( $route, $data ) {
 		return jlife_mobile_error( 'invalid_email', __( 'Enter a valid email address.', 'jlife-mobile' ), 400 );
 	}
 	if ( 'request-code' === $route ) {
-		$result = jlife_auth_request_code( $email, 'app_signin', array(), jlife_auth_ip() );
+		$result = jlife_mobile_with_address_lock(
+			$email,
+			static function () use ( $email ) {
+				return jlife_auth_request_code( $email, 'app_signin', array(), jlife_auth_ip() );
+			}
+		);
+		if ( is_wp_error( $result ) && 'busy' === $result->get_error_code() ) {
+			return $result;
+		}
 		if ( ! is_wp_error( $result ) ) {
 			return array( 'ok' => true );
 		}
@@ -133,8 +168,17 @@ function jlife_mobile_auth( $route, $data ) {
 		return jlife_mobile_error( 'slow_down', __( 'Too many attempts. Try again in a few minutes.', 'jlife-mobile' ), 429 );
 	}
 	// The app verifier: only an app_signin code, checked and claimed on the same record. Never the enrollment path.
-	$checked = jlife_auth_check_app_signin_code( $email, $data['code'] );
-	$user    = get_user_by( 'email', $email );
+	$code    = $data['code'];
+	$checked = jlife_mobile_with_address_lock(
+		$email,
+		static function () use ( $email, $code ) {
+			return jlife_auth_check_app_signin_code( $email, $code );
+		}
+	);
+	if ( is_wp_error( $checked ) && 'busy' === $checked->get_error_code() ) {
+		return $checked;
+	}
+	$user = get_user_by( 'email', $email );
 	if ( is_wp_error( $checked ) || 'app_signin' !== ( $checked['purpose'] ?? '' ) || ! $user || ! jlife_auth_email_code_allowed( $user->ID ) ) {
 		return $invalid;
 	}

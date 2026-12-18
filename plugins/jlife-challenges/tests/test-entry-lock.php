@@ -1,8 +1,11 @@
 <?php
 /**
- * No silent stale overwrite on the website (P1A): the SOAP form and its
- * autosave carry the saved version the page last saw, and an older one writes
- * nothing. Pages without the field behave as before.
+ * No silent stale overwrite on the website (P1A). With the entry guard on (the
+ * participant API is open on the site), the SOAP form and its autosave carry
+ * the saved version the page last saw; an older or missing one writes nothing
+ * once the day has an entry, all under the day's lock. With the guard off (the
+ * default, and every site where the API is not open) the website behaves
+ * exactly as before.
  *
  * @package jlife-challenges
  */
@@ -11,6 +14,13 @@
  * Entry version and lock tests.
  */
 class Test_Entry_Lock extends Jlife_Challenges_TestCase {
+
+	/**
+	 * Turn the entry guard on, as jlife-mobile does where its API is open.
+	 */
+	private function guard_on() {
+		add_filter( 'jlife_challenges_entry_guard', '__return_true' );
+	}
 
 	/**
 	 * Autosave as soap.js sends it.
@@ -77,6 +87,7 @@ class Test_Entry_Lock extends Jlife_Challenges_TestCase {
 	 * An autosave from a page that has not seen a newer save writes nothing.
 	 */
 	public function test_stale_autosave_is_refused() {
+		$this->guard_on();
 		$empty = jlife_challenges_entry_version( null );
 		$this->assertSame( 200, $this->autosave( 'From another device.', $empty )->get_status() );
 		$stale = $this->autosave( 'From the old page.', $empty );
@@ -89,6 +100,7 @@ class Test_Entry_Lock extends Jlife_Challenges_TestCase {
 	 * A Submit from a page that has not seen a newer save writes nothing and scores nothing.
 	 */
 	public function test_stale_form_submit_is_refused() {
+		$this->guard_on();
 		$empty = jlife_challenges_entry_version( null );
 		$this->autosave( 'From another device.', $empty );
 		$state = $this->form( 'submit', $this->soap( 'old page' ), $empty );
@@ -100,18 +112,80 @@ class Test_Entry_Lock extends Jlife_Challenges_TestCase {
 	}
 
 	/**
-	 * With a current version, and with no version at all (older pages), saving works as before.
+	 * Guard on: a current version saves; a page with no version saves only while the day has no entry, then is refreshed.
 	 */
-	public function test_current_or_absent_version_saves() {
-		$v = $this->autosave( 'One.', jlife_challenges_entry_version( null ) )->get_data()['version'];
+	public function test_guard_on_current_saves_and_unversioned_is_refreshed() {
+		$this->guard_on();
+		$v = $this->autosave( 'One.', null )->get_data()['version'];
 		$this->assertSame( 200, $this->autosave( 'Two.', $v )->get_status() );
-		$this->assertSame( 200, $this->autosave( 'Three.', null )->get_status() );
+		$this->assertSame( 'jlife_entry_changed', $this->autosave( 'Three.', null )->get_data()['code'] );
+		$this->assertStringContainsString( 'stale=1', (string) $this->form( 'submit', $this->soap( 'old' ), null )['redirect'] );
 		$now   = jlife_challenges_entry_version( jlife_challenges_find_entry( $this->u['a'], $this->campaign, 'd001' ) );
 		$state = $this->form( 'submit', $this->soap(), $now );
 		$this->assertSame( '', $state['error'] );
 		$this->assertSame( 'submitted', jlife_challenges_find_entry( $this->u['a'], $this->campaign, 'd001' )['status'] );
-		$state = $this->form( 'submit', $this->soap( 'edit' ), null );
-		$this->assertSame( '', $state['error'] );
+	}
+
+	/**
+	 * Guard off (the default): exactly as before this change. Versions are ignored, no lock is taken, and the
+	 * #436 device-copy rule works as it did.
+	 */
+	public function test_guard_off_is_the_previous_behaviour() {
+		$this->assertFalse( jlife_challenges_entry_guard_on() );
+		$empty = jlife_challenges_entry_version( null );
+		$this->assertSame( 200, $this->autosave( 'One.', $empty )->get_status() );
+		$this->assertSame( 200, $this->autosave( 'Two, from an older page.', $empty )->get_status(), 'last write wins, as before' );
+		$this->assertSame( 200, $this->autosave( 'Three.', null )->get_status() );
+		$this->assertSame( '', $this->form( 'submit', $this->soap(), $empty )['error'] );
+		$this->assertSame( 'submitted', jlife_challenges_find_entry( $this->u['a'], $this->campaign, 'd001' )['status'] );
+
+		// No lock: another connection holding the day's lock does not block the website.
+		$other = new wpdb( DB_USER, DB_PASSWORD, DB_NAME, DB_HOST );
+		$name  = jlife_challenges_entry_lock_name( $this->u['a'], $this->campaign, 'd001' );
+		$other->get_var( $other->prepare( 'SELECT GET_LOCK(%s, 0)', $name ) ); // phpcs:ignore WordPress.DB
+		try {
+			$this->assertSame( '', $this->form( 'submit', $this->soap( 'edit' ), null )['error'] );
+		} finally {
+			$other->close();
+		}
+
+		// #436 unchanged: a fresh device copy never replaces a saved record.
+		wp_set_current_user( $this->u['a'] );
+		$request = new WP_REST_Request( 'POST', '/jlife/v1/soap/draft' );
+		$request->set_body_params(
+			array(
+				'campaign_id' => $this->campaign,
+				'day_key'     => 'd001',
+				'text'        => 'Device.',
+				'fresh'       => true,
+			)
+		);
+		$this->assertSame( 'jlife_device_copy_stale', rest_do_request( $request )->get_data()['code'] );
+	}
+
+	/**
+	 * The atomic helper: a WP_Error undoes every write; success keeps them.
+	 */
+	public function test_atomic_undoes_on_error() {
+		$table = jlife_challenges_table( 'soap_entries' );
+		$out   = jlife_challenges_atomic(
+			function () {
+				jlife_challenges_save_draft( $this->u['a'], $this->campaign, 'd001', 'Undone.' );
+				return new WP_Error( 'x', 'x' );
+			}
+		);
+		$this->assertWPError( $out );
+		$this->assertNull( jlife_challenges_find_entry( $this->u['a'], $this->campaign, 'd001' ), $table );
+		$this->assertSame(
+			'kept',
+			jlife_challenges_atomic(
+				function () {
+					jlife_challenges_save_draft( $this->u['a'], $this->campaign, 'd001', 'Kept.' );
+					return 'kept';
+				}
+			)
+		);
+		$this->assertSame( 'Kept.', jlife_challenges_find_entry( $this->u['a'], $this->campaign, 'd001' )['body'] );
 	}
 
 	/**
@@ -129,6 +203,7 @@ class Test_Entry_Lock extends Jlife_Challenges_TestCase {
 	 * While another request holds the day's lock, writes wait and then refuse, writing nothing.
 	 */
 	public function test_busy_lock_refuses() {
+		$this->guard_on();
 		$other = new wpdb( DB_USER, DB_PASSWORD, DB_NAME, DB_HOST );
 		$name  = jlife_challenges_entry_lock_name( $this->u['a'], $this->campaign, 'd001' );
 		$this->assertSame( '1', (string) $other->get_var( $other->prepare( 'SELECT GET_LOCK(%s, 0)', $name ) ) ); // phpcs:ignore WordPress.DB

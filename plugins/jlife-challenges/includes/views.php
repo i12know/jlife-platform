@@ -40,12 +40,18 @@ function jlife_challenges_language_order( $user_id, $links_config ) {
 /**
  * One day's screen data: the reading, the participant's entry and status.
  *
+ * With `group => false` the view is read-only and private to the participant:
+ * no group content (leader thoughts, share choices) is read, and nothing that
+ * releases scheduled shares runs. The participant API uses this (P1A).
+ *
  * @param int         $user_id Participant.
  * @param string|null $day_key Day (null = today).
+ * @param array       $args    { group: bool, default true }.
  * @return array { state: not_enrolled|before|after|active|unavailable, ... }
  */
-function jlife_challenges_day_view( $user_id, $day_key = null ) {
-	$pc = jlife_challenges_participant_campaign( $user_id );
+function jlife_challenges_day_view( $user_id, $day_key = null, $args = array() ) {
+	$group = ! isset( $args['group'] ) || false !== $args['group'];
+	$pc    = jlife_challenges_participant_campaign( $user_id );
 	if ( ! $pc ) {
 		return array( 'state' => 'not_enrolled' );
 	}
@@ -78,7 +84,7 @@ function jlife_challenges_day_view( $user_id, $day_key = null ) {
 	$key     = jlife_challenges_day_key( $index );
 	$reading = function_exists( 'jlife_studies_get_reading_day' ) ? jlife_studies_get_reading_day( (string) $campaign['plan_id'], $key ) : null;
 	$entry   = jlife_challenges_find_entry( $user_id, (int) $campaign['id'], $key );
-	$groups  = jlife_challenges_share_groups( $user_id, (int) $campaign['id'], $entry ? (int) $entry['id'] : 0, $ahead );
+	$groups  = $group ? jlife_challenges_share_groups( $user_id, (int) $campaign['id'], $entry ? (int) $entry['id'] : 0, $ahead ) : array();
 	$ledger  = jlife_challenges_progress( $user_id, $user_id, (int) $campaign['id'] )['days'][ $key ] ?? '';
 	return array_merge(
 		$base,
@@ -91,7 +97,7 @@ function jlife_challenges_day_view( $user_id, $day_key = null ) {
 			'on_time'         => $ahead || jlife_challenges_is_on_time( $campaign, $index ),
 			'ahead'           => $ahead,
 			'release_label'   => $ahead ? jlife_challenges_release_label( $campaign, $index ) : '',
-			'leader_thoughts' => $ahead ? array() : jlife_challenges_leader_thoughts( $user_id, $campaign, $key ),
+			'leader_thoughts' => ( $ahead || ! $group ) ? array() : jlife_challenges_leader_thoughts( $user_id, $campaign, $key ),
 			'reading'         => $reading,
 			'languages'       => $reading ? jlife_challenges_language_order( $user_id, $reading['plan']['links_config'] ?? array() ) : array(),
 			'entry'           => $entry,

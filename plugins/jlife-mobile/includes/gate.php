@@ -63,3 +63,16 @@ function jlife_mobile_transport_ok() {
 	}
 	return 'local' === wp_get_environment_type() && defined( 'JLIFE_MOBILE_ALLOW_LOCAL_HTTP' ) && true === JLIFE_MOBILE_ALLOW_LOCAL_HTTP;
 }
+
+/*
+ * Where the API is open, native writes exist, so the website's form and
+ * autosave must use the shared entry guard (jlife-challenges entry-lock.php):
+ * the day lock, the #436 rule inside it, and a refresh for pages that carry
+ * no saved version. Where it is not open, the website is unchanged.
+ */
+add_filter(
+	'jlife_challenges_entry_guard',
+	static function ( $on ) {
+		return true === $on || jlife_mobile_enabled();
+	}
+);

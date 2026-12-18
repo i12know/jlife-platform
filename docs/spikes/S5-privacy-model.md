@@ -34,15 +34,31 @@ closed.
 
 The participant API row is an addition (P1A, proposed, inert by default). Its
 bearer session reaches none of the objects above. It may reach only two
-surfaces outside this table: the participant's **own** campaign entry
-(read, save a private draft, submit) and their **own** score.
-`jlife_huddles_app_session_can()` allows exactly `own_entry` and `own_score`
-and denies everything else: thread, private note, progress, flags,
-aggregate, group share and feed, another participant's entry, and leader
-responses. Each read and write also goes through the challenges entry gate
-(`jlife_challenges_can_read_entry` / `can_write_entry`). Sharing to a group
-is not offered. Tests: `test_app_session_surfaces` (jlife-huddles) and the
-jlife-mobile suite.
+surfaces outside this table: the participant's **own** campaign entry (read,
+save a private draft, submit, verify a receipt) and their **own** score.
+
+- **The gate comes first.** `jlife_huddles_app_session_can()` allows exactly
+  `own_entry` and `own_score`. It is checked at dispatch, before any
+  participant data is read. It denies thread, private note, progress, flags,
+  aggregate, group share and feed, another participant's entry, and leader
+  responses.
+- **Reads are private and have no side effects.** The API reads the day only
+  through JLife's private day view
+  (`jlife_challenges_day_view( …, array( 'group' => false ) )`). It reads no
+  group content (leader thoughts, other members' shares, share choices) and
+  never runs the scheduled-share release, so no API call publishes,
+  withdraws or changes a share or roster participation.
+- **Entry gates.** Each read, write and receipt check also goes through the
+  challenges author and enrollment gates (`jlife_challenges_can_read_entry` /
+  `can_write_entry`). Sharing to a group is not offered.
+- **Retention.** A request-ID replay record (one hour, at most 50 per
+  participant, a per-site user option) holds no reflection text: a keyed
+  fingerprint, the scoring outcome and the signed receipt only. A receipt
+  holds no text either. The participant's subject in it is a site-scoped
+  hash, never the user ID.
+- **Tests:** `test_app_session_surfaces` (jlife-huddles), and in jlife-mobile
+  `test-isolation.php` (no group state change, receipt gating) and the rest
+  of the suite.
 
 ## Implementation
 

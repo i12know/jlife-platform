@@ -76,27 +76,57 @@ function jlife_mobile_build_receipt( $user_id, $action, $day, $entry, $first, $r
 }
 
 /**
- * `receipt-verify`: is this receipt genuine, the caller's own, and still the saved version?
+ * `receipt-verify`: is this receipt genuine, the caller's own, and still current?
+ *
+ * Gated like a read of the entry it describes: the S5 app-session surfaces
+ * (checked at dispatch), an active enrollment in the receipt's campaign, and
+ * the author-only entry gate. A participant who has lost access gets
+ * `not_enrolled` and learns nothing about the entry.
+ *
+ * A receipt is a point-in-time record of what was stored and scored when it
+ * was issued. `current` is true only if both still hold:
+ * - `writing_current`: the saved writing has the receipt's version;
+ * - `score_current`: the official day status, day points and campaign total
+ *   equal the receipt's. A later moderation or correction makes this false
+ *   even when the writing is unchanged.
  *
  * @param int   $user_id Participant.
  * @param array $data    { receipt }.
- * @return array|WP_Error { valid, current }
+ * @return array|WP_Error { valid, current, writing_current, score_current }
  */
 function jlife_mobile_verify_receipt( $user_id, $data ) {
 	$receipt = isset( $data['receipt'] ) && is_array( $data['receipt'] ) ? $data['receipt'] : null;
 	if ( ! $receipt || ! isset( $receipt['signature'] ) || ! is_string( $receipt['signature'] ) ) {
 		return jlife_mobile_error( 'invalid_receipt', __( 'That receipt could not be read.', 'jlife-mobile' ), 400 );
 	}
-	$valid   = hash_equals( jlife_mobile_receipt_signature( $receipt ), $receipt['signature'] )
-		&& (int) ( $receipt['site'] ?? 0 ) === get_current_blog_id()
-		&& hash_equals( jlife_mobile_receipt_subject( $user_id ), (string) ( $receipt['subject'] ?? '' ) );
-	$current = false;
-	if ( $valid ) {
-		$entry   = jlife_challenges_find_entry( $user_id, (int) $receipt['campaign_id'], (string) $receipt['day_key'] );
-		$current = jlife_challenges_entry_version( $entry ) === (string) $receipt['version'];
+	$pc  = jlife_challenges_participant_campaign( $user_id );
+	$cid = (int) ( $receipt['campaign_id'] ?? 0 );
+	if ( ! $pc || $cid < 1 || ! jlife_challenges_can_write_entry( $user_id, $cid ) ) {
+		return jlife_mobile_error( 'not_enrolled', __( 'Enroll on the website first.', 'jlife-mobile' ), 403 );
 	}
-	return array(
-		'valid'   => $valid,
-		'current' => $current,
+	$out = array(
+		'valid'           => hash_equals( jlife_mobile_receipt_signature( $receipt ), $receipt['signature'] )
+			&& (int) ( $receipt['site'] ?? 0 ) === get_current_blog_id()
+			&& hash_equals( jlife_mobile_receipt_subject( $user_id ), (string) ( $receipt['subject'] ?? '' ) ),
+		'current'         => false,
+		'writing_current' => false,
+		'score_current'   => false,
 	);
+	if ( ! $out['valid'] ) {
+		return $out;
+	}
+	$key   = (string) ( $receipt['day_key'] ?? '' );
+	$entry = jlife_challenges_find_entry( $user_id, $cid, $key );
+	if ( $entry && ! jlife_challenges_can_read_entry( $user_id, $entry ) ) {
+		return jlife_mobile_error( 'entry_denied', __( 'This reflection is not available.', 'jlife-mobile' ), 403 );
+	}
+	$ledger                 = jlife_challenges_ledger_row( $cid, $user_id, $key );
+	$total                  = (int) jlife_challenges_progress( $user_id, $user_id, $cid )['points'];
+	$out['writing_current'] = hash_equals( jlife_challenges_entry_version( $entry ), (string) ( $receipt['version'] ?? '' ) );
+	$day_status             = $ledger['status'] ?? null;
+	$out['score_current']   = ( null === $day_status || (string) ( $receipt['day_status'] ?? '' ) === (string) $day_status )
+		&& (int) ( $ledger['points'] ?? 0 ) === (int) ( $receipt['day_points'] ?? -1 )
+		&& (int) ( $receipt['campaign_points'] ?? -1 ) === $total;
+	$out['current']         = $out['writing_current'] && $out['score_current'];
+	return $out;
 }

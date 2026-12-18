@@ -213,4 +213,88 @@ class Test_Mobile_Session extends Jlife_Mobile_TestCase {
 		$this->assertSame( 'slow_down', end( $codes ) );
 		unset( $_SERVER['REMOTE_ADDR'] );
 	}
+
+	/**
+	 * App code checks for one address never interleave: while another holds the address, a check waits, then answers
+	 * busy without spending the code or counting a guess.
+	 */
+	public function test_app_code_checks_are_serialized_per_address() {
+		$this->api( 'POST', 'request-code', array( 'email' => 'mobile-a@example.test' ) );
+		$code  = $this->last_code();
+		$other = new wpdb( DB_USER, DB_PASSWORD, DB_NAME, DB_HOST );
+		global $wpdb;
+		$name = 'jlife_m_' . substr( jlife_auth_hash( 'address-lock|' . $wpdb->prefix . '|mobile-a@example.test' ), 0, 40 );
+		$this->assertSame( '1', (string) $other->get_var( $other->prepare( 'SELECT GET_LOCK(%s, 0)', $name ) ) ); // phpcs:ignore WordPress.DB
+		try {
+			$busy = $this->api(
+				'POST',
+				'verify-code',
+				array(
+					'email' => 'mobile-a@example.test',
+					'code'  => $code,
+				)
+			);
+			$this->assertSame( 409, $busy->get_status() );
+			$this->assertSame( 'busy', $busy->get_data()['code'] );
+			$this->assertSame( 'busy', $this->api( 'POST', 'request-code', array( 'email' => 'mobile-a@example.test' ) )->get_data()['code'] );
+		} finally {
+			$other->close();
+		}
+		$ok = $this->api(
+			'POST',
+			'verify-code',
+			array(
+				'email' => 'mobile-a@example.test',
+				'code'  => $code,
+			)
+		);
+		$this->assertSame( 200, $ok->get_status(), 'the code was not spent while busy' );
+	}
+
+	/**
+	 * With a persistent object cache (transients outside the options table), an app code is still single use and
+	 * wrong guesses still lock it. Uses WordPress's in-request object cache as the external store.
+	 */
+	public function test_app_code_on_an_object_cache() {
+		$was = wp_using_ext_object_cache( true );
+		try {
+			$this->api( 'POST', 'request-code', array( 'email' => 'mobile-a@example.test' ) );
+			$code = $this->last_code();
+			$body = array(
+				'email' => 'mobile-a@example.test',
+				'code'  => $code,
+			);
+			$this->assertSame( 200, $this->api( 'POST', 'verify-code', $body )->get_status() );
+			$this->assertSame( 'invalid_code', $this->api( 'POST', 'verify-code', $body )->get_data()['code'], 'single use' );
+
+			reset_phpmailer_instance();
+			delete_transient( jlife_auth_asked_key( 'mobile-a@example.test' ) );
+			$this->api( 'POST', 'request-code', array( 'email' => 'mobile-a@example.test' ) );
+			$code = $this->last_code();
+			for ( $i = 0; $i < JLIFE_AUTH_MAX_ATTEMPTS; $i++ ) {
+				$this->api(
+					'POST',
+					'verify-code',
+					array(
+						'email' => 'mobile-a@example.test',
+						'code'  => '000000' === $code ? '111111' : '000000',
+					)
+				);
+			}
+			$this->assertSame(
+				'invalid_code',
+				$this->api(
+					'POST',
+					'verify-code',
+					array(
+						'email' => 'mobile-a@example.test',
+						'code'  => $code,
+					)
+				)->get_data()['code'],
+				'guessed out'
+			);
+		} finally {
+			wp_using_ext_object_cache( $was );
+		}
+	}
 }

@@ -1,6 +1,13 @@
 <?php
 /**
- * Routes under /wp-json/jlife-mobile/v1/ (contract 0.3-proposed; not a supported API).
+ * Routes under /wp-json/jlife-mobile/v1/ (contract 0.2-proposed; not a supported API).
+ *
+ * Contract: `0.2-proposed`, the version the pinned native client (RPers
+ * ddc44d3) checks at discovery. Everything this server adds to 0.2 is
+ * additive and optional for that client: `version` as a write precondition
+ * (which 0.2 already sends), `request_id`, signed `receipt`, `receipt-verify`,
+ * `capability_versions`. A breaking change needs a new contract string that
+ * both sides agree on (RPsportsApp#2).
  *
  * GET  meta                  Capability discovery (no token).
  * POST request-code          App sign-in code (no token).
@@ -21,7 +28,7 @@
 
 defined( 'ABSPATH' ) || exit;
 
-const JLIFE_MOBILE_CONTRACT     = '0.3-proposed';
+const JLIFE_MOBILE_CONTRACT     = '0.2-proposed';
 const JLIFE_MOBILE_CAPABILITIES = array(
 	'session'      => 1,
 	'today'        => 1,
@@ -163,52 +170,46 @@ function jlife_mobile_dispatch( $route, $request ) {
 			? array( 'state' => 'setup_required' )
 			: jlife_mobile_error( 'setup_required', __( 'Finish account setup on the website first.', 'jlife-mobile' ), 403 );
 	}
-	if ( 'receipt-verify' === $route ) {
-		return jlife_mobile_verify_receipt( $user, $data );
+	// S5 first: an app session reaches only its participant's own entry and score, checked before any participant data is read.
+	if ( ! jlife_huddles_app_session_can( 'own_entry' ) || ! jlife_huddles_app_session_can( 'own_score' ) ) {
+		return jlife_mobile_error( 'entry_denied', __( 'This reflection is not available.', 'jlife-mobile' ), 403 );
 	}
 	return jlife_auth_in_locale(
 		(string) get_user_meta( $user, 'locale', true ),
 		static function () use ( $route, $user, $data, $request ) {
-			if ( in_array( $route, array( 'day', 'day/draft', 'day/submit' ), true ) ) {
-				return jlife_mobile_selected_day( $route, $user, $data, $request );
+			switch ( $route ) {
+				case 'receipt-verify':
+					return jlife_mobile_verify_receipt( $user, $data );
+				case 'today':
+					return jlife_mobile_day( $user, jlife_mobile_view( $user ) );
+				case 'day':
+					return jlife_mobile_selected_day( $user, $request->get_param( 'day_key' ) );
+				case 'draft':
+				case 'submit':
+					return jlife_mobile_write( $route, $user, $data, true );
+				default: // day/draft, day/submit.
+					return jlife_mobile_write( substr( $route, 4 ), $user, $data, false );
 			}
-			$view = jlife_challenges_day_view( $user );
-			return 'today' === $route ? jlife_mobile_day( $user, $view ) : jlife_mobile_write( $route, $user, $view, $data );
 		}
 	);
 }
 
 /**
- * A selected day: read or write. JLife resolves the participant's campaign and
+ * A selected day (read). JLife resolves the participant's campaign and
  * day-access rules (opening, read-ahead); the server never falls back to today.
  *
- * @param string          $route   day|day/draft|day/submit.
- * @param int             $user    Participant.
- * @param array           $data    JSON body.
- * @param WP_REST_Request $request Request.
- * @return mixed
+ * @param int   $user Participant.
+ * @param mixed $key  Requested day key.
+ * @return array|WP_Error
  */
-function jlife_mobile_selected_day( $route, $user, $data, $request ) {
-	$read = 'day' === $route;
-	$key  = $read ? $request->get_param( 'day_key' ) : ( $data['day_key'] ?? null );
+function jlife_mobile_selected_day( $user, $key ) {
 	if ( ! is_string( $key ) || ! preg_match( '/^d(?!000)[0-9]{3}$/D', $key ) ) {
 		return jlife_mobile_error( 'invalid_day', __( 'Choose a valid reading day.', 'jlife-mobile' ), 400 );
 	}
-	$view = jlife_challenges_day_view( $user, $key );
+	$view = jlife_mobile_view( $user, $key );
 	if ( 'not_enrolled' === $view['state'] ) {
-		return $read ? array( 'state' => 'not_enrolled' ) : jlife_mobile_error( 'not_enrolled', __( 'Enroll on the website first.', 'jlife-mobile' ), 403 );
+		return array( 'state' => 'not_enrolled' );
 	}
-	if ( 'active' !== $view['state'] || ( $view['day_key'] ?? null ) !== $key || empty( $view['reading']['day'] ) ) {
-		$index  = isset( $view['campaign'] ) ? jlife_challenges_day_index( $view['campaign'], $key ) : 0;
-		$reason = ( $index < 1 || $index > (int) ( $view['day_count'] ?? 0 ) ) ? 'outside_campaign' : ( 'active' === $view['state'] ? 'no_reading' : 'not_open' );
-		return new WP_Error(
-			'day_unavailable',
-			__( 'That reading is unavailable.', 'jlife-mobile' ),
-			array(
-				'status' => 409,
-				'reason' => $reason,
-			)
-		);
-	}
-	return $read ? jlife_mobile_day( $user, $view ) : jlife_mobile_write( substr( $route, 4 ), $user, $view, $data );
+	$unavailable = jlife_mobile_unavailable( $view, $key );
+	return $unavailable ? $unavailable : jlife_mobile_day( $user, $view );
 }

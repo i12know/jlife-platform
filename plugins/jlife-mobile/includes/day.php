@@ -2,7 +2,9 @@
 /**
  * The day payload: one reading day as the signed-in participant may see it.
  *
- * Everything comes from JLife's own day view (jlife_challenges_day_view): the
+ * Everything comes from JLife's own day view, in its private read-only form
+ * (jlife_mobile_view: no group content is read and no scheduled share is
+ * released). It supplies the
  * campaign calendar (America/Los_Angeles), grace, read-ahead (#209), enrollment
  * and the author-only entry gate. `day_result` is read from the official ledger
  * row; `campaign_total` is the ledger total. Devotional prompts and native
@@ -17,7 +19,7 @@ defined( 'ABSPATH' ) || exit;
  * Payload for a day view.
  *
  * @param int   $user_id Participant.
- * @param array $view    jlife_challenges_day_view() result.
+ * @param array $view    jlife_mobile_view() result.
  * @return array|WP_Error
  */
 function jlife_mobile_day( $user_id, $view ) {

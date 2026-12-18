@@ -158,13 +158,53 @@ class Test_Mobile_Concurrency extends Jlife_Mobile_TestCase {
 	}
 
 	/**
-	 * A page rendered before jl_base existed (no field) behaves as before.
+	 * While the API is open, a page with no saved version (markup or script from before jl_base) is treated as having
+	 * seen nothing: before the day has an entry it saves; once it has one it writes nothing and is refreshed.
 	 */
-	public function test_page_without_base_is_unchanged() {
-		$this->assertSame( 200, $this->web_autosave( $this->u['a'], 'Words.', null )->get_status() );
-		$form = $this->web_form( $this->u['a'], 'submit', $this->soap(), null );
-		$this->assertSame( '', $form['error'] );
+	public function test_unversioned_page_is_refreshed_once_an_entry_exists() {
+		$this->assertTrue( jlife_challenges_entry_guard_on(), 'the API is open in this test site' );
+		$first = $this->web_autosave( $this->u['a'], 'Words.', null );
+		$this->assertSame( 200, $first->get_status(), 'no entry yet: nothing to overwrite' );
+		$auto = $this->web_autosave( $this->u['a'], 'Old page words.', null );
+		$this->assertSame( 409, $auto->get_status() );
+		$this->assertSame( 'jlife_entry_changed', $auto->get_data()['code'] );
+		$form = $this->web_form( $this->u['a'], 'submit', $this->soap( 'old page' ), null );
+		$this->assertStringContainsString( 'stale=1', (string) $form['redirect'], 'the refresh path: the page reloads with what is saved' );
+		$entry = jlife_challenges_find_entry( $this->u['a'], $this->campaign, 'd001' );
+		$this->assertSame( 'Words.', $entry['body'] );
+		$this->assertSame( 0, $this->rows( 'score_ledger', $this->u['a'] ) );
+		// After the refresh the page carries the version and saves normally.
+		$this->assertSame( '', $this->web_form( $this->u['a'], 'submit', $this->soap(), jlife_challenges_entry_version( $entry ) )['error'] );
 		$this->assertSame( 1, $this->rows( 'score_ledger', $this->u['a'] ) );
+	}
+
+	/**
+	 * The #436 device-copy rule is decided under the lock: while another writer holds the day, a "fresh" page waits,
+	 * and once that writer has created the record, the fresh page writes nothing.
+	 */
+	public function test_device_copy_rule_is_decided_under_the_lock() {
+		$this->other = new wpdb( DB_USER, DB_PASSWORD, DB_NAME, DB_HOST );
+		$name        = jlife_challenges_entry_lock_name( $this->u['a'], $this->campaign, 'd001' );
+		$this->assertSame( '1', (string) $this->other->get_var( $this->other->prepare( 'SELECT GET_LOCK(%s, 0)', $name ) ) ); // phpcs:ignore WordPress.DB
+		wp_set_current_user( $this->u['a'] );
+		$request = new WP_REST_Request( 'POST', '/jlife/v1/soap/draft' );
+		$request->set_body_params(
+			array(
+				'campaign_id' => $this->campaign,
+				'day_key'     => 'd001',
+				'text'        => 'Device words.',
+				'fresh'       => true,
+			)
+		);
+		$this->assertSame( 'jlife_entry_busy', rest_do_request( $request )->get_data()['code'], 'the rule is not decided outside the lock' );
+		$this->other->query( $this->other->prepare( 'SELECT RELEASE_LOCK(%s)', $name ) ); // phpcs:ignore WordPress.DB
+		$a = $this->sign_in( 'a' );
+		$this->write( 'draft', $a, $this->api( 'GET', 'today', array(), $a )->get_data(), 'Saved by the app.' );
+		wp_set_current_user( $this->u['a'] );
+		$late = rest_do_request( $request );
+		$this->assertSame( 409, $late->get_status() );
+		$this->assertSame( 'jlife_device_copy_stale', $late->get_data()['code'] );
+		$this->assertSame( 'Saved by the app.', jlife_challenges_find_entry( $this->u['a'], $this->campaign, 'd001' )['body'] );
 	}
 
 	/**

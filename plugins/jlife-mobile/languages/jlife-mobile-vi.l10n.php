@@ -38,6 +38,7 @@ return array(
 		'This request could not be read.' => 'Không đọc được yêu cầu này.',
 		'This request was already used for different writing.' => 'Yêu cầu này đã được dùng cho một bài viết khác.',
 		'Too many attempts. Try again in a few minutes.' => 'Bạn đã thử quá nhiều lần. Vui lòng thử lại sau vài phút.',
-		'Your save could not be confirmed. Reload to check your reflection.' => 'Không thể xác nhận việc lưu. Vui lòng tải lại để kiểm tra bài suy ngẫm của bạn.',
+		'Your reflection was not saved. Please try again.' => 'Bài suy ngẫm của bạn chưa được lưu. Vui lòng thử lại.',
+		'Another sign-in for this address is in progress. Please try again.' => 'Địa chỉ này đang được đăng nhập ở một nơi khác. Vui lòng thử lại.',
 	),
 );

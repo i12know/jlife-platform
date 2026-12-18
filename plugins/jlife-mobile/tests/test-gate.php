@@ -42,7 +42,7 @@ class Test_Mobile_Gate extends Jlife_Mobile_TestCase {
 		$this->assertSame( 200, $r->get_status() );
 		$d = $r->get_data();
 		$this->assertSame( 'jlife-mobile', $d['api'] );
-		$this->assertSame( '0.3-proposed', $d['contract'] );
+		$this->assertSame( '0.2-proposed', $d['contract'], 'the contract the pinned client (RPers ddc44d3) checks' );
 		$this->assertSame( array( 'session', 'today', 'draft', 'submit', 'selected_day', 'request_id', 'receipt' ), $d['capabilities'] );
 		$this->assertSame( 1, $d['capability_versions']['selected_day'] );
 		foreach ( array( 'groups', 'group_feed', 'share', 'session_renewal' ) as $off ) {
@@ -90,6 +90,14 @@ class Test_Mobile_Gate extends Jlife_Mobile_TestCase {
 	}
 
 	/**
+	 * Where the API is open, the website's form and autosave use the entry guard.
+	 */
+	public function test_entry_guard_follows_the_gate() {
+		$this->assertTrue( jlife_mobile_enabled() );
+		$this->assertTrue( jlife_challenges_entry_guard_on() );
+	}
+
+	/**
 	 * Multisite: another site of the network never gets the routes, and a token is bound to its site.
 	 */
 	public function test_other_site_is_inert() {
@@ -101,6 +109,7 @@ class Test_Mobile_Gate extends Jlife_Mobile_TestCase {
 		switch_to_blog( $blog );
 		$this->reset_server();
 		$this->assertFalse( jlife_mobile_enabled() );
+		$this->assertFalse( jlife_challenges_entry_guard_on(), 'the website there keeps its own behaviour: no lock, no version check' );
 		$this->assertSame( array(), rest_get_server()->get_routes( 'jlife-mobile/v1' ) );
 		$this->assertSame( 404, $this->api( 'GET', 'today', array(), $token )->get_status() );
 		$this->assertSame( 0, jlife_mobile_identity( self::bearer_request( $token ) ), 'the token is bound to the site that issued it' );

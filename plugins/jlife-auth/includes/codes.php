@@ -540,6 +540,11 @@ function jlife_auth_check_code( $email, $code, $token = '' ) {
  * App verifier: accepts only an app_signin code, and never consumes a sign-in
  * or enrollment code issued for the website.
  *
+ * Provenance: the app_signin purpose (this function, the scoped checker below,
+ * and the app_signin parts of the request and mail code) is derived from the
+ * RPers integration review candidate by DBL (jlife-auth-407e5f1.patch at RPers
+ * 063a287). See plugins/jlife-mobile/README.md.
+ *
  * @param string $email Email address.
  * @param string $code  6-digit code.
  * @return array|WP_Error { purpose, payload } on success.

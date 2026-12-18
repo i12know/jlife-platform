@@ -7,15 +7,17 @@
  * Requires at least: 6.0
  * Requires PHP:      8.0
  * Requires Plugins:  jlife-auth, jlife-challenges, jlife-huddles
- * Author:            J-Life Platform contributors
+ * Author:            J-Life Platform contributors, from an original candidate by DBL
  * License:           GPL-2.0-or-later
  * License URI:       https://www.gnu.org/licenses/gpl-2.0.html
  * Text Domain:       jlife-mobile
  * Domain Path:       /languages
  *
- * Provenance: adapted from a review candidate supplied for RPers integration
- * review (RPers 063a287, which contains eb468b1), with AI assistance. See
- * plugins/jlife-mobile/README.md. Not a supported API.
+ * Provenance: adapted, with AI assistance, from the RPers integration review
+ * candidate by DBL (RPers 063a287, which contains eb468b1; credit form to be
+ * confirmed with the author). The route set and selected-day design are
+ * derived from it. See plugins/jlife-mobile/README.md ("Provenance and
+ * licence"). Not a supported API.
  *
  * @package jlife-mobile
  */

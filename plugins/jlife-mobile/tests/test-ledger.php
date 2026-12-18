@@ -69,8 +69,10 @@ class Test_Mobile_Ledger extends Jlife_Mobile_TestCase {
 		$verify = $this->api( 'POST', 'receipt-verify', array( 'receipt' => $s['receipt'] ), $a )->get_data();
 		$this->assertSame(
 			array(
-				'valid'   => true,
-				'current' => true,
+				'valid'           => true,
+				'current'         => true,
+				'writing_current' => true,
+				'score_current'   => true,
 			),
 			$verify
 		);
@@ -84,8 +86,10 @@ class Test_Mobile_Ledger extends Jlife_Mobile_TestCase {
 		$this->assertSame( 2, $this->revisions( (int) $entry['id'] ), 'revision history kept' );
 		$this->assertSame(
 			array(
-				'valid'   => true,
-				'current' => false,
+				'valid'           => true,
+				'current'         => false,
+				'writing_current' => false,
+				'score_current'   => true,
 			),
 			$this->api( 'POST', 'receipt-verify', array( 'receipt' => $s['receipt'] ), $a )->get_data(),
 			'the first receipt is genuine but no longer current'

@@ -285,22 +285,22 @@ function jlife_challenges_rest_save_draft( WP_REST_Request $request ) {
 		}
 		$text = jlife_challenges_join_sections( $sections, jlife_challenges_soap_headings_en() );
 	}
-	// The database wins: writing made without sight of the saved record ("fresh") never replaces it. Nothing is written.
-	if ( $request['fresh'] && jlife_challenges_find_entry( get_current_user_id(), (int) $request['campaign_id'], (string) $request['day_key'] ) ) {
-		return new WP_Error( 'jlife_device_copy_stale', __( 'This reflection was not saved', 'jlife-challenges' ), array( 'status' => 409 ) );
-	}
 	$user_id = get_current_user_id();
 	$cid     = (int) $request['campaign_id'];
 	$day_key = (string) $request['day_key'];
-	$base    = isset( $request['base'] ) && is_string( $request['base'] ) && '' !== $request['base'] ? $request['base'] : null;
-	$saved   = jlife_challenges_with_entry_lock(
+	$base    = isset( $request['base'] ) && is_string( $request['base'] ) ? $request['base'] : null;
+	$fresh   = (bool) $request['fresh'];
+	// The database wins (#436): writing made without sight of the saved record ("fresh") never replaces it. When the
+	// entry guard is on (entry-lock.php), an older or missing saved version ("base") is refused too, under the day's
+	// lock. Refused: nothing is written. With the guard off this behaves exactly as before.
+	$saved = jlife_challenges_with_entry_guard(
 		$user_id,
 		$cid,
 		$day_key,
-		static function () use ( $user_id, $cid, $day_key, $text, $request, $base ) {
-			// What is saved wins: a page holding an older version than the saved one writes nothing (P1A, #2).
-			if ( null !== $base && ! jlife_challenges_entry_version_is_current( $user_id, $cid, $day_key, $base ) ) {
-				return new WP_Error( 'jlife_entry_changed', __( 'This reflection was not saved', 'jlife-challenges' ), array( 'status' => 409 ) );
+		static function () use ( $user_id, $cid, $day_key, $text, $request, $base, $fresh ) {
+			$allowed = jlife_challenges_web_write_allowed( $user_id, $cid, $day_key, $base, $fresh );
+			if ( true !== $allowed ) {
+				return $allowed;
 			}
 			$id = jlife_challenges_save_draft( $user_id, $cid, $day_key, $text, isset( $request['share_groups'] ) ? (array) $request['share_groups'] : null );
 			if ( is_wp_error( $id ) ) {
@@ -314,7 +314,7 @@ function jlife_challenges_rest_save_draft( WP_REST_Request $request ) {
 	);
 	if ( is_wp_error( $saved ) ) {
 		$code = $saved->get_error_code();
-		$saved->add_data( array( 'status' => 'jlife_denied' === $code ? 403 : ( in_array( $code, array( 'jlife_entry_changed', 'jlife_entry_busy' ), true ) ? 409 : 400 ) ) );
+		$saved->add_data( array( 'status' => 'jlife_denied' === $code ? 403 : ( in_array( $code, array( 'jlife_device_copy_stale', 'jlife_entry_changed', 'jlife_entry_busy' ), true ) ? 409 : 400 ) ) );
 		return $saved;
 	}
 	return new WP_REST_Response(

@@ -964,26 +964,28 @@ function jlife_challenges_process_soap_request( $user_id, $view, $screen ) {
 		jlife_challenges_recover_soap_post();
 	}
 	// phpcs:enable WordPress.Security.NonceVerification.Missing
-	// The database wins: a page that put device writing in the box without sight of the saved record (jl_fresh)
-	// is refused once the day has one. Nothing is written; the redirect shows what is saved.
-	if ( isset( $_POST['jl_fresh'] ) && jlife_challenges_find_entry( $user_id, (int) $view['campaign']['id'], $view['day_key'] ) ) {
-		$state['redirect'] = add_query_arg( 'stale', 1, jlife_challenges_soap_return_url( $view, $screen ) );
-		return $state;
-	}
+	$fresh = isset( $_POST['jl_fresh'] ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- the nonce was verified above.
+	$stale = add_query_arg( 'stale', 1, jlife_challenges_soap_return_url( $view, $screen ) );
 	if ( ! in_array( $action, array( 'draft', 'submit' ), true ) ) {
+		// The database wins: a page that put device writing in the box without sight of the saved record (jl_fresh)
+		// is refused once the day has one. Nothing is written; the redirect shows what is saved.
+		if ( $fresh && jlife_challenges_find_entry( $user_id, (int) $view['campaign']['id'], $view['day_key'] ) ) {
+			$state['redirect'] = $stale;
+			return $state;
+		}
 		return jlife_challenges_process_soap_write( $user_id, $view, $screen, $state, $action );
 	}
-	// Draft and Submit run under the day's entry lock (entry-lock.php), shared with the autosave and the participant API.
-	// A page that carries an older saved version (jl_base) than the one saved now is refused like a stale device copy:
-	// nothing is written, and the redirect shows what is saved. A page from before jl_base existed is not checked.
-	$base = isset( $_POST['jl_base'] ) && is_string( $_POST['jl_base'] ) ? sanitize_key( wp_unslash( $_POST['jl_base'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- the nonce was verified above.
-	$out  = jlife_challenges_with_entry_lock(
+	// Draft and Submit: the #436 rule above, plus, when the entry guard is on (entry-lock.php: the participant API is open
+	// on this site), the saved-version check (jl_base), all decided under the day's lock. Refused: nothing is written and
+	// the redirect shows what is saved. With the guard off this behaves exactly as before.
+	$base = isset( $_POST['jl_base'] ) && is_string( $_POST['jl_base'] ) ? sanitize_key( wp_unslash( $_POST['jl_base'] ) ) : null; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- the nonce was verified above.
+	$out  = jlife_challenges_with_entry_guard(
 		$user_id,
 		(int) $view['campaign']['id'],
 		$view['day_key'],
-		static function () use ( $user_id, $view, $screen, $state, $action, $base ) {
-			if ( '' !== $base && ! jlife_challenges_entry_version_is_current( $user_id, (int) $view['campaign']['id'], $view['day_key'], $base ) ) {
-				$state['redirect'] = add_query_arg( 'stale', 1, jlife_challenges_soap_return_url( $view, $screen ) );
+		static function () use ( $user_id, $view, $screen, $state, $action, $base, $fresh, $stale ) {
+			if ( true !== jlife_challenges_web_write_allowed( $user_id, (int) $view['campaign']['id'], $view['day_key'], $base, $fresh ) ) {
+				$state['redirect'] = $stale;
 				return $state;
 			}
 			return jlife_challenges_process_soap_write( $user_id, $view, $screen, $state, $action );
