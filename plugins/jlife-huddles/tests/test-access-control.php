@@ -304,6 +304,20 @@ class Test_Access_Control extends WP_UnitTestCase {
 		$this->assertGreaterThanOrEqual( 1, $agg['completed'], 'link-actor progress lands in the aggregate' );
 	}
 
+	// ── Participant-API session (P1A) ───────────────────────────────────
+
+	/**
+	 * An app session acts only as its participant: own entry and own score.
+	 * Every huddle surface and every group surface stays denied.
+	 */
+	public function test_app_session_surfaces() {
+		$this->assertTrue( jlife_huddles_app_session_can( 'own_entry' ) );
+		$this->assertTrue( jlife_huddles_app_session_can( 'own_score' ) );
+		foreach ( array( 'thread', 'private_note', 'progress', 'progress_flags', 'progress_aggregate', 'group_share', 'group_feed', 'other_entry', 'leader_response', '' ) as $surface ) {
+			$this->assertFalse( jlife_huddles_app_session_can( $surface ), $surface );
+		}
+	}
+
 	// ── Account deletion ────────────────────────────────────────────────
 
 	/**

@@ -1,0 +1,142 @@
+<?php
+/**
+ * App sign-in and the one-hour session.
+ *
+ * - `request-code` issues a JLife Auth code with the `app_signin` purpose: same
+ *   answer for unknown addresses, staff get a notice and no code, JLife Auth's
+ *   network and email limits apply, and the email carries no website link.
+ * - `verify-code` accepts only an `app_signin` code. A website code (or a code
+ *   requested on the website after this one) is refused without being spent.
+ * - The session is a 256-bit random bearer token. Only its keyed hash is stored,
+ *   scoped to this site, for one hour. There is no renewal. `sign-out` deletes it.
+ * - Every request re-checks that the account exists and may use email codes
+ *   (no staff, no super admins): a promotion or deletion ends the session.
+ *
+ * @package jlife-mobile
+ */
+
+defined( 'ABSPATH' ) || exit;
+
+const JLIFE_MOBILE_SESSION_TTL = HOUR_IN_SECONDS;
+
+/**
+ * Transient key for a session token (site-scoped keyed hash; the token itself is never stored).
+ *
+ * @param string $token 64 hex.
+ * @return string
+ */
+function jlife_mobile_session_key( $token ) {
+	return 'jl_mobile_' . substr( jlife_auth_hash( 'mobile|' . get_current_blog_id() . '|' . $token ), 0, 40 );
+}
+
+/**
+ * The bearer token from the Authorization header, or ''.
+ *
+ * @param WP_REST_Request $request Request.
+ * @return string
+ */
+function jlife_mobile_bearer( $request ) {
+	return preg_match( '/^Bearer ([a-f0-9]{64})$/D', (string) $request->get_header( 'authorization' ), $match ) ? $match[1] : '';
+}
+
+/**
+ * The signed-in participant for this request, or 0.
+ *
+ * @param WP_REST_Request $request Request.
+ * @return int
+ */
+function jlife_mobile_identity( $request ) {
+	$token = jlife_mobile_bearer( $request );
+	if ( '' === $token ) {
+		return 0;
+	}
+	$session = get_transient( jlife_mobile_session_key( $token ) );
+	if ( ! is_array( $session ) || (int) ( $session['blog'] ?? 0 ) !== get_current_blog_id() || (int) ( $session['expires'] ?? 0 ) <= time() ) {
+		return 0;
+	}
+	$user = (int) ( $session['user'] ?? 0 );
+	// Still a participant here: the account exists, is not staff, and (multisite) still belongs to this site.
+	return $user > 0 && jlife_auth_email_code_allowed( $user ) && ( ! is_multisite() || is_user_member_of_blog( $user ) ) ? $user : 0;
+}
+
+/**
+ * Start a session for a verified participant.
+ *
+ * @param int $user_id Participant.
+ * @return array|WP_Error { token, expires_in }
+ */
+function jlife_mobile_start_session( $user_id ) {
+	$token = bin2hex( random_bytes( 32 ) );
+	$saved = set_transient(
+		jlife_mobile_session_key( $token ),
+		array(
+			'user'    => (int) $user_id,
+			'blog'    => get_current_blog_id(),
+			'expires' => time() + JLIFE_MOBILE_SESSION_TTL,
+		),
+		JLIFE_MOBILE_SESSION_TTL
+	);
+	if ( ! $saved ) {
+		return jlife_mobile_error( 'session_unavailable', __( 'Could not start a session. Request a new code.', 'jlife-mobile' ), 503 );
+	}
+	return array(
+		'token'      => $token,
+		'expires_in' => JLIFE_MOBILE_SESSION_TTL,
+	);
+}
+
+/**
+ * End the session named by the request's token.
+ *
+ * @param WP_REST_Request $request Request.
+ * @return array|WP_Error
+ */
+function jlife_mobile_sign_out( $request ) {
+	$key = jlife_mobile_session_key( jlife_mobile_bearer( $request ) );
+	if ( ! delete_transient( $key ) && false !== get_transient( $key ) ) {
+		return jlife_mobile_error( 'sign_out_failed', __( 'Could not sign out. Try again.', 'jlife-mobile' ), 503 );
+	}
+	return array( 'ok' => true );
+}
+
+/**
+ * `request-code` and `verify-code`.
+ *
+ * @param string $route request-code|verify-code.
+ * @param array  $data  JSON body.
+ * @return array|WP_Error
+ */
+function jlife_mobile_auth( $route, $data ) {
+	$email = isset( $data['email'] ) && is_string( $data['email'] ) && strlen( $data['email'] ) <= 254 ? jlife_auth_normalize_email( $data['email'] ) : '';
+	if ( '' === $email ) {
+		return jlife_mobile_error( 'invalid_email', __( 'Enter a valid email address.', 'jlife-mobile' ), 400 );
+	}
+	if ( 'request-code' === $route ) {
+		$result = jlife_auth_request_code( $email, 'app_signin', array(), jlife_auth_ip() );
+		if ( ! is_wp_error( $result ) ) {
+			return array( 'ok' => true );
+		}
+		switch ( $result->get_error_code() ) {
+			case 'jlife_auth_slow_down':
+				return jlife_mobile_error( 'slow_down', $result->get_error_message(), 429 );
+			case 'jlife_auth_email':
+				return jlife_mobile_error( 'invalid_email', $result->get_error_message(), 400 );
+			default:
+				return jlife_mobile_error( 'session_unavailable', __( 'Sign-in is unavailable.', 'jlife-mobile' ), 503 );
+		}
+	}
+	$invalid = jlife_mobile_error( 'invalid_code', __( 'That code is invalid or expired. Request a new one if needed.', 'jlife-mobile' ), 400 );
+	if ( ! isset( $data['code'] ) || ! is_string( $data['code'] ) || ! preg_match( '/^[0-9]{6}$/D', $data['code'] ) ) {
+		return $invalid;
+	}
+	if ( ! jlife_auth_rate_ok( 'mobile-verify|' . jlife_auth_ip(), 40, 5 * MINUTE_IN_SECONDS ) ) {
+		return jlife_mobile_error( 'slow_down', __( 'Too many attempts. Try again in a few minutes.', 'jlife-mobile' ), 429 );
+	}
+	// The app verifier: only an app_signin code, checked and claimed on the same record. Never the enrollment path.
+	$checked = jlife_auth_check_app_signin_code( $email, $data['code'] );
+	$user    = get_user_by( 'email', $email );
+	if ( is_wp_error( $checked ) || 'app_signin' !== ( $checked['purpose'] ?? '' ) || ! $user || ! jlife_auth_email_code_allowed( $user->ID ) ) {
+		return $invalid;
+	}
+	return jlife_mobile_start_session( (int) $user->ID );
+}

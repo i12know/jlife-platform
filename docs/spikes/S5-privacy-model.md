@@ -27,9 +27,22 @@ progress flags (P-flags, per-member status values), progress aggregate
 | Anonymous | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | S4 magic-link actor | ❌ | ❌ | ❌ | ❌ | write progress + leader-visible response only | ❌ | ❌ |
 | Coach/pastor (pilot default) | ❌ | ❌ | ❌ | ❌ | — | ❌ | via leader/HUB tile only |
+| Participant API session (P1A, `jlife-mobile`, proposed) | ❌ | ❌ | ❌ | ❌ | ❌ (own campaign entry and score only; see below) | ❌ | ❌ |
 
 Unknown huddle (no membership data): **everything denied** — the gate fails
 closed.
+
+The participant API row is an addition (P1A, proposed, inert by default). Its
+bearer session reaches none of the objects above. It may reach only two
+surfaces outside this table: the participant's **own** campaign entry
+(read, save a private draft, submit) and their **own** score.
+`jlife_huddles_app_session_can()` allows exactly `own_entry` and `own_score`
+and denies everything else: thread, private note, progress, flags,
+aggregate, group share and feed, another participant's entry, and leader
+responses. Each read and write also goes through the challenges entry gate
+(`jlife_challenges_can_read_entry` / `can_write_entry`). Sharing to a group
+is not offered. Tests: `test_app_session_surfaces` (jlife-huddles) and the
+jlife-mobile suite.
 
 ## Implementation
 

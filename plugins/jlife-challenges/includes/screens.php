@@ -118,7 +118,7 @@ function jlife_challenges_page_html( $title, $body, $active = '', $script = '', 
 
 	$scripts  = '';
 	$versions = array(
-		'soap'       => 14,
+		'soap'       => 15,
 		'share'      => 5,
 		'reminder'   => 3,
 		'bible'      => 2,
@@ -970,6 +970,46 @@ function jlife_challenges_process_soap_request( $user_id, $view, $screen ) {
 		$state['redirect'] = add_query_arg( 'stale', 1, jlife_challenges_soap_return_url( $view, $screen ) );
 		return $state;
 	}
+	if ( ! in_array( $action, array( 'draft', 'submit' ), true ) ) {
+		return jlife_challenges_process_soap_write( $user_id, $view, $screen, $state, $action );
+	}
+	// Draft and Submit run under the day's entry lock (entry-lock.php), shared with the autosave and the participant API.
+	// A page that carries an older saved version (jl_base) than the one saved now is refused like a stale device copy:
+	// nothing is written, and the redirect shows what is saved. A page from before jl_base existed is not checked.
+	$base = isset( $_POST['jl_base'] ) && is_string( $_POST['jl_base'] ) ? sanitize_key( wp_unslash( $_POST['jl_base'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- the nonce was verified above.
+	$out  = jlife_challenges_with_entry_lock(
+		$user_id,
+		(int) $view['campaign']['id'],
+		$view['day_key'],
+		static function () use ( $user_id, $view, $screen, $state, $action, $base ) {
+			if ( '' !== $base && ! jlife_challenges_entry_version_is_current( $user_id, (int) $view['campaign']['id'], $view['day_key'], $base ) ) {
+				$state['redirect'] = add_query_arg( 'stale', 1, jlife_challenges_soap_return_url( $view, $screen ) );
+				return $state;
+			}
+			return jlife_challenges_process_soap_write( $user_id, $view, $screen, $state, $action );
+		}
+	);
+	if ( is_wp_error( $out ) ) {
+		$state['text']   = jlife_challenges_posted_text();
+		$state['posted'] = true;
+		$state['error']  = $out->get_error_message();
+		return $state;
+	}
+	return $out;
+}
+
+/**
+ * The write part of a SOAP form POST (nonce, day and stale checks already passed).
+ *
+ * @param int    $user_id Author.
+ * @param array  $view    Day view.
+ * @param string $screen  'today' or 'soap'.
+ * @param array  $state   Page state so far.
+ * @param string $action  submit|draft|template|photo_remove.
+ * @return array Page state.
+ */
+function jlife_challenges_process_soap_write( $user_id, $view, $screen, $state, $action ) {
+	// phpcs:disable WordPress.Security.NonceVerification.Missing -- the caller verified the nonce against the campaign and day.
 	$text            = jlife_challenges_posted_text();
 	$state['text']   = $text;
 	$state['posted'] = true;
@@ -1033,6 +1073,7 @@ function jlife_challenges_process_soap_request( $user_id, $view, $screen ) {
 		$flags['share_failed'] = $failed;
 	}
 	$state['redirect'] = add_query_arg( $flags, $return );
+	// phpcs:enable WordPress.Security.NonceVerification.Missing
 	return $state;
 }
 
@@ -1291,6 +1332,8 @@ function jlife_challenges_render_soap_panel_parts( $view, $state = array() ) {
 		. wp_nonce_field( 'jlife_soap_' . $view['campaign']['id'] . '_' . $view['day_key'], '_jlife_soap', true, false )
 		. '<input type="hidden" name="jl_day" value="' . esc_attr( $view['day_key'] ) . '">'
 		. '<input type="hidden" name="jl_campaign" value="' . esc_attr( (string) $view['campaign']['id'] ) . '">'
+		// The saved version this page shows (entry-lock.php); soap.js moves it forward after each autosave.
+		. '<input type="hidden" name="jl_base" value="' . esc_attr( jlife_challenges_entry_version( $entry ? $entry : null ) ) . '">'
 		. ( $carried ? jlife_challenges_render_carried_note( $groups, jlife_challenges_carried_ticks( $entry ) ) : '' )
 		. '<label for="jl-text">' . esc_html( $guided ? __( 'My reflection', 'jlife-challenges' ) : __( 'My SOAP', 'jlife-challenges' ) ) . '</label>';
 	// No reference chips here (#188): the reference is typed under S.

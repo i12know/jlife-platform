@@ -229,6 +229,7 @@ return array(
 		'There is nothing to share yet.' => 'Chưa có gì để chia sẻ.',
 		'An organizer hid your post for this day, so it was not posted again.' => 'Ban tổ chức đã ẩn bài của bạn cho ngày này, nên bài không được đăng lại.',
 		'This reflection was not saved' => 'Bài suy ngẫm này chưa được lưu',
+		'Another save of this reflection is still in progress. Please try again.' => 'Bài suy ngẫm này đang được lưu ở một nơi khác. Vui lòng thử lại.',
 		'This page is out of date or the reading day is unavailable. Copy your words before opening Today again.' => 'Trang này đã cũ hoặc ngày đọc này không còn khả dụng. Hãy sao chép phần bạn đã viết trước khi mở lại trang Hôm nay.',
 		'Restore unsaved writing from this device' => 'Khôi phục phần chưa lưu trên thiết bị này',
 		'Could not save. Keep this page open or copy your words before leaving.' => 'Không thể lưu. Hãy giữ trang này mở hoặc sao chép phần bạn đã viết trước khi rời trang.',

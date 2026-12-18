@@ -233,3 +233,19 @@ function jlife_huddles_can_read_progress_aggregate( $viewer_user_id, $dt_group_i
 function jlife_huddles_link_actor_can( $surface ) {
 	return in_array( $surface, array( 'progress', 'leader_response' ), true );
 }
+
+/**
+ * May a participant-API session (jlife-mobile bearer token, P1A) touch this surface at all?
+ *
+ * The session acts only as the signed-in participant: their own campaign
+ * entry (author-only, through the jlife-challenges entry gate) and their own
+ * official score. Never huddle threads, private notes, huddle progress,
+ * someone else's data, group shares or group feeds, and never staff powers.
+ *
+ * @param string $surface One of 'own_entry', 'own_score', 'thread', 'private_note', 'progress',
+ *                        'progress_flags', 'progress_aggregate', 'group_share', 'group_feed', 'other_entry'.
+ * @return bool
+ */
+function jlife_huddles_app_session_can( $surface ) {
+	return in_array( $surface, array( 'own_entry', 'own_score' ), true );
+}

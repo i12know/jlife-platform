@@ -72,6 +72,11 @@ function jlife_challenges_register_rest() {
 					'type'     => 'boolean',
 					'required' => false,
 				),
+				// The saved version this page last saw (entry-lock.php). An older one writes nothing.
+				'base'         => array(
+					'type'     => 'string',
+					'required' => false,
+				),
 			),
 			'callback'            => 'jlife_challenges_rest_save_draft',
 		)
@@ -284,21 +289,39 @@ function jlife_challenges_rest_save_draft( WP_REST_Request $request ) {
 	if ( $request['fresh'] && jlife_challenges_find_entry( get_current_user_id(), (int) $request['campaign_id'], (string) $request['day_key'] ) ) {
 		return new WP_Error( 'jlife_device_copy_stale', __( 'This reflection was not saved', 'jlife-challenges' ), array( 'status' => 409 ) );
 	}
-	$id = jlife_challenges_save_draft(
-		get_current_user_id(),
-		(int) $request['campaign_id'],
-		(string) $request['day_key'],
-		$text,
-		isset( $request['share_groups'] ) ? (array) $request['share_groups'] : null
+	$user_id = get_current_user_id();
+	$cid     = (int) $request['campaign_id'];
+	$day_key = (string) $request['day_key'];
+	$base    = isset( $request['base'] ) && is_string( $request['base'] ) && '' !== $request['base'] ? $request['base'] : null;
+	$saved   = jlife_challenges_with_entry_lock(
+		$user_id,
+		$cid,
+		$day_key,
+		static function () use ( $user_id, $cid, $day_key, $text, $request, $base ) {
+			// What is saved wins: a page holding an older version than the saved one writes nothing (P1A, #2).
+			if ( null !== $base && ! jlife_challenges_entry_version_is_current( $user_id, $cid, $day_key, $base ) ) {
+				return new WP_Error( 'jlife_entry_changed', __( 'This reflection was not saved', 'jlife-challenges' ), array( 'status' => 409 ) );
+			}
+			$id = jlife_challenges_save_draft( $user_id, $cid, $day_key, $text, isset( $request['share_groups'] ) ? (array) $request['share_groups'] : null );
+			if ( is_wp_error( $id ) ) {
+				return $id;
+			}
+			return array(
+				'id'      => $id,
+				'version' => jlife_challenges_entry_version( jlife_challenges_find_entry( $user_id, $cid, $day_key ) ),
+			);
+		}
 	);
-	if ( is_wp_error( $id ) ) {
-		$id->add_data( array( 'status' => 'jlife_denied' === $id->get_error_code() ? 403 : 400 ) );
-		return $id;
+	if ( is_wp_error( $saved ) ) {
+		$code = $saved->get_error_code();
+		$saved->add_data( array( 'status' => 'jlife_denied' === $code ? 403 : ( in_array( $code, array( 'jlife_entry_changed', 'jlife_entry_busy' ), true ) ? 409 : 400 ) ) );
+		return $saved;
 	}
 	return new WP_REST_Response(
 		array(
 			'saved'    => true,
-			'entry_id' => $id,
+			'entry_id' => $saved['id'],
+			'version'  => $saved['version'],
 		),
 		200
 	);

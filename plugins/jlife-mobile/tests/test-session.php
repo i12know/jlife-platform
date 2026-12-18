@@ -1,0 +1,216 @@
+<?php
+/**
+ * App sign-in codes, the one-hour session, revocation, staff and eligibility.
+ *
+ * @package jlife-mobile
+ */
+
+/**
+ * Session tests.
+ */
+class Test_Mobile_Session extends Jlife_Mobile_TestCase {
+
+	/**
+	 * The app code email is code-only: no website button, link or resume token.
+	 */
+	public function test_request_code_sends_code_only_email() {
+		$r = $this->api( 'POST', 'request-code', array( 'email' => 'Mobile-A@Example.test' ) );
+		$this->assertSame( 200, $r->get_status() );
+		$this->assertSame( array( 'ok' => true ), $r->get_data() );
+		$sent = $this->sent();
+		$this->assertCount( 1, $sent );
+		$this->assertMatchesRegularExpression( '/\b\d{6}\b/', $sent[0]['body'] );
+		$this->assertStringNotContainsString( 'resume=', $sent[0]['body'] );
+		$this->assertStringNotContainsString( '/signin/', $sent[0]['body'] );
+		$this->assertStringNotContainsString( 'http', $sent[0]['body'] );
+	}
+
+	/**
+	 * Unknown and staff addresses get the same answer; no code goes out for either.
+	 */
+	public function test_unknown_and_staff_get_same_answer_and_no_code() {
+		$staff = self::factory()->user->create(
+			array(
+				'role'       => 'editor',
+				'user_email' => 'mobile-staff@example.test',
+			)
+		);
+		$this->assertIsInt( $staff );
+		$unknown = $this->api( 'POST', 'request-code', array( 'email' => 'nobody@example.test' ) );
+		$this->assertSame( array( 200, array( 'ok' => true ) ), array( $unknown->get_status(), $unknown->get_data() ) );
+		$this->assertCount( 0, $this->sent() );
+		$staffed = $this->api( 'POST', 'request-code', array( 'email' => 'mobile-staff@example.test' ) );
+		$this->assertSame( array( 200, array( 'ok' => true ) ), array( $staffed->get_status(), $staffed->get_data() ) );
+		$this->assertCount( 1, $this->sent(), 'staff get the notice' );
+		$this->assertDoesNotMatchRegularExpression( '/\b\d{6}\b/', $this->sent()[0]['body'], 'and no code' );
+		$this->assertSame( 400, $this->api( 'POST', 'request-code', array( 'email' => 'not an address' ) )->get_status() );
+	}
+
+	/**
+	 * A website code is not an app code: refused here without being spent, and still works on the website.
+	 */
+	public function test_web_code_is_refused_and_not_spent() {
+		$this->assertTrue( jlife_auth_request_code( 'mobile-a@example.test', 'signin' ) );
+		$code = $this->last_code();
+		$r    = $this->api(
+			'POST',
+			'verify-code',
+			array(
+				'email' => 'mobile-a@example.test',
+				'code'  => $code,
+			)
+		);
+		$this->assertSame( 400, $r->get_status() );
+		$this->assertSame( 'invalid_code', $r->get_data()['code'] );
+		$this->assertSame( 'signin', jlife_auth_complete( 'mobile-a@example.test', $code )['purpose'], 'web sign-in regression: the code still signs in on the website' );
+	}
+
+	/**
+	 * An app code works once, issues a 64-hex one-hour token, and cannot be reused.
+	 */
+	public function test_verify_issues_one_hour_token_once() {
+		$this->api( 'POST', 'request-code', array( 'email' => 'mobile-a@example.test' ) );
+		$code = $this->last_code();
+		$body = array(
+			'email' => 'mobile-a@example.test',
+			'code'  => $code,
+		);
+		$r    = $this->api( 'POST', 'verify-code', $body );
+		$this->assertSame( 200, $r->get_status() );
+		$this->assertMatchesRegularExpression( '/^[a-f0-9]{64}$/', $r->get_data()['token'] );
+		$this->assertSame( 3600, $r->get_data()['expires_in'] );
+		$again = $this->api( 'POST', 'verify-code', $body );
+		$this->assertSame( 'invalid_code', $again->get_data()['code'] );
+		// The token itself is never stored: only a keyed hash names the session.
+		global $wpdb;
+		$this->assertSame( '0', (string) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->options} WHERE option_name LIKE %s OR option_value LIKE %s", '%' . $wpdb->esc_like( $r->get_data()['token'] ) . '%', '%' . $wpdb->esc_like( $r->get_data()['token'] ) . '%' ) ) ); // phpcs:ignore WordPress.DB
+	}
+
+	/**
+	 * A newer web request replaces an unused app code (one live code per address).
+	 */
+	public function test_newer_web_request_replaces_app_code() {
+		$this->api( 'POST', 'request-code', array( 'email' => 'mobile-a@example.test' ) );
+		$app = $this->last_code();
+		$this->assertTrue( jlife_auth_request_code( 'mobile-a@example.test', 'signin' ) );
+		$r = $this->api(
+			'POST',
+			'verify-code',
+			array(
+				'email' => 'mobile-a@example.test',
+				'code'  => $app,
+			)
+		);
+		$this->assertSame( 'invalid_code', $r->get_data()['code'] );
+	}
+
+	/**
+	 * Sign-out revokes the token; a revoked, malformed or missing token is signed out.
+	 */
+	public function test_sign_out_revokes() {
+		$token = $this->sign_in( 'a' );
+		$this->assertSame( 200, $this->api( 'GET', 'today', array(), $token )->get_status() );
+		$this->assertSame( array( 'ok' => true ), $this->api( 'POST', 'sign-out', array(), $token )->get_data() );
+		foreach ( array( $token, str_repeat( 'f', 64 ), 'short', null ) as $bad ) {
+			$r = $this->api( 'GET', 'today', array(), $bad );
+			$this->assertSame( 401, $r->get_status() );
+			$this->assertSame( 'signed_out', $r->get_data()['code'] );
+		}
+	}
+
+	/**
+	 * After an hour the session is over, even if storage still holds it.
+	 */
+	public function test_expired_session_is_signed_out() {
+		$token        = $this->sign_in( 'a' );
+		$key          = jlife_mobile_session_key( $token );
+		$s            = get_transient( $key );
+		$s['expires'] = time() - 1;
+		set_transient( $key, $s, 60 );
+		$this->assertSame( 401, $this->api( 'GET', 'today', array(), $token )->get_status() );
+	}
+
+	/**
+	 * Promotion to staff or account deletion ends a live session at once; no staff privileges ever.
+	 */
+	public function test_staff_promotion_and_deletion_end_session() {
+		$token = $this->sign_in( 'a' );
+		( new WP_User( $this->u['a'] ) )->set_role( 'editor' );
+		$this->assertSame( 401, $this->api( 'GET', 'today', array(), $token )->get_status() );
+
+		$token_b = $this->sign_in( 'b' );
+		require_once ABSPATH . 'wp-admin/includes/user.php';
+		wp_delete_user( $this->u['b'] );
+		$this->assertSame( 401, $this->api( 'GET', 'today', array(), $token_b )->get_status() );
+	}
+
+	/**
+	 * Missing consent: reads say setup_required, writes are refused.
+	 */
+	public function test_consent_gate() {
+		$token = $this->sign_in( 'a' );
+		delete_user_meta( $this->u['a'], 'jlife_consent_version' );
+		$this->assertSame( array( 'state' => 'setup_required' ), $this->api( 'GET', 'today', array(), $token )->get_data() );
+		$this->assertSame( array( 'state' => 'setup_required' ), $this->api( 'GET', 'day', array( 'day_key' => 'd001' ), $token )->get_data() );
+		$w = $this->api(
+			'POST',
+			'submit',
+			array(
+				'campaign_id' => $this->campaign,
+				'day_key'     => 'd001',
+				'version'     => jlife_challenges_entry_version( null ),
+				'text'        => $this->soap(),
+			),
+			$token
+		);
+		$this->assertSame( 403, $w->get_status() );
+		$this->assertSame( 'setup_required', $w->get_data()['code'] );
+		$this->assertSame( 0, $this->rows( 'soap_entries', $this->u['a'] ) );
+	}
+
+	/**
+	 * Not enrolled: reads say so, writes are refused, nothing is created.
+	 */
+	public function test_enrollment_gate() {
+		$token = $this->sign_in( 'outsider' );
+		$this->assertSame( array( 'state' => 'not_enrolled' ), $this->api( 'GET', 'today', array(), $token )->get_data() );
+		$this->assertSame( array( 'state' => 'not_enrolled' ), $this->api( 'GET', 'day', array( 'day_key' => 'd001' ), $token )->get_data() );
+		foreach ( array( 'submit', 'day/submit' ) as $route ) {
+			$w = $this->api(
+				'POST',
+				$route,
+				array(
+					'campaign_id' => $this->campaign,
+					'day_key'     => 'd001',
+					'version'     => jlife_challenges_entry_version( null ),
+					'text'        => $this->soap(),
+				),
+				$token
+			);
+			$this->assertSame( 403, $w->get_status(), $route );
+			$this->assertSame( 'not_enrolled', $w->get_data()['code'] );
+		}
+		$this->assertSame( 0, $this->rows( 'soap_entries', $this->u['outsider'] ) );
+	}
+
+	/**
+	 * The verify limit per network applies.
+	 */
+	public function test_verify_rate_limit() {
+		$_SERVER['REMOTE_ADDR'] = '198.51.100.7';
+		$codes                  = array();
+		for ( $i = 0; $i < 41; $i++ ) {
+			$codes[] = $this->api(
+				'POST',
+				'verify-code',
+				array(
+					'email' => 'mobile-a@example.test',
+					'code'  => '000000',
+				)
+			)->get_data()['code'];
+		}
+		$this->assertSame( 'invalid_code', $codes[0] );
+		$this->assertSame( 'slow_down', end( $codes ) );
+		unset( $_SERVER['REMOTE_ADDR'] );
+	}
+}
