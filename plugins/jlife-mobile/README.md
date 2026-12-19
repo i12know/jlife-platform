@@ -489,8 +489,8 @@ GPL-2.0-or-later, like the rest of the first-party software here. This
 covers code only, not content.
 
 - **Original author:** the RPers review candidate is by DBL, as named in its
-  commit author field. The credit name and form are **[OWNER TO CONFIRM with
-  the author]**. The candidate is RPers commit `063a287`, which contains
+  commit author field. Credited as "DBL", the form the author asked for in
+  a written declaration (2026-12-19 UTC). The candidate is RPers commit `063a287`, which contains
   `eb468b1`. Blob SHAs at `063a287`:
   - `jlife-mobile.php`: `cf1dcb8d705ec1d00d123567fcb0617eda16011c`
   - `jlife-auth-407e5f1.patch`: `5c20b75fd0747b7d1a78a0b1832a4439db51accb`
@@ -518,5 +518,5 @@ covers code only, not content.
 - **Not yet contributable.** Before any push or PR, this needs:
   - written permission from the rights holder (**[OWNER TO CONFIRM]**) to
     publish the adaptation under GPL-2.0-or-later;
-  - the agreed credit added here and in the plugin header;
+  - the agreed credit added here and in the plugin header (done: "DBL");
   - a DCO sign-off by a human contributor. No agent has certified the DCO.

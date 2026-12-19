@@ -14,8 +14,8 @@
  * Domain Path:       /languages
  *
  * Provenance: adapted, with AI assistance, from the RPers integration review
- * candidate by DBL (RPers 063a287, which contains eb468b1; credit form to be
- * confirmed with the author). The route set and selected-day design are
+ * candidate by DBL (RPers 063a287, which contains eb468b1; credited as "DBL"
+ * at the author's request). The route set and selected-day design are
  * derived from it. See plugins/jlife-mobile/README.md ("Provenance and
  * licence"). Not a supported API.
  *
