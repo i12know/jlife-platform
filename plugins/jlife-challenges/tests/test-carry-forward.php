@@ -380,6 +380,70 @@ class Test_Carry_Forward extends JLife_Challenges_TestCase {
 	}
 
 	/**
+	 * A photo-only carry whose photo copy fails removes only its own untouched placeholder (P1A review). Writing saved
+	 * to that row in the meantime, by another tab or the participant API, keeps its text and its point.
+	 */
+	public function test_failed_photo_copy_never_deletes_saved_writing() {
+		global $wpdb;
+		$entries = jlife_challenges_table( 'soap_entries' );
+		$wpdb->update(
+			$entries,
+			array( 'body' => '' ),
+			array(
+				'user_id'     => $this->p['me'],
+				'campaign_id' => $this->pilot,
+				'day_key'     => 'd001',
+			)
+		);
+		$source = jlife_challenges_day_photo( $this->p['me'], $this->pilot, 'd001' );
+		wp_delete_file( jlife_challenges_photo_path( $source['thumb'] ) ); // The source still counts as a photo, but its copy now fails.
+
+		// Nobody else writes: the placeholder goes, and the next view tries again.
+		$this->assertNull( $this->open_day() );
+		$this->assertSame( 0, $this->official_rows( 'soap_entries' ) );
+
+		// Another writer saves and scores this day between the placeholder and its cleanup.
+		$me      = $this->p['me'];
+		$text    = $this->text( 'confirmed' );
+		$cid     = $this->official;
+		$done    = false;
+		$between = static function ( $query ) use ( $entries, $me, $cid, $text, &$done ) {
+			if ( ! $done && 0 === strpos( ltrim( $query ), "DELETE FROM {$entries} WHERE id =" ) ) {
+				$done = true;
+				jlife_challenges_submit( $me, $cid, 'd001', $text );
+			}
+			return $query;
+		};
+		add_filter( 'query', $between );
+		$this->open_day();
+		remove_filter( 'query', $between );
+		$this->assertTrue( $done, 'the cleanup ran after the other save' );
+		$entry = jlife_challenges_find_entry( $me, $cid, 'd001' );
+		$this->assertIsArray( $entry, 'the saved row is not deleted' );
+		$this->assertSame( $text, $entry['body'] );
+		$this->assertSame( 'submitted', $entry['status'] );
+		$this->assertSame( 'earned', jlife_challenges_ledger_row( $cid, $me, 'd001' )['status'] );
+	}
+
+	/**
+	 * While the entry guard is on, the carried draft is made under the day's lock: if another writer holds it, the
+	 * page shows without carrying, and the next view carries.
+	 */
+	public function test_carry_waits_for_the_day_lock_when_the_guard_is_on() {
+		add_filter( 'jlife_challenges_entry_guard', '__return_true' );
+		$other = new wpdb( DB_USER, DB_PASSWORD, DB_NAME, DB_HOST );
+		$name  = jlife_challenges_entry_lock_name( $this->p['me'], $this->official, 'd001' );
+		$this->assertSame( '1', (string) $other->get_var( $other->prepare( 'SELECT GET_LOCK(%s, 0)', $name ) ) );
+		try {
+			$this->assertNull( $this->open_day() );
+			$this->assertSame( 0, $this->official_rows( 'soap_entries' ) );
+		} finally {
+			$other->close();
+		}
+		$this->assertStringContainsString( '(mine one)', $this->open_day()['body'] );
+	}
+
+	/**
 	 * Nothing the person already has for the day is touched, even an empty row.
 	 */
 	public function test_existing_marathon_writing_is_never_overwritten() {

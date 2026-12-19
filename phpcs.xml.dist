@@ -27,6 +27,7 @@
 				<element value="jlife-challenges"/>
 				<element value="jlife-auth"/>
 				<element value="jlife-scripture"/>
+				<element value="jlife-mobile"/>
 			</property>
 		</properties>
 	</rule>

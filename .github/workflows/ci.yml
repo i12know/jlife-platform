@@ -41,6 +41,8 @@ jobs:
         run: bash bin/latoc/test-qa-workflow.sh
       - name: Restore-test script fails on any difference or failed query (#183)
         run: bash bin/deploy/test-restore-test.sh
+      - name: Production bundle carries jlife-mobile, installed but never activated
+        run: bash bin/deploy/test-native-packaging.sh
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'
@@ -125,7 +127,7 @@ jobs:
           TEST_PHP: ${{ matrix.php }}
         run: |
           node -e 'require("fs").writeFileSync(".wp-env.override.json", JSON.stringify({phpVersion: process.env.TEST_PHP, mappings: {"latoc-installer-tests": "./bin/latoc"}}))'
-          for p in jlife-huddles jlife-studies jlife-challenges jlife-auth jlife-scripture; do
+          for p in jlife-huddles jlife-studies jlife-challenges jlife-auth jlife-scripture jlife-mobile; do
             (cd "plugins/$p" && composer config platform.php "$TEST_PHP.0")
           done
       - name: Install plugin test dependencies
@@ -143,6 +145,9 @@ jobs:
       - name: Install jlife-scripture test dependencies
         run: composer install --no-interaction --no-progress
         working-directory: plugins/jlife-scripture
+      - name: Install jlife-mobile test dependencies
+        run: composer install --no-interaction --no-progress
+        working-directory: plugins/jlife-mobile
       - name: Start wp-env
         run: npx wp-env start
       - name: Assert the actual PHP branch in every wp-env container
@@ -152,7 +157,7 @@ jobs:
           for container in wordpress cli tests-wordpress tests-cli; do
             npx wp-env run "$container" php -r "echo PHP_VERSION, PHP_EOL; exit(PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION === '$TEST_PHP' ? 0 : 1);"
           done
-          for p in jlife-huddles jlife-studies jlife-challenges jlife-auth jlife-scripture; do
+          for p in jlife-huddles jlife-studies jlife-challenges jlife-auth jlife-scripture jlife-mobile; do
             npx wp-env run tests-cli --env-cwd="wp-content/plugins/$p" composer check-platform-reqs
           done
       - name: Verify installer policy races through real WordPress mail dispatch
@@ -180,6 +185,10 @@ jobs:
         run: npx wp-env run tests-cli --env-cwd=wp-content/plugins/jlife-auth env WP_MULTISITE=1 vendor/bin/phpunit --filter Test_Code_Eligibility
       - name: Verify roster agreement stays within its multisite blog
         run: npx wp-env run tests-cli --env-cwd=wp-content/plugins/jlife-challenges env WP_MULTISITE=1 vendor/bin/phpunit --filter test_multisite_roster_agreement_does_not_follow_the_user_to_another_blog
+      - name: Run jlife-mobile test suite (participant API; inert unless configured)
+        run: npx wp-env run tests-cli --env-cwd=wp-content/plugins/jlife-mobile vendor/bin/phpunit
+      - name: Verify the participant API stays on its one multisite blog
+        run: npx wp-env run tests-cli --env-cwd=wp-content/plugins/jlife-mobile env WP_MULTISITE=1 vendor/bin/phpunit
 
   dependency-audit:
     # Advisory checks (#57). Non-blocking for now: findings show as warnings
@@ -203,7 +212,7 @@ jobs:
         run: composer audit --locked || echo "::warning::composer audit reported vulnerabilities"
       - name: composer audit (plugin test dependencies)
         run: |
-          for p in plugins/jlife-huddles plugins/jlife-studies plugins/jlife-challenges plugins/jlife-auth plugins/jlife-scripture; do
+          for p in plugins/jlife-huddles plugins/jlife-studies plugins/jlife-challenges plugins/jlife-auth plugins/jlife-scripture plugins/jlife-mobile; do
             (cd "$p" && composer install --no-interaction --no-progress --quiet && composer audit) \
               || echo "::warning::composer audit reported vulnerabilities in $p"
           done

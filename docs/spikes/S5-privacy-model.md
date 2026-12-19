@@ -27,9 +27,47 @@ progress flags (P-flags, per-member status values), progress aggregate
 | Anonymous | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | S4 magic-link actor | ❌ | ❌ | ❌ | ❌ | write progress + leader-visible response only | ❌ | ❌ |
 | Coach/pastor (pilot default) | ❌ | ❌ | ❌ | ❌ | — | ❌ | via leader/HUB tile only |
+| Participant API session (P1A, `jlife-mobile`, proposed) | ❌ | ❌ | ❌ | ❌ | ❌ (own campaign entry and score only; see below) | ❌ | ❌ |
 
 Unknown huddle (no membership data): **everything denied** — the gate fails
 closed.
+
+The participant API row is an addition (P1A, proposed, inert by default). Its
+bearer session reaches none of the objects above. It may reach only two
+surfaces outside this table: the participant's **own** campaign entry (read,
+save a private draft, submit, verify a receipt) and their **own** score.
+
+- **The gate comes first.** `jlife_huddles_app_session_can()` allows exactly
+  `own_entry` and `own_score`. It is checked at dispatch, before any
+  participant data is read. It denies thread, private note, progress, flags,
+  aggregate, group share and feed, another participant's entry, and leader
+  responses.
+- **Reads are private and have no side effects.** The API reads the day only
+  through JLife's private day view
+  (`jlife_challenges_day_view( …, array( 'group' => false ) )`). It reads no
+  group content (leader thoughts, other members' shares, share choices) and
+  never runs the scheduled-share release, so no API call publishes,
+  withdraws or changes a share or roster participation.
+- **Entry gates.** Each read, write and receipt check also goes through the
+  challenges author and enrollment gates (`jlife_challenges_can_read_entry` /
+  `can_write_entry`). Sharing to a group is not offered.
+- **Retention.** A request-ID replay record holds no reflection text: a keyed
+  fingerprint, the scoring outcome and the signed receipt only. Each is its
+  own per-site user option, one per participant, campaign, day and request ID.
+  - **Lookup:** a record is honoured for one hour.
+  - **Storage:** expired records stay in the database until the participant's
+    next confirmed write with a request ID deletes them. If none comes, they
+    stay until deleted, for example when the plugin is removed. A live record
+    is never deleted early.
+  - **Limit:** at most 200 live records per participant per site, enforced
+    under a per-participant replay lock. A failed lookup or count writes
+    nothing.
+
+  A receipt holds no text either. The participant's subject in it is a
+  site-scoped hash, never the user ID.
+- **Tests:** `test_app_session_surfaces` (jlife-huddles), and in jlife-mobile
+  `test-isolation.php` (no group state change, receipt gating) and the rest
+  of the suite.
 
 ## Implementation
 
