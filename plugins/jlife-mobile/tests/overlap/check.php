@@ -55,7 +55,7 @@ $jlife_out = array( 'group_tables' => array() );
 foreach ( array( 'group_shares', 'group_members', 'share_encouragements', 'share_replies', 'audit_log' ) as $jlife_t ) {
 	$jlife_out['group_tables'][ $jlife_t ] = (int) $jlife_db->get_var( 'SELECT COUNT(*) FROM ' . jlife_challenges_table( $jlife_t ) );
 }
-$jlife_out['users']                   = array();
+$jlife_out['users'] = array();
 foreach ( array_map( 'intval', explode( ',', (string) $args[1] ) ) as $jlife_uid ) {
 	$jlife_rows = array();
 	foreach ( (array) $jlife_db->get_results( $jlife_db->prepare( 'SELECT id, day_key, status, revision, body FROM ' . jlife_challenges_table( 'soap_entries' ) . ' WHERE user_id = %d AND campaign_id = %d ORDER BY day_key', $jlife_uid, $jlife_cid ), ARRAY_A ) as $jlife_e ) {

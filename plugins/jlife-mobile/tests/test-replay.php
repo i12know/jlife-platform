@@ -439,10 +439,10 @@ class Test_Mobile_Replay extends Jlife_Mobile_TestCase {
 	 */
 	public function test_failed_sql_with_reflection_text_is_not_logged() {
 		global $wpdb, $EZSQL_ERROR; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase
-		$a      = $this->sign_in( 'a' );
-		$day    = $this->api( 'GET', 'today', array(), $a )->get_data();
-		$marker = 'ZZPRIVATEMARKER' . wp_rand( 1000, 9999 );
-		$break  = static function ( $query ) use ( $marker ) {
+		$a        = $this->sign_in( 'a' );
+		$day      = $this->api( 'GET', 'today', array(), $a )->get_data();
+		$marker   = 'ZZPRIVATEMARKER' . wp_rand( 1000, 9999 );
+		$break    = static function ( $query ) use ( $marker ) {
 			// The first write that carries the text goes to a missing table; the failed SQL still holds the text.
 			return false !== strpos( $query, $marker ) && preg_match( '/^\s*(INSERT|UPDATE)/i', $query ) ? preg_replace( '/`[^`]+`/', '`jlife_no_such_table`', $query, 1 ) : $query;
 		};
@@ -452,7 +452,7 @@ class Test_Mobile_Replay extends Jlife_Mobile_TestCase {
 		$before   = is_array( $EZSQL_ERROR ) ? count( $EZSQL_ERROR ) : 0; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase
 		add_filter( 'query', $break );
 		ob_start();
-		$r = $this->write( 'submit', $a, $day, $this->soap( $marker ), array( 'request_id' => self::RID ) );
+		$r       = $this->write( 'submit', $a, $day, $this->soap( $marker ), array( 'request_id' => self::RID ) );
 		$printed = ob_get_clean();
 		remove_filter( 'query', $break );
 		$wpdb->show_errors( $shown );

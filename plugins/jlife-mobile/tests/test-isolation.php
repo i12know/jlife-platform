@@ -191,9 +191,9 @@ class Test_Mobile_Isolation extends Jlife_Mobile_TestCase {
 	 * body changes nothing of theirs; a token of someone not enrolled writes nothing at all.
 	 */
 	public function test_cross_account_writes_are_denied() {
-		$b     = $this->sign_in( 'b' );
-		$bday  = $this->api( 'GET', 'today', array(), $b )->get_data();
-		$bw     = $this->write( 'submit', $b, $bday, $this->soap( 'b own' ) );
+		$b    = $this->sign_in( 'b' );
+		$bday = $this->api( 'GET', 'today', array(), $b )->get_data();
+		$bw   = $this->write( 'submit', $b, $bday, $this->soap( 'b own' ) );
 		$this->assertSame( 200, $bw->get_status() );
 		$bday   = $bw->get_data()['day']; // B's day as saved: B's version.
 		$before = jlife_challenges_find_entry( $this->u['b'], $this->campaign, 'd001' );

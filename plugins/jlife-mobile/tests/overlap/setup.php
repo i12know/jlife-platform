@@ -87,9 +87,9 @@ for ( $jlife_i = 1; $jlife_i <= $jlife_count; $jlife_i++ ) {
 	$jlife_session = jlife_mobile_start_session( $jlife_uid );
 
 	// A website session: the logged-in cookie, and nonces made with that session, as a browser would hold them.
-	$jlife_expires             = time() + HOUR_IN_SECONDS;
-	$jlife_token               = WP_Session_Tokens::get_instance( $jlife_uid )->create( $jlife_expires );
-	$jlife_cookie              = wp_generate_auth_cookie( $jlife_uid, $jlife_expires, 'logged_in', $jlife_token );
+	$jlife_expires               = time() + HOUR_IN_SECONDS;
+	$jlife_token                 = WP_Session_Tokens::get_instance( $jlife_uid )->create( $jlife_expires );
+	$jlife_cookie                = wp_generate_auth_cookie( $jlife_uid, $jlife_expires, 'logged_in', $jlife_token );
 	$_COOKIE[ LOGGED_IN_COOKIE ] = $jlife_cookie;
 	wp_set_current_user( $jlife_uid );
 	$jlife_out['participants'][] = array(
