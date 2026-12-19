@@ -228,12 +228,15 @@ where this plugin is never installed.
 opened):
 - The four write tables are InnoDB. If not, every API write answers
   `not_saved` and nothing is written.
-- **MariaDB is the verified backend.** Transaction state is read with
-  `SELECT @@in_transaction`, which MariaDB has (verified on 12.3.4). MySQL
-  lacks it, so a savepoint probe is used instead. That probe is not verified
-  here: a failed `SAVEPOINT` now reads as "unknown", and every API write then
-  answers `not_saved` or `save_uncertain`. Limit the pilot to a MariaDB host,
-  or verify the probe on the host's MySQL version first.
+- **Verified backends: MariaDB 12.3.4 and MySQL 5.7.44.** Transaction state
+  is read with `SHOW SESSION VARIABLES LIKE 'in_transaction'`, which MariaDB
+  answers. MySQL 5.7 returns no row, so the server then runs `SET TRANSACTION
+  READ WRITE`, which MySQL refuses (error 1568) inside an open transaction. A
+  savepoint inside the write confirms the transaction is live. None of these
+  probes logs a database error on a normal write. Evidence: the full suites on
+  a local MySQL 5.7.44 container, and a hosted QA recheck on MySQL 5.7.44 with
+  zero database errors per write (Dec 19, 2026). Any other version: run the
+  suites against it first.
 - **No persistent object cache for sign-in codes,** or a confirmed policy for
   one. The supported pilot configuration has none, and local evidence covers
   only that configuration: app and website code requests sharing one send
@@ -300,8 +303,12 @@ needs the owner's approval and the candidate author's written contribution permi
    below is required:
    - `define( 'JLIFE_MOBILE_ENABLED', true );`
    - `define( 'JLIFE_MOBILE_BLOG_ID', <that site's blog ID> );`
-   - `WP_ENVIRONMENT_TYPE` set to `staging`. The default, `production`, never
-     opens the gate.
+   - either `WP_ENVIRONMENT_TYPE` set to `staging` (or `development`/`local`),
+     **or**, on a production site, `define( 'JLIFE_MOBILE_PRODUCTION_APPROVED', true );`
+     as well. The default environment type, `production`, never opens the
+     gate without that constant. Set it only with the owner's separate
+     approval for that site; do not relabel a production site as `staging`,
+     because other plugins change behaviour with the environment type.
 4. **Check:**
    - `GET /wp-json/jlife-mobile/v1/meta` returns the contract over HTTPS;
    - the same request over HTTP returns 403;
@@ -314,7 +321,7 @@ needs the owner's approval and the candidate author's written contribution permi
    - `JLIFE_MOBILE_ALLOW_LOCAL_HTTP`: local only.
 
 **Rollback, from least to most:**
-- Remove `JLIFE_MOBILE_ENABLED`. Routes answer 404 straight away, and live
+- Remove `JLIFE_MOBILE_ENABLED` (or, on production, `JLIFE_MOBILE_PRODUCTION_APPROVED`). Routes answer 404 straight away, and live
   sessions can no longer be used.
 - Deactivate the plugin.
 - Revert the commit.
@@ -427,8 +434,8 @@ clock.
 - a real campaign's grace settings;
 - a real browser session of the website's `jl_base` flow and the refresh
   path;
-- `GET_LOCK` and transactions on the production database version and engine,
-  including the MySQL savepoint probe;
+- `GET_LOCK` and transactions on any database version other than MariaDB
+  12.3.4 and MySQL 5.7.44;
 - truly parallel writers in PHPUnit. The unit tests hold a real lock from a
   second connection, simulate a stale cached copy, and inject failures.
   Parallel requests were run separately on a local wp-env (see "Local

@@ -4,8 +4,10 @@
  * no route is registered and the website is unchanged.
  *
  * - `JLIFE_MOBILE_ENABLED === true` in this site's private configuration;
- * - the WordPress environment type is local, development or staging (the
- *   WordPress default, production, never opens it);
+ * - the WordPress environment type is local, development or staging; or it is
+ *   production (the WordPress default) and `JLIFE_MOBILE_PRODUCTION_APPROVED === true`
+ *   is also set, as the owner's separate production approval. Any other type
+ *   never opens it;
  * - `JLIFE_MOBILE_BLOG_ID` names the current site (one site, never network-wide);
  * - JLife Auth has the app code purpose, and JLife Challenges and the
  *   jlife-huddles privacy gate (S5 app-session actor) are loaded.
@@ -25,11 +27,14 @@ defined( 'ABSPATH' ) || exit;
  * @param string $environment wp_get_environment_type().
  * @param mixed  $blog_id     Value of JLIFE_MOBILE_BLOG_ID (null when undefined).
  * @param int    $current     get_current_blog_id().
+ * @param mixed  $production  Value of JLIFE_MOBILE_PRODUCTION_APPROVED (null when undefined).
  * @return bool
  */
-function jlife_mobile_gate_open( $enabled, $environment, $blog_id, $current ) {
+function jlife_mobile_gate_open( $enabled, $environment, $blog_id, $current, $production = null ) {
+	$environment_ok = in_array( $environment, array( 'local', 'development', 'staging' ), true )
+		|| ( 'production' === $environment && true === $production );
 	return true === $enabled
-		&& in_array( $environment, array( 'local', 'development', 'staging' ), true )
+		&& $environment_ok
 		&& null !== $blog_id && is_numeric( $blog_id ) && (int) $blog_id > 0
 		&& (int) $blog_id === (int) $current;
 }
@@ -44,7 +49,8 @@ function jlife_mobile_enabled() {
 		defined( 'JLIFE_MOBILE_ENABLED' ) ? JLIFE_MOBILE_ENABLED : null,
 		wp_get_environment_type(),
 		defined( 'JLIFE_MOBILE_BLOG_ID' ) ? JLIFE_MOBILE_BLOG_ID : null,
-		get_current_blog_id()
+		get_current_blog_id(),
+		defined( 'JLIFE_MOBILE_PRODUCTION_APPROVED' ) ? JLIFE_MOBILE_PRODUCTION_APPROVED : null
 	);
 	return $open && function_exists( 'jlife_auth_check_app_signin_code' ) && function_exists( 'jlife_challenges_day_view' )
 		&& function_exists( 'jlife_challenges_entry_version' ) && function_exists( 'jlife_challenges_with_entry_lock' )
