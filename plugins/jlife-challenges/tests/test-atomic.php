@@ -159,6 +159,31 @@ class Test_Atomic extends Jlife_Challenges_TestCase {
 	}
 
 	/**
+	 * The open-transaction probe itself fails before START: the state is unknown, so the outcome is not_started
+	 * and the writer never runs. The SHOW fails (both backends); on MySQL, which answers SHOW with no row, the
+	 * SET TRANSACTION step fails too.
+	 */
+	public function test_a_failing_probe_means_no_write() {
+		$probes = array( "SHOW SESSION VARIABLES LIKE 'in_transaction'" );
+		if ( null === $this->conn->get_row( $probes[0] ) ) {
+			$probes[] = 'SET TRANSACTION READ WRITE'; // MySQL.
+		}
+		foreach ( $probes as $statement ) {
+			$ran = false;
+			$out = $this->breaking(
+				$statement,
+				function () use ( &$ran ) {
+					$this->assertNull( jlife_challenges_in_transaction() );
+					return jlife_challenges_atomic( $this->writer( 'ok', $ran ), array( $this->t['innodb'] ) );
+				}
+			);
+			$this->assertSame( 'not_started', $out->get_error_data()['outcome'], $statement );
+			$this->assertFalse( $ran, $statement );
+		}
+		$this->assertSame( 0, $this->stored() );
+	}
+
+	/**
 	 * A WP_Error from the writer is a known rollback: it is returned as it is, and nothing is stored.
 	 */
 	public function test_writer_error_is_a_known_rollback() {
