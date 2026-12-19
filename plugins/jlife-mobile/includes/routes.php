@@ -19,6 +19,13 @@
  * POST day/draft | day/submit  Write to that selected day.
  * POST receipt-verify        Check a receipt is genuine, the caller's, and current.
  *
+ * Optional (contract 0.3-draft.1), each registered and advertised only when
+ * its own constant is exactly true:
+ * GET  history                 My Marathon grid (JLIFE_MOBILE_HISTORY_ENABLED).
+ * POST session/refresh         Rotate a refresh token (no access token) (JLIFE_MOBILE_REFRESH_ENABLED).
+ * GET  session/devices         The participant's device sessions.
+ * POST session/devices/revoke  Sign out one of them.
+ *
  * Every response, errors included, is `Cache-Control: private, no-store`.
  * The client never names a user or group; identity comes from the token only.
  * Nothing here is logged.
@@ -51,7 +58,41 @@ const JLIFE_MOBILE_ROUTES       = array(
 	'day/submit'     => 'POST',
 	'receipt-verify' => 'POST',
 );
-const JLIFE_MOBILE_PUBLIC       = array( 'meta', 'request-code', 'verify-code' );
+const JLIFE_MOBILE_PUBLIC       = array( 'meta', 'request-code', 'verify-code', 'session/refresh' );
+
+/**
+ * Capabilities this site offers: 0.2's, plus each optional one switched on.
+ *
+ * @return array<string,int>
+ */
+function jlife_mobile_capabilities() {
+	$caps = JLIFE_MOBILE_CAPABILITIES;
+	if ( jlife_mobile_history_enabled() ) {
+		$caps['history'] = 1;
+	}
+	if ( jlife_mobile_refresh_enabled() ) {
+		$caps['session_refresh'] = 1;
+	}
+	return $caps;
+}
+
+/**
+ * Routes this site registers: 0.2's, plus those of each optional capability switched on.
+ *
+ * @return array<string,string>
+ */
+function jlife_mobile_routes() {
+	$routes = JLIFE_MOBILE_ROUTES;
+	if ( jlife_mobile_history_enabled() ) {
+		$routes['history'] = 'GET';
+	}
+	if ( jlife_mobile_refresh_enabled() ) {
+		$routes['session/refresh']        = 'POST';
+		$routes['session/devices']        = 'GET';
+		$routes['session/devices/revoke'] = 'POST';
+	}
+	return $routes;
+}
 
 add_action( 'rest_api_init', 'jlife_mobile_register_routes' );
 
@@ -62,7 +103,7 @@ function jlife_mobile_register_routes() {
 	if ( ! jlife_mobile_enabled() ) {
 		return;
 	}
-	foreach ( JLIFE_MOBILE_ROUTES as $route => $method ) {
+	foreach ( jlife_mobile_routes() as $route => $method ) {
 		register_rest_route(
 			'jlife-mobile/v1',
 			'/' . $route,
@@ -134,10 +175,16 @@ function jlife_mobile_meta() {
 	return array(
 		'api'                 => 'jlife-mobile',
 		'contract'            => JLIFE_MOBILE_CONTRACT,
-		'capabilities'        => array_keys( JLIFE_MOBILE_CAPABILITIES ),
-		'capability_versions' => JLIFE_MOBILE_CAPABILITIES,
-		// Never offered in this pilot, whatever a client build contains.
-		'unavailable'         => array( 'groups', 'group_feed', 'share', 'session_renewal', 'enrollment', 'progress_history' ),
+		'capabilities'        => array_keys( jlife_mobile_capabilities() ),
+		'capability_versions' => jlife_mobile_capabilities(),
+		// Not offered on this site, whatever a client build contains.
+		'unavailable'         => array_values(
+			array_diff(
+				array( 'groups', 'group_feed', 'share', 'session_renewal', 'enrollment', 'progress_history' ),
+				jlife_mobile_refresh_enabled() ? array( 'session_renewal' ) : array(),
+				jlife_mobile_history_enabled() ? array( 'progress_history' ) : array()
+			)
+		),
 		'campaign_timezone'   => 'America/Los_Angeles',
 		'session_ttl_seconds' => JLIFE_MOBILE_SESSION_TTL,
 	);
@@ -158,6 +205,9 @@ function jlife_mobile_dispatch( $route, $request ) {
 	if ( in_array( $route, array( 'request-code', 'verify-code' ), true ) ) {
 		return jlife_mobile_auth( $route, $data );
 	}
+	if ( 'session/refresh' === $route ) {
+		return jlife_mobile_refresh( $data );
+	}
 	$user = jlife_mobile_identity( $request );
 	if ( ! $user ) {
 		return jlife_mobile_error( 'signed_out', __( 'Please sign in again.', 'jlife-mobile' ), 401 );
@@ -165,8 +215,15 @@ function jlife_mobile_dispatch( $route, $request ) {
 	if ( 'sign-out' === $route ) {
 		return jlife_mobile_sign_out( $request );
 	}
+	// Managing one's own sign-ins needs no finished setup and reads no participant data.
+	if ( 'session/devices' === $route ) {
+		return jlife_mobile_devices( $user, jlife_mobile_session_device( $request ) );
+	}
+	if ( 'session/devices/revoke' === $route ) {
+		return jlife_mobile_devices_revoke( $user, $data );
+	}
 	if ( jlife_auth_needs_consent( $user ) || jlife_auth_pending_join( $user ) ) {
-		return in_array( $route, array( 'today', 'day' ), true )
+		return in_array( $route, array( 'today', 'day', 'history' ), true )
 			? array( 'state' => 'setup_required' )
 			: jlife_mobile_error( 'setup_required', __( 'Finish account setup on the website first.', 'jlife-mobile' ), 403 );
 	}
@@ -180,6 +237,8 @@ function jlife_mobile_dispatch( $route, $request ) {
 			switch ( $route ) {
 				case 'receipt-verify':
 					return jlife_mobile_verify_receipt( $user, $data );
+				case 'history':
+					return jlife_mobile_history( $user );
 				case 'today':
 					return jlife_mobile_day( $user, jlife_mobile_view( $user ) );
 				case 'day':
