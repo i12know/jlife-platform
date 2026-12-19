@@ -1,7 +1,7 @@
 <?php
 /**
- * My Marathon history (contract 0.3-draft.1 §1): off unless switched on, the
- * website's own grid when on, own data only, no text and no group reads.
+ * My Marathon history (contract 0.3-draft.1 §1): the website's own grid, own
+ * data only, no text, no group changes. The off state: test-optional-off.php.
  *
  * @package jlife-mobile
  */
@@ -12,46 +12,9 @@
 class Test_Mobile_History extends Jlife_Mobile_TestCase {
 
 	/**
-	 * Switch the capability on for this test (a site does it with JLIFE_MOBILE_HISTORY_ENABLED).
-	 */
-	private function history_on() {
-		add_filter(
-			'jlife_mobile_capability_enabled',
-			static function ( $on, $capability ) {
-				return 'history' === $capability ? true : $on;
-			},
-			10,
-			2
-		);
-		$this->reset_server();
-	}
-
-	/**
-	 * Off by default: no route, not advertised, still listed as unavailable.
-	 */
-	public function test_off_by_default() {
-		$token = $this->sign_in( 'a' );
-		$this->assertSame( 404, $this->api( 'GET', 'history', array(), $token )->get_status() );
-		$meta = $this->api( 'GET', 'meta' )->get_data();
-		$this->assertNotContains( 'history', $meta['capabilities'] );
-		$this->assertArrayNotHasKey( 'history', $meta['capability_versions'] );
-		$this->assertContains( 'progress_history', $meta['unavailable'] );
-	}
-
-	/**
-	 * A constant that is truthy but not exactly true does not switch it on.
-	 */
-	public function test_only_exact_true_switches_it_on() {
-		$this->assertFalse( jlife_mobile_history_enabled(), 'the test site does not define the constant' );
-		add_filter( 'jlife_mobile_capability_enabled', static fn( $on, $capability ) => 'history' === $capability ? 1 : $on, 10, 2 );
-		$this->assertFalse( jlife_mobile_history_enabled(), 'a filter returning 1 is not true' );
-	}
-
-	/**
-	 * On: advertised, version 1, and no longer listed as unavailable.
+	 * Switched on (the test site defines JLIFE_MOBILE_HISTORY_ENABLED): advertised, version 1, no longer unavailable.
 	 */
 	public function test_advertised_when_on() {
-		$this->history_on();
 		$meta = $this->api( 'GET', 'meta' )->get_data();
 		$this->assertContains( 'history', $meta['capabilities'] );
 		$this->assertSame( 1, $meta['capability_versions']['history'] );
@@ -63,7 +26,6 @@ class Test_Mobile_History extends Jlife_Mobile_TestCase {
 	 * Signed out: 401, as for every session route.
 	 */
 	public function test_needs_a_session() {
-		$this->history_on();
 		$r = $this->api( 'GET', 'history', array(), str_repeat( 'f', 64 ) );
 		$this->assertSame( 401, $r->get_status() );
 		$this->assertSame( 'signed_out', $r->get_data()['code'] );
@@ -73,7 +35,6 @@ class Test_Mobile_History extends Jlife_Mobile_TestCase {
 	 * The payload is the website's grid, cell for cell, through earned, draft, open, not_done, today and future.
 	 */
 	public function test_parity_with_the_website_grid() {
-		$this->history_on();
 		$token = $this->sign_in( 'a' );
 		// Day 1: submit (earned). Day 38: a draft (the fixture plan has readings for days 1, 38 and 53).
 		$d1 = $this->api( 'GET', 'today', array(), $token )->get_data();
@@ -125,7 +86,6 @@ class Test_Mobile_History extends Jlife_Mobile_TestCase {
 	 * A point removed by review shows as `late`, exactly as the website shows it.
 	 */
 	public function test_removed_by_review_shows_as_late() {
-		$this->history_on();
 		$token = $this->sign_in( 'a' );
 		$d1    = $this->api( 'GET', 'today', array(), $token )->get_data();
 		$this->assertSame( 200, $this->write( 'submit', $token, $d1, $this->soap() )->get_status() );
@@ -151,7 +111,6 @@ class Test_Mobile_History extends Jlife_Mobile_TestCase {
 	 * Only the caller's own grid: another participant's submission never shows, and nothing in the request can name someone else.
 	 */
 	public function test_own_grid_only() {
-		$this->history_on();
 		$b  = $this->sign_in( 'b' );
 		$d1 = $this->api( 'GET', 'today', array(), $b )->get_data();
 		$this->assertSame( 200, $this->write( 'submit', $b, $d1, $this->soap() )->get_status() );
@@ -174,7 +133,6 @@ class Test_Mobile_History extends Jlife_Mobile_TestCase {
 	 * Before Day 1 every day is future; after the campaign the grid keeps its final states.
 	 */
 	public function test_before_and_after_the_campaign() {
-		$this->history_on();
 		$token = $this->sign_in( 'a' );
 		$this->set_now( '2026-12-10 18:00:00' );
 		$h = $this->api( 'GET', 'history', array(), $token )->get_data();
@@ -194,10 +152,10 @@ class Test_Mobile_History extends Jlife_Mobile_TestCase {
 	}
 
 	/**
-	 * Setup and enrollment answer as `today` does; group state is never touched.
+	 * Setup and enrollment answer as `today` does, and a history request changes no group or enrollment row.
+	 * (It does read the caller's own read-ahead eligibility, as 0.2's day view does; see history.php.)
 	 */
-	public function test_setup_enrollment_and_no_group_reads() {
-		$this->history_on();
+	public function test_setup_enrollment_and_no_group_changes() {
 		$outsider = $this->sign_in( 'outsider' );
 		$this->assertSame( array( 'state' => 'not_enrolled' ), $this->api( 'GET', 'history', array(), $outsider )->get_data() );
 		$a = $this->sign_in( 'a' );

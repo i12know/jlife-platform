@@ -51,9 +51,10 @@ class Test_Mobile_Gate extends Jlife_Mobile_TestCase {
 		$d = $r->get_data();
 		$this->assertSame( 'jlife-mobile', $d['api'] );
 		$this->assertSame( '0.2-proposed', $d['contract'], 'the contract the pinned client (RPers ddc44d3) checks' );
-		$this->assertSame( array( 'session', 'today', 'draft', 'submit', 'selected_day', 'request_id', 'receipt' ), $d['capabilities'] );
+		// 0.2's seven, in order, then the optional 0.3 ones this test site switches on (exactly 0.2 when both are off: test-optional-off.php).
+		$this->assertSame( array( 'session', 'today', 'draft', 'submit', 'selected_day', 'request_id', 'receipt', 'history', 'session_refresh' ), $d['capabilities'] );
 		$this->assertSame( 1, $d['capability_versions']['selected_day'] );
-		foreach ( array( 'groups', 'group_feed', 'share', 'session_renewal' ) as $off ) {
+		foreach ( array( 'groups', 'group_feed', 'share' ) as $off ) {
 			$this->assertContains( $off, $d['unavailable'] );
 			$this->assertNotContains( $off, $d['capabilities'] );
 		}
@@ -68,7 +69,7 @@ class Test_Mobile_Gate extends Jlife_Mobile_TestCase {
 		foreach ( array_keys( rest_get_server()->get_routes( 'jlife-mobile/v1' ) ) as $route ) {
 			$this->assertDoesNotMatchRegularExpression( '/group|share|feed|post/i', $route );
 		}
-		$this->assertCount( 11 + 1, rest_get_server()->get_routes( 'jlife-mobile/v1' ), 'eleven routes plus the namespace index' );
+		$this->assertCount( 11 + 4 + 1, rest_get_server()->get_routes( 'jlife-mobile/v1' ), "0.2's eleven routes, the four optional 0.3 ones this test site switches on, and the namespace index" );
 	}
 
 	/**

@@ -41,8 +41,7 @@ const JLIFE_MOBILE_DEVICE_LIMIT     = 5;
  * @return bool
  */
 function jlife_mobile_refresh_enabled() {
-	/** This filter is documented in includes/history.php */
-	return true === apply_filters( 'jlife_mobile_capability_enabled', defined( 'JLIFE_MOBILE_REFRESH_ENABLED' ) && true === JLIFE_MOBILE_REFRESH_ENABLED, 'session_refresh' );
+	return jlife_mobile_flag_on( defined( 'JLIFE_MOBILE_REFRESH_ENABLED' ) ? JLIFE_MOBILE_REFRESH_ENABLED : null );
 }
 
 /**
@@ -127,6 +126,20 @@ function jlife_mobile_device_ids( $user_id ) {
 }
 
 /**
+ * Is the device record still in the database? Read directly: after a failed
+ * delete the option cache cannot be trusted to say.
+ *
+ * @param string $id Device session id.
+ * @return bool True unless the database says it is gone (a failed read counts as present).
+ */
+function jlife_mobile_device_row_exists( $id ) {
+	global $wpdb;
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- must bypass the option cache.
+	$count = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->options} WHERE option_name = %s", jlife_mobile_device_option( $id ) ) );
+	return '0' !== (string) $count;
+}
+
+/**
  * Revoke one device session (delete its record and drop it from the index).
  *
  * @param int    $user_id Participant.
@@ -134,8 +147,17 @@ function jlife_mobile_device_ids( $user_id ) {
  * @return bool True when no record remains.
  */
 function jlife_mobile_revoke_device( $user_id, $id ) {
-	$gone = delete_option( jlife_mobile_device_option( $id ) ) || false === get_option( jlife_mobile_device_option( $id ) );
-	update_user_option( $user_id, 'jlife_mobile_devices', array_values( array_diff( jlife_mobile_device_ids( $user_id ), array( $id ) ) ) );
+	// The record is the authority: once it is gone, its refresh and access tokens are dead.
+	$gone = delete_option( jlife_mobile_device_option( $id ) ) || ! jlife_mobile_device_row_exists( $id );
+	if ( $gone ) {
+		// The index only feeds the device list and the cap; it is changed under the same lock as sign-in.
+		jlife_mobile_with_lock(
+			'devices|' . $user_id,
+			static function () use ( $user_id, $id ) {
+				update_user_option( $user_id, 'jlife_mobile_devices', array_values( array_diff( jlife_mobile_device_ids( $user_id ), array( $id ) ) ) );
+			}
+		);
+	}
 	return $gone;
 }
 
@@ -290,6 +312,7 @@ function jlife_mobile_refresh( $data ) {
 			$user = (int) $record['user'];
 			// The account must still be a participant here, as for any access check.
 			if ( ! jlife_auth_email_code_allowed( $user ) || ( is_multisite() && ! is_user_member_of_blog( $user ) ) ) {
+				// Refused either way; identity re-checks the account on every access too.
 				jlife_mobile_revoke_device( $user, $id );
 				return $invalid;
 			}
@@ -304,7 +327,10 @@ function jlife_mobile_refresh( $data ) {
 						return $pair;
 					}
 				}
-				jlife_mobile_revoke_device( $user, $id );
+				if ( ! jlife_mobile_revoke_device( $user, $id ) ) {
+					// Never claim a sign-out that did not happen: the client retries, and the reuse is detected again.
+					return jlife_mobile_error( 'session_unavailable', __( 'Sign-in is unavailable.', 'jlife-mobile' ), 503 );
+				}
 				return jlife_mobile_error( 'refresh_reused', __( 'For your security you were signed out. Request a new code.', 'jlife-mobile' ), 401 );
 			}
 			return $invalid;
@@ -351,13 +377,17 @@ function jlife_mobile_devices_revoke( $user_id, $data ) {
 		return jlife_mobile_error( 'jlife_denied', __( 'Not allowed.', 'jlife-mobile' ), 403 );
 	}
 	$id = $data['device_session_id'] ?? '';
-	// Someone else's id, a malformed one and an expired one all get the same answer.
-	if ( ! is_string( $id ) || ! preg_match( '/^ds_[a-f0-9]{16}$/D', $id ) || ! in_array( $id, jlife_mobile_device_ids( $user_id ), true ) ) {
+	if ( ! is_string( $id ) || ! preg_match( '/^ds_[a-f0-9]{16}$/D', $id ) ) {
 		return array( 'ok' => true );
 	}
 	$done = jlife_mobile_with_lock(
 		'device|' . $id,
 		static function () use ( $user_id, $id ) {
+			// Ownership comes from the record itself, not the index. Someone else's id or an expired one gets the same answer.
+			$record = get_option( jlife_mobile_device_option( $id ) );
+			if ( ! is_array( $record ) || (int) ( $record['user'] ?? 0 ) !== (int) $user_id || (int) ( $record['blog'] ?? 0 ) !== get_current_blog_id() ) {
+				return true;
+			}
 			return jlife_mobile_revoke_device( $user_id, $id );
 		}
 	);
