@@ -48,6 +48,60 @@ Capabilities in `meta` (each version 1): `session`, `today`, `draft`, `submit`,
 `selected_day`, `request_id`, `receipt`. Not offered (`unavailable`): groups,
 group feed, sharing, session renewal, enrollment, progress history.
 
+**Optional 0.3 capabilities (contract `0.3-draft.1`, proposed).** Each is off
+unless its own constant is exactly `true` in the site's private
+configuration; no filter or other code path switches one on. When on, its name appears in `capabilities` with version 1,
+it leaves the `unavailable` list, and its routes are registered. The
+contract string stays `0.2-proposed`, so the pinned client still pairs and
+simply ignores capabilities it does not know.
+
+| Constant | Capability | Routes |
+|---|---|---|
+| `JLIFE_MOBILE_HISTORY_ENABLED` | `history` | `GET history` |
+| `JLIFE_MOBILE_REFRESH_ENABLED` | `session_refresh` | `POST session/refresh` (no access token), `GET session/devices`, `POST session/devices/revoke` |
+
+- **History** returns the participant's own My Marathon grid for their
+  current campaign, with the website's cell states and rules
+  (`jlife_challenges_marathon_view()`), built from their own enrollment,
+  ledger rows and entries only: `campaign_id`, `state`
+  (`before`/`active`/`closed`), `points`, `day_count`, `today`, `practice`
+  and 104 `cells` (`index`, `day_key`, `date`, `state`, `ahead`, `photo`).
+  The cell states are the website's: `earned`, `late` (a late submission or a
+  point removed by review), `draft`, `open`, `not_done`, `today`, `future`.
+  No reflection text and no group read of any kind: it does not ask the
+  read-ahead eligibility check, so `ahead` is always `false` (a client learns
+  read-ahead per day from `day`). A day that has not opened shows `draft` if
+  the participant has an entry for it, otherwise `future`. Setup and enrollment answer as
+  `today` does (`{state: setup_required}`, `{state: not_enrolled}`).
+- **Renewable sessions.** With `"want_refresh": true` (and an optional
+  `device_name`), `verify-code` also returns `refresh_token`,
+  `refresh_expires_in` and `device_session_id`. Access tokens stay one hour.
+  - `session/refresh` with `{refresh_token}` returns a new access token
+    **and** a new refresh token; each refresh token works once.
+  - The token just rotated away, presented again within 30 seconds, returns
+    the same new pair (two requests racing on one device). After that it
+    revokes the whole device session: 401 `refresh_reused`. The replayed
+    pair is kept only encrypted, under a key derived from the old token.
+  - A wrong secret for a real device id is refused (401 `refresh_invalid`)
+    and revokes nothing, so guessing cannot sign anyone out.
+  - A device session lasts 180 days from sign-in, the same as a website
+    sign-in (`JLIFE_AUTH_SESSION_DAYS`), with no shorter inactivity limit
+    (owner decision, Dec 19, 2026). At most 5 per participant per site; a
+    6th sign-in drops the least recently used.
+  - Revoked or expired device sessions also end their access tokens.
+    `sign-out` from a device session ends its refresh tokens.
+    `session/devices/revoke` signs out one of the participant's own devices.
+  - Every refresh re-checks the account: deleted, staff, or no longer a
+    member of the site revokes the device session.
+  - Rate limits: 60 refreshes per IP and 20 per device session per 5
+    minutes (429 `slow_down`).
+  - Only keyed hashes of refresh secrets are stored, one per-site option per
+    device session (`jlife_mobile_device_<id>`), indexed in the per-site
+    user option `jlife_mobile_devices`.
+  - Operator kill switches: remove `JLIFE_MOBILE_REFRESH_ENABLED` (refresh is
+    refused at once; 0.2 one-hour sessions keep working), or run
+    `wp jlife-mobile revoke-devices` to end every device session on the site.
+
 **Sign-in.** An app code is a separate purpose. The website's sign-in and
 join verifiers never accept it, and the app verifier never accepts or spends a
 website code. Unknown, staff and ineligible addresses all get the same answer,
@@ -278,7 +332,7 @@ translation-ready, with a Vietnamese draft in `languages/`.
 | HTTP | `code` |
 |---|---|
 | 400 | `invalid_email`, `invalid_code`, `invalid_day`, `invalid_text`, `invalid_version`, `invalid_request_id`, `invalid_receipt` |
-| 401 | `signed_out` |
+| 401 | `signed_out`, `refresh_invalid`, `refresh_reused` (refresh only) |
 | 403 | `https_required`, `setup_required` (writes), `not_enrolled`, `jlife_denied`, `entry_denied` |
 | 409 | `entry_changed` (+`data.day`), `day_changed`, `day_unavailable` (+`data.reason`: `outside_campaign`, `no_reading`, `not_open`), `jlife_campaign_closed`, `request_id_reused`, `busy` (a write or an app code check for the same day or address is in progress) |
 | 429 | `slow_down` (sign-in limits, or too many live request IDs) |

@@ -68,6 +68,27 @@ save a private draft, submit, verify a receipt) and their **own** score.
 - **Tests:** `test_app_session_surfaces` (jlife-huddles), and in jlife-mobile
   `test-isolation.php` (no group state change, receipt gating) and the rest
   of the suite.
+- **Optional 0.3 surfaces (proposed, each off unless its own site constant is
+  exactly true).** The gate also allows two more of the participant's own
+  surfaces, still none of the objects above:
+  - `own_history` (`GET history`, `JLIFE_MOBILE_HISTORY_ENABLED`): the
+    participant's own My Marathon grid, with the website's cell states,
+    built from their own enrollment, ledger rows and entries only. Per-day
+    status only (earned, late, draft, open, not done, today, future) and the
+    photo marker. No reflection text, nothing about another participant and
+    **no group read of any kind**: it does not ask the read-ahead
+    eligibility check, so `ahead` is always false (read-ahead stays a
+    per-day answer of 0.2's `day` route). Identity comes from the session
+    only; request parameters cannot name another user or campaign. Tests:
+    `test-history.php` (parity with the website grid, own grid only, no
+    text, no query against a group table, group rows unchanged).
+  - `own_devices` (`session/refresh`, `session/devices`,
+    `session/devices/revoke`, `JLIFE_MOBILE_REFRESH_ENABLED`): the
+    participant's own app sign-ins. Stored per site: a device name the
+    participant chose (40 characters, tags stripped), timestamps, and keyed
+    hashes of the refresh secret; never a token, IP address or device
+    fingerprint. Revoking someone else's device id gets the same answer and
+    changes nothing. Tests: `test-refresh.php`.
 
 ## Implementation
 
