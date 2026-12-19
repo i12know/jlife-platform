@@ -142,6 +142,23 @@ class Test_Atomic extends Jlife_Challenges_TestCase {
 	}
 
 	/**
+	 * A normal commit, a known rollback and the probe itself run no failing statement (MySQL has no
+	 * `@@in_transaction`), so a normal write logs no database error.
+	 */
+	public function test_normal_writes_run_no_failing_statement() {
+		global $EZSQL_ERROR;
+		$before = count( (array) $EZSQL_ERROR );
+		$ran    = false;
+		$this->assertFalse( jlife_challenges_in_transaction() );
+		$this->assertSame( 'ok', jlife_challenges_atomic( $this->writer( 'ok', $ran ), array( $this->t['innodb'] ) ) );
+		$this->conn->query( "DELETE FROM {$this->t['innodb']}" );
+		$out = jlife_challenges_atomic( $this->writer( new WP_Error( 'mine', 'x' ), $ran ), array( $this->t['innodb'] ) );
+		$this->assertSame( 'mine', $out->get_error_code() );
+		$this->assertSame( array(), array_slice( (array) $EZSQL_ERROR, $before ) );
+		$this->assertSame( 0, $this->stored() );
+	}
+
+	/**
 	 * A WP_Error from the writer is a known rollback: it is returned as it is, and nothing is stored.
 	 */
 	public function test_writer_error_is_a_known_rollback() {

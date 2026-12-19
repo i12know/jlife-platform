@@ -187,29 +187,32 @@ function jlife_challenges_tables_transactional( array $tables ) {
 /**
  * Is a transaction open on this connection now?
  *
+ * Asked without a failing statement when none is open, so a normal write
+ * logs no database error on MariaDB or MySQL.
+ *
  * @return bool|null Null when it cannot be told.
  */
 function jlife_challenges_in_transaction() {
 	global $wpdb;
 	$errors = $wpdb->suppress_errors( true );
 	// phpcs:disable WordPress.DB.DirectDatabaseQuery -- transaction state has no WordPress API.
-	$flag = $wpdb->get_var( 'SELECT @@in_transaction' ); // MariaDB: the verified backend.
-	if ( null === $flag ) {
-		// Elsewhere (MySQL, not verified here): a savepoint outside a transaction is gone when its statement ends.
-		// Only a savepoint that was made and then could not be found means "no transaction"; a failed SAVEPOINT
-		// tells nothing.
-		$flag = null;
-		if ( false !== $wpdb->query( 'SAVEPOINT jlife_probe' ) ) {
-			$open = false !== $wpdb->query( 'ROLLBACK TO SAVEPOINT jlife_probe' );
-			if ( $open ) {
-				$wpdb->query( 'RELEASE SAVEPOINT jlife_probe' );
-			}
-			$flag = $open ? '1' : ( false !== strpos( (string) $wpdb->last_error, 'jlife_probe' ) ? '0' : null );
+	$row  = $wpdb->get_row( "SHOW SESSION VARIABLES LIKE 'in_transaction'", ARRAY_N ); // MariaDB has it; MySQL gives no row.
+	$flag = null;
+	if ( is_array( $row ) ) {
+		$flag = (string) ( $row[1] ?? '' );
+	} elseif ( '' === (string) $wpdb->last_error ) {
+		// MySQL (verified on 5.7.44). SET TRANSACTION, for the next transaction only, is refused while one is open
+		// (error 1568); otherwise it sets the default READ WRITE and changes nothing else. Any other failure tells
+		// nothing.
+		if ( false !== $wpdb->query( 'SET TRANSACTION READ WRITE' ) ) {
+			$flag = '0';
+		} elseif ( $wpdb->dbh instanceof mysqli && 1568 === mysqli_errno( $wpdb->dbh ) ) { // phpcs:ignore WordPress.DB.RestrictedFunctions -- wpdb keeps no error number.
+			$flag = '1';
 		}
 	}
 	// phpcs:enable WordPress.DB.DirectDatabaseQuery
 	$wpdb->suppress_errors( $errors );
-	return '1' === (string) $flag ? true : ( '0' === (string) $flag ? false : null );
+	return '1' === $flag ? true : ( '0' === $flag ? false : null );
 }
 
 /**
@@ -228,6 +231,9 @@ function jlife_challenges_in_transaction() {
  * counts as failed whatever $write returns.
  *
  * On any failure the transaction must still be open before it is rolled back.
+ * "Still open" is a savepoint made right after START TRANSACTION: it exists
+ * only while that same transaction does (a server rollback, an implicit
+ * commit or a lost connection removes it).
  * Every failure is a WP_Error `jlife_db` whose `data.outcome` says what is
  * known:
  * - `not_started`: nothing was written;
@@ -305,8 +311,18 @@ function jlife_challenges_atomic( callable $write, array $tables ) {
 		remove_filter( 'incompatible_sql_modes', $fence, PHP_INT_MAX );
 		return $fail( 'not_started' );
 	}
-	$undo = static function () use ( $wpdb, $sql, $nested ) {
-		if ( ! $nested && true !== jlife_challenges_in_transaction() ) {
+	if ( ! $nested && false === $wpdb->query( 'SAVEPOINT jlife_open' ) ) {
+		$wpdb->query( $sql['undo'] ); // Nothing has been written yet.
+		$lost();
+		return $fail( 'not_started' );
+	}
+	// Is this write's own transaction still open? Asked once per outcome; it releases the marker savepoint, which
+	// fails only when the transaction has already ended.
+	$open = static function () use ( $wpdb, $nested ) {
+		return $nested || false !== $wpdb->query( 'RELEASE SAVEPOINT jlife_open' );
+	};
+	$undo = static function () use ( $wpdb, $sql, $open ) {
+		if ( ! $open() ) {
 			return false; // Nothing open to roll back: what was written may already be stored.
 		}
 		return false !== $wpdb->query( $sql['undo'] );
@@ -341,7 +357,7 @@ function jlife_challenges_atomic( callable $write, array $tables ) {
 		}
 		return is_wp_error( $out ) ? $out : $fail( 'rolled_back' ); // After a throw, $out is null.
 	}
-	if ( ! $nested && true !== jlife_challenges_in_transaction() ) {
+	if ( ! $open() ) {
 		// The server ended the transaction early (a deadlock or lock timeout rolls it back), or the connection was
 		// replaced, so later statements may have been stored one by one. Nothing can be confirmed.
 		$lost();
@@ -352,7 +368,7 @@ function jlife_challenges_atomic( callable $write, array $tables ) {
 		return $fail( 'unknown' ); // COMMIT ran on a replacement connection: the changes went with the old one.
 	}
 	if ( ! $committed ) {
-		$undo();
+		$wpdb->query( $sql['undo'] ); // The marker is already released; ROLLBACK is harmless if nothing is open.
 		return $fail( 'unknown' ); // A failed COMMIT does not say whether the changes were stored.
 	}
 	// phpcs:enable WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared
