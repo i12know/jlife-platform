@@ -313,7 +313,9 @@ class Test_Access_Control extends WP_UnitTestCase {
 	public function test_app_session_surfaces() {
 		$this->assertTrue( jlife_huddles_app_session_can( 'own_entry' ) );
 		$this->assertTrue( jlife_huddles_app_session_can( 'own_score' ) );
-		foreach ( array( 'thread', 'private_note', 'progress', 'progress_flags', 'progress_aggregate', 'group_share', 'group_feed', 'other_entry', 'leader_response', '' ) as $surface ) {
+		$this->assertTrue( jlife_huddles_app_session_can( 'own_history' ) );
+		$this->assertTrue( jlife_huddles_app_session_can( 'own_devices' ) );
+		foreach ( array( 'thread', 'private_note', 'progress', 'progress_flags', 'progress_aggregate', 'group_share', 'group_feed', 'other_entry', 'leader_response', 'other_history', 'other_devices', 'history', 'devices', '' ) as $surface ) {
 			$this->assertFalse( jlife_huddles_app_session_can( $surface ), $surface );
 		}
 	}
