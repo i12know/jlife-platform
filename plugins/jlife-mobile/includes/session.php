@@ -166,6 +166,17 @@ function jlife_mobile_with_address_lock( $email, callable $run ) {
 }
 
 /**
+ * Does this sign-in get a refresh pair? Only when the site switched refresh on and the client asked with exactly true.
+ *
+ * @param bool  $enabled jlife_mobile_refresh_enabled().
+ * @param array $data    verify-code body.
+ * @return bool
+ */
+function jlife_mobile_wants_refresh( $enabled, $data ) {
+	return true === $enabled && true === ( $data['want_refresh'] ?? null );
+}
+
+/**
  * `request-code` and `verify-code`.
  *
  * @param string $route request-code|verify-code.
@@ -221,7 +232,7 @@ function jlife_mobile_auth( $route, $data ) {
 	if ( is_wp_error( $checked ) || 'app_signin' !== ( $checked['purpose'] ?? '' ) || ! $user || ! jlife_auth_email_code_allowed( $user->ID ) ) {
 		return $invalid;
 	}
-	if ( jlife_mobile_refresh_enabled() && true === ( $data['want_refresh'] ?? null ) ) {
+	if ( jlife_mobile_wants_refresh( jlife_mobile_refresh_enabled(), $data ) ) {
 		return jlife_mobile_start_device( (int) $user->ID, $data['device_name'] ?? '' );
 	}
 	return jlife_mobile_start_session( (int) $user->ID );

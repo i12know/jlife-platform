@@ -5,7 +5,11 @@
  * The signed-in participant's own grid for their current campaign, exactly as
  * the website's My Marathon page builds it (jlife_challenges_marathon_view):
  * the same cell states and the same read-ahead rule. Read-only. It carries no
- * reflection text, nothing about another participant and no group data.
+ * reflection text, nothing about another participant and no group content.
+ * Like 0.2's day view, the grid asks the read-ahead eligibility check (#209),
+ * which looks at the caller's own group membership and their group's active
+ * member count; only the resulting yes/no shows, as each cell's `ahead`, the
+ * same answer 0.2's `day` route already gives.
  *
  * Off unless JLIFE_MOBILE_HISTORY_ENABLED is exactly true (see
  * jlife_mobile_capabilities()). The S5 gate must allow `own_history`.
@@ -21,13 +25,17 @@ defined( 'ABSPATH' ) || exit;
  * @return bool
  */
 function jlife_mobile_history_enabled() {
-	/**
-	 * Code-level override (tests); a site switches it on with the constant.
-	 *
-	 * @param bool   $on         From JLIFE_MOBILE_HISTORY_ENABLED.
-	 * @param string $capability Capability name.
-	 */
-	return true === apply_filters( 'jlife_mobile_capability_enabled', defined( 'JLIFE_MOBILE_HISTORY_ENABLED' ) && true === JLIFE_MOBILE_HISTORY_ENABLED, 'history' );
+	return jlife_mobile_flag_on( defined( 'JLIFE_MOBILE_HISTORY_ENABLED' ) ? JLIFE_MOBILE_HISTORY_ENABLED : null );
+}
+
+/**
+ * The pure switch decision for an optional capability: on only for exactly true.
+ *
+ * @param mixed $value The constant's value (null when undefined).
+ * @return bool
+ */
+function jlife_mobile_flag_on( $value ) {
+	return true === $value;
 }
 
 /**

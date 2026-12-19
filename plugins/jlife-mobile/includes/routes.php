@@ -61,32 +61,54 @@ const JLIFE_MOBILE_ROUTES       = array(
 const JLIFE_MOBILE_PUBLIC       = array( 'meta', 'request-code', 'verify-code', 'session/refresh' );
 
 /**
- * Capabilities this site offers: 0.2's, plus each optional one switched on.
+ * Capabilities offered: 0.2's, plus each optional one switched on.
  *
+ * @param bool|null $history History on (null: this site's constant).
+ * @param bool|null $refresh Refresh on (null: this site's constant).
  * @return array<string,int>
  */
-function jlife_mobile_capabilities() {
+function jlife_mobile_capabilities( $history = null, $refresh = null ) {
 	$caps = JLIFE_MOBILE_CAPABILITIES;
-	if ( jlife_mobile_history_enabled() ) {
+	if ( null === $history ? jlife_mobile_history_enabled() : $history ) {
 		$caps['history'] = 1;
 	}
-	if ( jlife_mobile_refresh_enabled() ) {
+	if ( null === $refresh ? jlife_mobile_refresh_enabled() : $refresh ) {
 		$caps['session_refresh'] = 1;
 	}
 	return $caps;
 }
 
 /**
- * Routes this site registers: 0.2's, plus those of each optional capability switched on.
+ * The `unavailable` list: never offered here, minus each optional capability switched on.
  *
+ * @param bool|null $history History on (null: this site's constant).
+ * @param bool|null $refresh Refresh on (null: this site's constant).
+ * @return string[]
+ */
+function jlife_mobile_unavailable_list( $history = null, $refresh = null ) {
+	$off = array( 'groups', 'group_feed', 'share', 'session_renewal', 'enrollment', 'progress_history' );
+	if ( null === $history ? jlife_mobile_history_enabled() : $history ) {
+		$off = array_diff( $off, array( 'progress_history' ) );
+	}
+	if ( null === $refresh ? jlife_mobile_refresh_enabled() : $refresh ) {
+		$off = array_diff( $off, array( 'session_renewal' ) );
+	}
+	return array_values( $off );
+}
+
+/**
+ * Routes registered: 0.2's, plus those of each optional capability switched on.
+ *
+ * @param bool|null $history History on (null: this site's constant).
+ * @param bool|null $refresh Refresh on (null: this site's constant).
  * @return array<string,string>
  */
-function jlife_mobile_routes() {
+function jlife_mobile_routes( $history = null, $refresh = null ) {
 	$routes = JLIFE_MOBILE_ROUTES;
-	if ( jlife_mobile_history_enabled() ) {
+	if ( null === $history ? jlife_mobile_history_enabled() : $history ) {
 		$routes['history'] = 'GET';
 	}
-	if ( jlife_mobile_refresh_enabled() ) {
+	if ( null === $refresh ? jlife_mobile_refresh_enabled() : $refresh ) {
 		$routes['session/refresh']        = 'POST';
 		$routes['session/devices']        = 'GET';
 		$routes['session/devices/revoke'] = 'POST';
@@ -178,13 +200,8 @@ function jlife_mobile_meta() {
 		'capabilities'        => array_keys( jlife_mobile_capabilities() ),
 		'capability_versions' => jlife_mobile_capabilities(),
 		// Not offered on this site, whatever a client build contains.
-		'unavailable'         => array_values(
-			array_diff(
-				array( 'groups', 'group_feed', 'share', 'session_renewal', 'enrollment', 'progress_history' ),
-				jlife_mobile_refresh_enabled() ? array( 'session_renewal' ) : array(),
-				jlife_mobile_history_enabled() ? array( 'progress_history' ) : array()
-			)
-		),
+		'unavailable'         => jlife_mobile_unavailable_list(),
+
 		'campaign_timezone'   => 'America/Los_Angeles',
 		'session_ttl_seconds' => JLIFE_MOBILE_SESSION_TTL,
 	);

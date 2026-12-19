@@ -1,7 +1,7 @@
 <?php
 /**
- * Renewable device sessions (contract 0.3-draft.1 §2): off unless switched on;
- * rotation, reuse detection with a short race grace, expiry, the device cap,
+ * Renewable device sessions (contract 0.3-draft.1 §2), switched on for the
+ * test site by its constant (off state: test-optional-off.php): rotation, reuse detection with a short race grace, expiry, the device cap,
  * revocation, sign-out, the device list, hash-only storage and rate limits.
  *
  * @package jlife-mobile
@@ -11,25 +11,6 @@
  * Refresh tests.
  */
 class Test_Mobile_Refresh extends Jlife_Mobile_TestCase {
-
-	/**
-	 * Switch the capability on (a site does it with JLIFE_MOBILE_REFRESH_ENABLED).
-	 */
-	private function refresh_on() {
-		add_filter( 'jlife_mobile_capability_enabled', array( $this, 'only_refresh' ), 10, 2 );
-		$this->reset_server();
-	}
-
-	/**
-	 * Filter callback: the refresh capability on.
-	 *
-	 * @param bool   $on         Current value.
-	 * @param string $capability Capability.
-	 * @return bool
-	 */
-	public function only_refresh( $on, $capability ) {
-		return 'session_refresh' === $capability ? true : $on;
-	}
 
 	/**
 	 * Sign in asking for a refresh pair.
@@ -77,34 +58,9 @@ class Test_Mobile_Refresh extends Jlife_Mobile_TestCase {
 	}
 
 	/**
-	 * Off by default: no routes, not advertised, and want_refresh is ignored (a 0.2 session).
-	 */
-	public function test_off_by_default() {
-		$meta = $this->api( 'GET', 'meta' )->get_data();
-		$this->assertNotContains( 'session_refresh', $meta['capabilities'] );
-		$this->assertContains( 'session_renewal', $meta['unavailable'] );
-		$this->api( 'POST', 'request-code', array( 'email' => 'mobile-a@example.test' ) );
-		$d = $this->api(
-			'POST',
-			'verify-code',
-			array(
-				'email'        => 'mobile-a@example.test',
-				'code'         => $this->last_code(),
-				'want_refresh' => true,
-			)
-		)->get_data();
-		$this->assertSame( array( 'token', 'expires_in' ), array_keys( $d ) );
-		foreach ( array( 'session/refresh', 'session/devices/revoke' ) as $route ) {
-			$this->assertSame( 404, $this->api( 'POST', $route, array(), $d['token'] )->get_status(), $route );
-		}
-		$this->assertSame( 404, $this->api( 'GET', 'session/devices', array(), $d['token'] )->get_status() );
-	}
-
-	/**
-	 * On: advertised; without want_refresh, sign-in is exactly 0.2's.
+	 * Advertised; without want_refresh, sign-in is exactly 0.2's.
 	 */
 	public function test_advertised_and_opt_in() {
-		$this->refresh_on();
 		$meta = $this->api( 'GET', 'meta' )->get_data();
 		$this->assertSame( 1, $meta['capability_versions']['session_refresh'] );
 		$this->assertNotContains( 'session_renewal', $meta['unavailable'] );
@@ -116,7 +72,6 @@ class Test_Mobile_Refresh extends Jlife_Mobile_TestCase {
 	 * Sign-in returns a pair; each refresh rotates both tokens; the access token works.
 	 */
 	public function test_issue_and_rotate() {
-		$this->refresh_on();
 		$d = $this->sign_in_device( 'a' );
 		$this->assertMatchesRegularExpression( '/^[a-f0-9]{64}$/', $d['token'] );
 		$this->assertSame( 3600, $d['expires_in'] );
@@ -139,7 +94,6 @@ class Test_Mobile_Refresh extends Jlife_Mobile_TestCase {
 	 * Two refreshes racing with one token inside 30 s both get the same new pair.
 	 */
 	public function test_race_grace_returns_the_same_pair() {
-		$this->refresh_on();
 		$d     = $this->sign_in_device( 'a' );
 		$first = $this->refresh( $d['refresh_token'] )->get_data();
 		$again = $this->refresh( $d['refresh_token'] );
@@ -152,7 +106,6 @@ class Test_Mobile_Refresh extends Jlife_Mobile_TestCase {
 	 * After the grace, the rotated-away token revokes the whole device session.
 	 */
 	public function test_reuse_after_grace_revokes_the_device() {
-		$this->refresh_on();
 		$d   = $this->sign_in_device( 'a' );
 		$new = $this->refresh( $d['refresh_token'] )->get_data();
 		$this->edit_device( $d['device_session_id'], array( 'rotated' => time() - 31 ) );
@@ -168,7 +121,6 @@ class Test_Mobile_Refresh extends Jlife_Mobile_TestCase {
 	 * A wrong secret for a real device id is refused and revokes nothing; malformed tokens are refused.
 	 */
 	public function test_guessing_cannot_sign_anyone_out() {
-		$this->refresh_on();
 		$d = $this->sign_in_device( 'a' );
 		foreach ( array( $d['device_session_id'] . '.' . str_repeat( 'a', 64 ), 'nonsense', '', $d['token'], null ) as $bad ) {
 			$r = $this->api( 'POST', 'session/refresh', null === $bad ? array() : array( 'refresh_token' => $bad ) );
@@ -182,7 +134,6 @@ class Test_Mobile_Refresh extends Jlife_Mobile_TestCase {
 	 * Idle (30 days) and absolute (120 days) limits; the refresh lifetime never passes the absolute end.
 	 */
 	public function test_idle_and_absolute_expiry() {
-		$this->refresh_on();
 		$d = $this->sign_in_device( 'a' );
 		$this->edit_device( $d['device_session_id'], array( 'idle' => time() - 1 ) );
 		$this->assertSame( 'refresh_invalid', $this->refresh( $d['refresh_token'] )->get_data()['code'] );
@@ -200,7 +151,6 @@ class Test_Mobile_Refresh extends Jlife_Mobile_TestCase {
 	 * At most 5 device sessions: a 6th sign-in drops the least recently used one.
 	 */
 	public function test_device_cap_drops_least_recently_used() {
-		$this->refresh_on();
 		$pairs = array();
 		for ( $i = 1; $i <= 5; $i++ ) {
 			// Straight to the device start: six emailed codes would hit the send limit, which is not under test here.
@@ -221,7 +171,6 @@ class Test_Mobile_Refresh extends Jlife_Mobile_TestCase {
 	 * Staff promotion and deletion end device sessions at refresh time.
 	 */
 	public function test_account_changes_revoke() {
-		$this->refresh_on();
 		$d = $this->sign_in_device( 'a' );
 		( new WP_User( $this->u['a'] ) )->set_role( 'editor' );
 		$this->assertSame( 'refresh_invalid', $this->refresh( $d['refresh_token'] )->get_data()['code'] );
@@ -237,7 +186,6 @@ class Test_Mobile_Refresh extends Jlife_Mobile_TestCase {
 	 * Sign-out from a device session ends its refresh tokens too.
 	 */
 	public function test_sign_out_ends_the_device_session() {
-		$this->refresh_on();
 		$d = $this->sign_in_device( 'a' );
 		$this->assertSame( array( 'ok' => true ), $this->api( 'POST', 'sign-out', array(), $d['token'] )->get_data() );
 		$this->assertSame( 'refresh_invalid', $this->refresh( $d['refresh_token'] )->get_data()['code'] );
@@ -248,7 +196,6 @@ class Test_Mobile_Refresh extends Jlife_Mobile_TestCase {
 	 * The device list shows only the caller's own devices, marks the current one and cleans the name.
 	 */
 	public function test_device_list_and_revoke() {
-		$this->refresh_on();
 		$phone = $this->sign_in_device( 'a', "<b>Reader's</b> phone\n" . str_repeat( 'x', 60 ) );
 		$pad   = $this->sign_in_device( 'a', 'Pad' );
 		$other = $this->sign_in_device( 'b', 'B phone' );
@@ -275,7 +222,6 @@ class Test_Mobile_Refresh extends Jlife_Mobile_TestCase {
 	 * Neither token is stored: the database holds only keyed hashes and a sealed grace copy.
 	 */
 	public function test_tokens_are_never_stored() {
-		$this->refresh_on();
 		$d = $this->sign_in_device( 'a' );
 		$n = $this->refresh( $d['refresh_token'] )->get_data();
 		global $wpdb;
@@ -287,22 +233,46 @@ class Test_Mobile_Refresh extends Jlife_Mobile_TestCase {
 	}
 
 	/**
-	 * Switching the capability off refuses refresh at once and leaves 0.2 sessions working.
+	 * Revoking checks the record, not the index: a device missing from the index is still revoked, and someone else's never is.
 	 */
-	public function test_kill_switch() {
-		$this->refresh_on();
+	public function test_revoke_uses_the_record_not_the_index() {
 		$d = $this->sign_in_device( 'a' );
-		remove_filter( 'jlife_mobile_capability_enabled', array( $this, 'only_refresh' ), 10 );
-		$this->reset_server();
-		$this->assertSame( 404, $this->refresh( $d['refresh_token'] )->get_status() );
-		$this->assertSame( 200, $this->api( 'GET', 'today', array(), $d['token'] )->get_status(), 'the hour-long access token runs out as in 0.2' );
+		update_user_option( $this->u['a'], 'jlife_mobile_devices', array() ); // As if a lost index update had dropped it.
+		$this->assertSame( array( 'ok' => true ), $this->api( 'POST', 'session/devices/revoke', array( 'device_session_id' => $d['device_session_id'] ), $d['token'] )->get_data() );
+		$this->assertFalse( get_option( jlife_mobile_device_option( $d['device_session_id'] ) ) );
+		$this->assertSame( 'refresh_invalid', $this->refresh( $d['refresh_token'] )->get_data()['code'] );
+		$this->assertSame( 401, $this->api( 'GET', 'today', array(), $d['token'] )->get_status() );
+	}
+
+	/**
+	 * If the post-grace revocation cannot delete the record, the answer is not a sign-out claim, and the reuse is caught again.
+	 */
+	public function test_failed_reuse_revocation_is_not_reported_as_signed_out() {
+		$d = $this->sign_in_device( 'a' );
+		$this->refresh( $d['refresh_token'] );
+		$this->edit_device( $d['device_session_id'], array( 'rotated' => time() - 31 ) );
+		$option = jlife_mobile_device_option( $d['device_session_id'] );
+		// A database failure on exactly that record's DELETE: wpdb runs an empty query, which fails.
+		$fail = static function ( $sql ) use ( $option ) {
+			return ( 0 === stripos( ltrim( $sql ), 'DELETE' ) && false !== strpos( $sql, $option ) ) ? '' : $sql;
+		};
+		add_filter( 'query', $fail );
+		$r = $this->refresh( $d['refresh_token'] );
+		remove_filter( 'query', $fail );
+		$this->assertTrue( jlife_mobile_device_row_exists( $d['device_session_id'] ), 'the record survived the failed delete' );
+		$this->assertSame( 503, $r->get_status() );
+		$this->assertSame( 'session_unavailable', $r->get_data()['code'] );
+		wp_cache_delete( $option, 'options' ); // The next request reads the database afresh.
+		wp_cache_delete( 'notoptions', 'options' );
+		$again = $this->refresh( $d['refresh_token'] );
+		$this->assertSame( 'refresh_reused', $again->get_data()['code'], 'detected again once deletion works' );
+		$this->assertFalse( jlife_mobile_device_row_exists( $d['device_session_id'] ) );
 	}
 
 	/**
 	 * Refresh attempts are rate-limited per device session.
 	 */
 	public function test_refresh_rate_limit() {
-		$this->refresh_on();
 		$d   = $this->sign_in_device( 'a' );
 		$bad = $d['device_session_id'] . '.' . str_repeat( 'b', 64 );
 		for ( $i = 0; $i < 20; $i++ ) {
@@ -320,7 +290,6 @@ class Test_Mobile_Refresh extends Jlife_Mobile_TestCase {
 		if ( ! is_multisite() ) {
 			$this->markTestSkipped( 'multisite only' );
 		}
-		$this->refresh_on();
 		$d     = $this->sign_in_device( 'a' );
 		$other = self::factory()->blog->create();
 		switch_to_blog( $other );

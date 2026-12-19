@@ -50,7 +50,7 @@ group feed, sharing, session renewal, enrollment, progress history.
 
 **Optional 0.3 capabilities (contract `0.3-draft.1`, proposed).** Each is off
 unless its own constant is exactly `true` in the site's private
-configuration. When on, its name appears in `capabilities` with version 1,
+configuration; no filter or other code path switches one on. When on, its name appears in `capabilities` with version 1,
 it leaves the `unavailable` list, and its routes are registered. The
 contract string stays `0.2-proposed`, so the pinned client still pairs and
 simply ignores capabilities it does not know.
@@ -67,7 +67,9 @@ simply ignores capabilities it does not know.
   and 104 `cells` (`index`, `day_key`, `date`, `state`, `ahead`, `photo`).
   The cell states are the website's: `earned`, `late` (a late submission or a
   point removed by review), `draft`, `open`, `not_done`, `today`, `future`.
-  No reflection text and no group data. Setup and enrollment answer as
+  No reflection text and no group content. Like 0.2's day view, it asks the
+  read-ahead eligibility check (the caller's own membership and their group's
+  active member count) and shows only the yes/no, as `ahead`. Setup and enrollment answer as
   `today` does (`{state: setup_required}`, `{state: not_enrolled}`).
 - **Renewable sessions.** With `"want_refresh": true` (and an optional
   `device_name`), `verify-code` also returns `refresh_token`,
