@@ -72,17 +72,16 @@ save a private draft, submit, verify a receipt) and their **own** score.
   exactly true).** The gate also allows two more of the participant's own
   surfaces, still none of the objects above:
   - `own_history` (`GET history`, `JLIFE_MOBILE_HISTORY_ENABLED`): the
-    participant's own My Marathon grid, built by the website's own
-    `jlife_challenges_marathon_view()`. Per-day status only (earned, late,
-    draft, open, not done, today, future), the read-ahead flag and the photo
-    marker. No reflection text, nothing about another participant, and no
-    group content. Like 0.2's day view, it asks the read-ahead eligibility
-    check (#209), which reads the caller's own group membership and their
-    group's active member count; only the resulting yes/no shows, as each
-    cell's `ahead`, the same answer 0.2's `day` route already gives.
-    Identity comes from the session only; request parameters cannot name
-    another user or campaign. Tests: `test-history.php` (parity cell for
-    cell, own grid only, no text, group and enrollment rows unchanged).
+    participant's own My Marathon grid, with the website's cell states,
+    built from their own enrollment, ledger rows and entries only. Per-day
+    status only (earned, late, draft, open, not done, today, future) and the
+    photo marker. No reflection text, nothing about another participant and
+    **no group read of any kind**: it does not ask the read-ahead
+    eligibility check, so `ahead` is always false (read-ahead stays a
+    per-day answer of 0.2's `day` route). Identity comes from the session
+    only; request parameters cannot name another user or campaign. Tests:
+    `test-history.php` (parity with the website grid, own grid only, no
+    text, no query against a group table, group rows unchanged).
   - `own_devices` (`session/refresh`, `session/devices`,
     `session/devices/revoke`, `JLIFE_MOBILE_REFRESH_ENABLED`): the
     participant's own app sign-ins. Stored per site: a device name the

@@ -153,7 +153,6 @@ class Test_Mobile_History extends Jlife_Mobile_TestCase {
 
 	/**
 	 * Setup and enrollment answer as `today` does, and a history request changes no group or enrollment row.
-	 * (It does read the caller's own read-ahead eligibility, as 0.2's day view does; see history.php.)
 	 */
 	public function test_setup_enrollment_and_no_group_changes() {
 		$outsider = $this->sign_in( 'outsider' );
@@ -172,5 +171,32 @@ class Test_Mobile_History extends Jlife_Mobile_TestCase {
 		foreach ( $before as $t => $rows ) {
 			$this->assertSame( $rows, $wpdb->get_results( 'SELECT * FROM ' . jlife_challenges_table( $t ) . ' ORDER BY id', ARRAY_A ), $t ); // phpcs:ignore WordPress.DB
 		}
+	}
+
+	/**
+	 * Building the history runs no query against any group table, even for a starter of an active group.
+	 */
+	public function test_no_group_queries() {
+		$token = $this->sign_in( 'a' );
+		$d1    = $this->api( 'GET', 'today', array(), $token )->get_data();
+		$this->assertSame( 200, $this->write( 'submit', $token, $d1, $this->soap() )->get_status() );
+		global $wpdb;
+		$wpdb->update( jlife_challenges_table( 'group_members' ), array( 'role' => 'starter' ), array( 'user_id' => $this->u['a'] ) ); // phpcs:ignore WordPress.DB
+		$seen   = array();
+		$record = static function ( $sql ) use ( &$seen ) {
+			$seen[] = $sql;
+			return $sql;
+		};
+		add_filter( 'query', $record );
+		$h = jlife_mobile_history( $this->u['a'] );
+		remove_filter( 'query', $record );
+		$this->assertSame( 'earned', $h['cells'][0]['state'] );
+		$this->assertNotEmpty( $seen, 'the recorder saw the history queries' );
+		foreach ( $seen as $sql ) {
+			foreach ( array( 'groups', 'group_members', 'group_shares', 'share_encouragements', 'share_replies' ) as $table ) {
+				$this->assertDoesNotMatchRegularExpression( '/\\b' . preg_quote( jlife_challenges_table( $table ), '/' ) . '\\b/', $sql, $table );
+			}
+		}
+		$this->assertSame( array( false ), array_values( array_unique( array_column( $h['cells'], 'ahead' ) ) ), 'no read-ahead eligibility here' );
 	}
 }

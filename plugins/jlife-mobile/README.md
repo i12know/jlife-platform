@@ -61,15 +61,17 @@ simply ignores capabilities it does not know.
 | `JLIFE_MOBILE_REFRESH_ENABLED` | `session_refresh` | `POST session/refresh` (no access token), `GET session/devices`, `POST session/devices/revoke` |
 
 - **History** returns the participant's own My Marathon grid for their
-  current campaign, built by the website's own
-  `jlife_challenges_marathon_view()`: `campaign_id`, `state`
+  current campaign, with the website's cell states and rules
+  (`jlife_challenges_marathon_view()`), built from their own enrollment,
+  ledger rows and entries only: `campaign_id`, `state`
   (`before`/`active`/`closed`), `points`, `day_count`, `today`, `practice`
   and 104 `cells` (`index`, `day_key`, `date`, `state`, `ahead`, `photo`).
   The cell states are the website's: `earned`, `late` (a late submission or a
   point removed by review), `draft`, `open`, `not_done`, `today`, `future`.
-  No reflection text and no group content. Like 0.2's day view, it asks the
-  read-ahead eligibility check (the caller's own membership and their group's
-  active member count) and shows only the yes/no, as `ahead`. Setup and enrollment answer as
+  No reflection text and no group read of any kind: it does not ask the
+  read-ahead eligibility check, so `ahead` is always `false` (a client learns
+  read-ahead per day from `day`). A day that has not opened shows `draft` if
+  the participant has an entry for it, otherwise `future`. Setup and enrollment answer as
   `today` does (`{state: setup_required}`, `{state: not_enrolled}`).
 - **Renewable sessions.** With `"want_refresh": true` (and an optional
   `device_name`), `verify-code` also returns `refresh_token`,
