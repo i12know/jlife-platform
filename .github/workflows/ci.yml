@@ -41,6 +41,8 @@ jobs:
         run: bash bin/latoc/test-qa-workflow.sh
       - name: Restore-test script fails on any difference or failed query (#183)
         run: bash bin/deploy/test-restore-test.sh
+      - name: Production bundle carries jlife-mobile, installed but never activated
+        run: bash bin/deploy/test-native-packaging.sh
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'

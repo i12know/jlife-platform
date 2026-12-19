@@ -32,6 +32,11 @@ PHP_BIN="${PHP_BIN:-/opt/cpanel/ea-php82/root/usr/bin/php}"
 WP_CLI_VERSION="2.11.0"
 WP_CLI="${STATE_DIR}/wp-cli-${WP_CLI_VERSION}.phar"
 PLUGINS=(jlife-studies jlife-huddles jlife-challenges jlife-auth jlife-scripture) # jlife-bridge stays off at launch (#49 M2)
+# Installed (files replaced) but never activated by this script: the participant
+# API (P1A) is switched on per site by a separate owner-approved step (activate on
+# the one site, then its wp-config constants). A deploy keeps whatever state the
+# site already has; it never turns it on, and never allows network activation.
+INSTALL_ONLY=(jlife-mobile)
 # Public bilingual landing page (#110). Pinned: bumping it is a reviewed PR that
 # re-runs the route checks in docs/spikes/2026-11-18-polylang-latoc-landing.md.
 POLYLANG_VERSION="${POLYLANG_VERSION:-3.9.2}"
@@ -169,10 +174,10 @@ else
 fi
 wp core verify-checksums || die "WordPress core checksum verification failed."
 
-log "Installing J-Life plugins: ${PLUGINS[*]}"
+log "Installing J-Life plugins: ${PLUGINS[*]} (install only: ${INSTALL_ONLY[*]})"
 stage="$(mktemp -d "${STATE_DIR}/stage.XXXXXX")"
 tar -xzf "${BUNDLE}" -C "${stage}"
-for plugin in "${PLUGINS[@]}"; do
+for plugin in "${PLUGINS[@]}" "${INSTALL_ONLY[@]}"; do
   [ -d "${stage}/${plugin}" ] || die "Bundle is missing ${plugin}"
   dest="${WP_PATH}/wp-content/plugins/${plugin}"
   rm -rf "${dest}.old"
@@ -209,6 +214,17 @@ log "Setting web file permissions"
 fix_web_permissions
 
 wp plugin activate "${PLUGINS[@]}" >/dev/null
+for plugin in "${INSTALL_ONLY[@]}"; do
+  if wp plugin is-active "${plugin}" --network >/dev/null 2>&1; then
+    die "${plugin} is network-activated; it may be activated on one site only."
+  fi
+  # Report only; a deploy never changes whether it is on.
+  if wp plugin is-active "${plugin}" >/dev/null 2>&1; then
+    log "${plugin}: installed, active on the main site (unchanged by this deploy)"
+  else
+    log "${plugin}: installed, not active on the main site (unchanged by this deploy)"
+  fi
+done
 # Never active at launch, even if a copy is present from a manual upload.
 wp plugin deactivate jlife-bridge >/dev/null 2>&1 || true
 if wp plugin is-active jlife-bridge >/dev/null 2>&1; then

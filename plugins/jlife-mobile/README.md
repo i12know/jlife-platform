@@ -294,7 +294,11 @@ needs the owner's approval and the candidate author's written contribution permi
 
 1. **Deploy the code.** Deploy the plugin together with the jlife-auth,
    jlife-challenges and jlife-huddles changes from the same commit, and
-   leave it **inactive**. Even so, the website ships the changed form and
+   leave it **inactive**. On LATOC Production, `deploy-latoc.yml` bundles it
+   and `bin/deploy/latoc-remote.sh` installs its files without activating it
+   (`INSTALL_ONLY`); a redeploy never changes whether it is on, and refuses a
+   network activation. The QA installer (`bin/latoc`) treats a new plugin as
+   a plugin-set change, so QA needs its own reviewed generation or window. Even so, the website ships the changed form and
    script; "What changes on the website" lists exactly what differs. Do not
    deploy any of it to LATOC before the December 20, 2026 launch without
    the owner's approval.
