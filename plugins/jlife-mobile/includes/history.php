@@ -73,8 +73,9 @@ function jlife_mobile_history( $user_id ) {
 		} elseif ( $ledger ) {
 			$cell = 'late';
 		} elseif ( $i > $last ) {
-			// A day that has not opened: a draft only if one exists (written under read-ahead); no eligibility check here.
-			$cell = jlife_challenges_find_entry( $user_id, (int) $campaign['id'], $key ) ? 'draft' : 'future';
+			// A day that has not opened is always `future`, even with a read-ahead draft: telling the two
+			// apart needs the read-ahead eligibility check, which reads group data. The `day` route shows the draft.
+			$cell = 'future';
 		} elseif ( $i === $today ) {
 			$cell = 'today';
 		} elseif ( jlife_challenges_find_entry( $user_id, (int) $campaign['id'], $key ) ) {

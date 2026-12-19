@@ -88,11 +88,22 @@ function jlife_mobile_device( $id ) {
 	if ( ! is_array( $record ) || (int) ( $record['blog'] ?? 0 ) !== get_current_blog_id() ) {
 		return null;
 	}
-	$now = time();
-	if ( $now >= (int) $record['absolute'] || $now >= (int) $record['idle'] ) {
+	if ( time() >= jlife_mobile_device_end( $record ) ) {
 		return null;
 	}
 	return $record;
+}
+
+/**
+ * When a device session ends: 180 days (JLIFE_MOBILE_REFRESH_ABSOLUTE) after its
+ * sign-in, computed from `created` on every check, so a record stored with an
+ * earlier version's shorter deadlines gets today's lifetime too.
+ *
+ * @param array $record Device session record.
+ * @return int Unix time.
+ */
+function jlife_mobile_device_end( $record ) {
+	return (int) ( $record['created'] ?? 0 ) + JLIFE_MOBILE_REFRESH_ABSOLUTE;
 }
 
 /**
@@ -182,14 +193,15 @@ function jlife_mobile_issue_pair( array $record, $old_secret ) {
 		'token'              => $access['token'],
 		'expires_in'         => $access['expires_in'],
 		'refresh_token'      => $record['id'] . '.' . $secret,
-		'refresh_expires_in' => max( 0, min( $now + JLIFE_MOBILE_REFRESH_IDLE, (int) $record['absolute'] ) - $now ),
+		'refresh_expires_in' => max( 0, jlife_mobile_device_end( $record ) - $now ),
 		'device_session_id'  => $record['id'],
 	);
 	$record['prev']      = null === $old_secret ? '' : $record['hash'];
 	$record['hash']      = jlife_mobile_refresh_hash( $secret );
 	$record['rotated']   = $now;
 	$record['last_used'] = $now;
-	$record['idle']      = min( $now + JLIFE_MOBILE_REFRESH_IDLE, (int) $record['absolute'] );
+	$record['absolute']  = jlife_mobile_device_end( $record ); // Stored for reference; checks use jlife_mobile_device_end().
+	$record['idle']      = $record['absolute'];
 	$record['grace']     = null === $old_secret ? '' : jlife_mobile_grace_seal( $pair, $old_secret );
 	if ( ! update_option( jlife_mobile_device_option( $record['id'] ), $record, false ) ) {
 		return jlife_mobile_error( 'session_unavailable', __( 'Could not start a session. Request a new code.', 'jlife-mobile' ), 503 );

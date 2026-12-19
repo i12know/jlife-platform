@@ -193,10 +193,33 @@ class Test_Mobile_History extends Jlife_Mobile_TestCase {
 		$this->assertSame( 'earned', $h['cells'][0]['state'] );
 		$this->assertNotEmpty( $seen, 'the recorder saw the history queries' );
 		foreach ( $seen as $sql ) {
-			foreach ( array( 'groups', 'group_members', 'group_shares', 'share_encouragements', 'share_replies' ) as $table ) {
+			// Every jlife-challenges table except the participant's own enrollment, entries, ledger and the campaign itself.
+			foreach ( array( 'groups', 'group_members', 'group_shares', 'share_encouragements', 'share_replies', 'content_reports', 'photos', 'reminder_prefs', 'reminder_sends', 'audit_log', 'bible_questions', 'soap_revisions' ) as $table ) {
 				$this->assertDoesNotMatchRegularExpression( '/\\b' . preg_quote( jlife_challenges_table( $table ), '/' ) . '\\b/', $sql, $table );
 			}
 		}
 		$this->assertSame( array( false ), array_values( array_unique( array_column( $h['cells'], 'ahead' ) ) ), 'no read-ahead eligibility here' );
+	}
+
+	/**
+	 * A saved draft for a day that has not opened shows as `future`: telling a read-ahead draft apart needs group data.
+	 */
+	public function test_unopened_day_with_a_draft_is_future() {
+		$this->sign_in( 'a' );
+		$campaign = jlife_challenges_participant_campaign( $this->u['a'] )['campaign'];
+		$day      = (int) jlife_challenges_current_day( $campaign ) + 2;
+		global $wpdb;
+		$wpdb->insert( // phpcs:ignore WordPress.DB
+			jlife_challenges_table( 'soap_entries' ),
+			array(
+				'campaign_id' => (int) $campaign['id'],
+				'user_id'     => $this->u['a'],
+				'day_key'     => jlife_challenges_day_key( $day ),
+				'status'      => 'draft',
+			)
+		);
+		$this->assertNotNull( jlife_challenges_find_entry( $this->u['a'], (int) $campaign['id'], jlife_challenges_day_key( $day ) ) );
+		$h = jlife_mobile_history( $this->u['a'] );
+		$this->assertSame( 'future', $h['cells'][ $day - 1 ]['state'] );
 	}
 }

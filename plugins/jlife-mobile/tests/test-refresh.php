@@ -76,7 +76,7 @@ class Test_Mobile_Refresh extends Jlife_Mobile_TestCase {
 		$this->assertMatchesRegularExpression( '/^[a-f0-9]{64}$/', $d['token'] );
 		$this->assertSame( 3600, $d['expires_in'] );
 		$this->assertMatchesRegularExpression( '/^ds_[a-f0-9]{16}\.[a-f0-9]{64}$/', $d['refresh_token'] );
-		$this->assertSame( 180 * DAY_IN_SECONDS, $d['refresh_expires_in'], 'as long as a website sign-in' );
+		$this->assertContains( $d['refresh_expires_in'], array( 180 * DAY_IN_SECONDS, 180 * DAY_IN_SECONDS - 1 ), 'as long as a website sign-in (a clock second may pass)' );
 		$this->assertSame( JLIFE_AUTH_SESSION_DAYS * DAY_IN_SECONDS, JLIFE_MOBILE_REFRESH_ABSOLUTE );
 		$this->assertStringStartsWith( $d['device_session_id'] . '.', $d['refresh_token'] );
 		$this->assertSame( 200, $this->api( 'GET', 'today', array(), $d['token'] )->get_status() );
@@ -132,20 +132,33 @@ class Test_Mobile_Refresh extends Jlife_Mobile_TestCase {
 	}
 
 	/**
-	 * The 180-day end (and the stored idle bound, which equals it); the refresh lifetime never passes the end.
+	 * A session ends 180 days after sign-in, computed from `created`; a record stored
+	 * with an older version's shorter idle and absolute deadlines still gets 180 days.
 	 */
 	public function test_idle_and_absolute_expiry() {
 		$d = $this->sign_in_device( 'a' );
-		$this->edit_device( $d['device_session_id'], array( 'idle' => time() - 1 ) );
+		$this->edit_device( $d['device_session_id'], array( 'created' => time() - JLIFE_MOBILE_REFRESH_ABSOLUTE ) );
 		$this->assertSame( 'refresh_invalid', $this->refresh( $d['refresh_token'] )->get_data()['code'] );
 		$this->assertSame( 401, $this->api( 'GET', 'today', array(), $d['token'] )->get_status(), 'its access token ends too' );
 
 		$e = $this->sign_in_device( 'a' );
-		$this->edit_device( $e['device_session_id'], array( 'absolute' => time() + 100 ) );
+		$this->edit_device( $e['device_session_id'], array( 'created' => time() - JLIFE_MOBILE_REFRESH_ABSOLUTE + 100 ) );
 		$n = $this->refresh( $e['refresh_token'] )->get_data();
 		$this->assertLessThanOrEqual( 100, $n['refresh_expires_in'] );
-		$this->edit_device( $e['device_session_id'], array( 'absolute' => time() - 1 ) );
-		$this->assertSame( 'refresh_invalid', $this->refresh( $n['refresh_token'] )->get_data()['code'] );
+		$this->assertGreaterThan( 90, $n['refresh_expires_in'] );
+
+		$old = $this->sign_in_device( 'a' );
+		$this->edit_device(
+			$old['device_session_id'],
+			array(
+				'created'  => time() - 40 * DAY_IN_SECONDS,
+				'idle'     => time() - 1,
+				'absolute' => time() + DAY_IN_SECONDS,
+			)
+		);
+		$o = $this->refresh( $old['refresh_token'] );
+		$this->assertSame( 200, $o->get_status(), 'a passed 30-day idle deadline from an older version no longer ends it' );
+		$this->assertGreaterThan( 139 * DAY_IN_SECONDS, $o->get_data()['refresh_expires_in'], 'the older 120-day end is replaced by 180 days from sign-in' );
 	}
 
 	/**

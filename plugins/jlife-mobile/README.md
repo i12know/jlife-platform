@@ -70,8 +70,11 @@ simply ignores capabilities it does not know.
   point removed by review), `draft`, `open`, `not_done`, `today`, `future`.
   No reflection text and no group read of any kind: it does not ask the
   read-ahead eligibility check, so `ahead` is always `false` (a client learns
-  read-ahead per day from `day`). A day that has not opened shows `draft` if
-  the participant has an entry for it, otherwise `future`. Setup and enrollment answer as
+  read-ahead per day from `day`). A day that has not opened is always
+  `future`. **One known difference from the website grid:** a group starter
+  who may read ahead and has saved a draft for an unopened day sees `draft`
+  on the website but `future` here, because telling the two apart needs the
+  group read this route avoids; `day` returns that draft. Setup and enrollment answer as
   `today` does (`{state: setup_required}`, `{state: not_enrolled}`).
 - **Renewable sessions.** With `"want_refresh": true` (and an optional
   `device_name`), `verify-code` also returns `refresh_token`,
