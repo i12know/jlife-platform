@@ -27,7 +27,7 @@ const JLIFE_AUTH_IP_LIMIT_MAX    = 200; // Highest override honored.
 const JLIFE_AUTH_IP_LIMIT_OPTION = 'jlife_auth_ip_limit_override';
 const JLIFE_AUTH_IP_WINDOW       = 3600; // 1 hour.
 const JLIFE_AUTH_REPEAT_WINDOW   = 30; // Seconds in which the same form sent again sends nothing (a double tap).
-const JLIFE_AUTH_PURPOSES        = array( 'signin', 'join' );
+const JLIFE_AUTH_PURPOSES        = array( 'signin', 'join', 'app_signin' );
 const JLIFE_AUTH_CODE_KEY_PREFIX = 'jlife_auth_code_';
 
 /**
@@ -363,7 +363,7 @@ function jlife_auth_request_code( $email, $purpose = 'signin', $payload = array(
 		return new WP_Error( 'jlife_auth_slow_down', __( 'Too many verification code requests from this network or for this email. Please wait up to an hour, or try again on mobile data.', 'jlife-auth' ) );
 	}
 	$existing = get_user_by( 'email', $email );
-	if ( 'signin' === $purpose && ! $existing ) {
+	if ( 'join' !== $purpose && ! $existing ) {
 		return true; // Same answer as a real send: no account enumeration.
 	}
 	if ( $existing && ! jlife_auth_email_code_allowed( $existing->ID ) ) {
@@ -386,12 +386,18 @@ function jlife_auth_request_code( $email, $purpose = 'signin', $payload = array(
 		),
 		JLIFE_AUTH_RESUME_TTL
 	);
-	set_transient( jlife_auth_resume_key( $resume ), $email, JLIFE_AUTH_RESUME_TTL );
+	// Keep the unique record nonce for the atomic claim, but issue no web resume link for an app code.
+	if ( 'app_signin' !== $purpose ) {
+		set_transient( jlife_auth_resume_key( $resume ), $email, JLIFE_AUTH_RESUME_TTL );
+	}
 
 	// The email is in the language the person chose on the form (D13), else the page's.
 	$message = jlife_auth_in_locale(
-		(string) ( $payload['locale'] ?? '' ),
+		'app_signin' === $purpose ? (string) get_user_meta( $existing->ID, 'locale', true ) : (string) ( $payload['locale'] ?? '' ),
 		static function () use ( $code, $token, $purpose, $payload ) {
+			if ( 'app_signin' === $purpose ) {
+				return jlife_auth_code_message( $code, '', 'app_signin' );
+			}
 			return jlife_auth_code_message( $code, $token, 'join' === $purpose ? jlife_auth_join_mode( (string) ( $payload['mode'] ?? '' ) ) : 'signin' );
 		}
 	);
@@ -419,12 +425,12 @@ function jlife_auth_site_name() {
  *
  * @param string $code  6-digit code.
  * @param string $token Resume token.
- * @param string $kind  signin|invite|solo|start|wait.
+ * @param string $kind  signin|invite|solo|start|wait|app_signin.
  * @return array { subject, text, html }
  */
 function jlife_auth_code_message( $code, $token, $kind ) {
-	$site  = jlife_auth_site_name();
-	$kinds = array(
+	$site     = jlife_auth_site_name();
+	$kinds    = array(
 		/* translators: %s: site name. */
 		'signin' => __( "You're signing in to %s.", 'jlife-auth' ),
 		/* translators: %s: site name. */
@@ -436,15 +442,23 @@ function jlife_auth_code_message( $code, $token, $kind ) {
 		/* translators: %s: site name. */
 		'wait'   => __( "You're signing up on %s to start Dec 20.", 'jlife-auth' ),
 	);
-	$vi    = 0 === strpos( determine_locale(), 'vi' );
-	$url   = add_query_arg(
+	$vi       = 0 === strpos( determine_locale(), 'vi' );
+	$app_only = 'app_signin' === $kind;
+	$url      = $app_only ? '' : add_query_arg(
 		array(
 			'resume' => $token,
 			'lang'   => $vi ? 'vi' : 'en',
 		),
 		home_url( '/signin/' )
 	);
-	$what  = sprintf( $kinds[ $kind ], $site );
+	if ( $app_only ) {
+		// Configured by the site operator, never accepted from the code request.
+		$app = apply_filters( 'jlife_auth_app_display_name', __( 'the app', 'jlife-auth' ) );
+		/* translators: 1: app display name, 2: site name. */
+		$what = sprintf( __( 'Enter this code in %1$s to sign in to %2$s:', 'jlife-auth' ), $app, $site );
+	} else {
+		$what = sprintf( $kinds[ $kind ], $site );
+	}
 	$label = __( 'Your 6-digit verification code:', 'jlife-auth' );
 	$tap   = __( 'Copy the code, then tap:', 'jlife-auth' );
 	/* translators: %s: site name. */
@@ -458,12 +472,12 @@ function jlife_auth_code_message( $code, $token, $kind ) {
 	return array(
 		/* translators: %s: site name. */
 		'subject' => sprintf( __( 'Your %s verification code', 'jlife-auth' ), $site ),
-		'text'    => "{$what}\n\n{$label} {$code}\n\n{$tap}\n{$button}:\n{$url}\n\n{$once}\n{$ignore}\n",
+		'text'    => "{$what}\n\n{$label} {$code}\n\n" . ( $app_only ? '' : "{$tap}\n{$button}:\n{$url}\n\n" ) . "{$once}\n{$ignore}\n",
 		'html'    => '<!doctype html><html lang="' . ( $vi ? 'vi' : 'en' ) . '"><body style="margin:0;padding:20px;font-family:Arial,sans-serif;font-size:16px;line-height:1.5;color:#222">' . "\n"
 			. '<p>' . esc_html( $what ) . "</p>\n"
 			. '<p>' . esc_html( $label ) . '<br><strong style="font-size:28px;letter-spacing:4px">' . esc_html( $code ) . "</strong></p>\n"
-			. '<p>' . esc_html( $tap ) . "</p>\n"
-			. '<p><a href="' . esc_url( $url ) . '" style="display:inline-block;padding:14px 20px;border-radius:8px;background:#2b5cab;color:#fff;text-decoration:none;font-weight:bold">' . esc_html( $button ) . "</a></p>\n"
+			. ( $app_only ? '' : '<p>' . esc_html( $tap ) . "</p>\n"
+				. '<p><a href="' . esc_url( $url ) . '" style="display:inline-block;padding:14px 20px;border-radius:8px;background:#2b5cab;color:#fff;text-decoration:none;font-weight:bold">' . esc_html( $button ) . "</a></p>\n" )
 			. '<p>' . esc_html( $once ) . '<br>' . esc_html( $ignore ) . "</p>\n</body></html>",
 	);
 }
@@ -519,6 +533,38 @@ function jlife_auth_claim_code( $key, $state ) {
  * @return array|WP_Error { purpose, payload } on success.
  */
 function jlife_auth_check_code( $email, $code, $token = '' ) {
+	return jlife_auth_check_scoped_code( $email, $code, $token, array( 'signin', 'join' ) );
+}
+
+/**
+ * App verifier: accepts only an app_signin code, and never consumes a sign-in
+ * or enrollment code issued for the website.
+ *
+ * Provenance: the app_signin purpose (this function, the scoped checker below,
+ * and the app_signin parts of the request and mail code) is derived from the
+ * RPers integration review candidate by DBL (jlife-auth-407e5f1.patch at RPers
+ * 063a287). See plugins/jlife-mobile/README.md.
+ *
+ * @param string $email Email address.
+ * @param string $code  6-digit code.
+ * @return array|WP_Error { purpose, payload } on success.
+ */
+function jlife_auth_check_app_signin_code( $email, $code ) {
+	return jlife_auth_check_scoped_code( $email, $code, '', array( 'app_signin' ) );
+}
+
+/**
+ * Check and claim a code whose purpose is one of $purposes. The purpose is
+ * matched on the very same record that is checked and claimed, so a code of
+ * another purpose is refused without being spent or counted as a guess.
+ *
+ * @param string   $email    Email address.
+ * @param string   $code     6-digit code.
+ * @param string   $token    Resume token from the email's button, or ''.
+ * @param string[] $purposes Accepted purposes.
+ * @return array|WP_Error { purpose, payload } on success.
+ */
+function jlife_auth_check_scoped_code( $email, $code, $token, $purposes ) {
 	$email   = jlife_auth_normalize_email( $email );
 	$invalid = new WP_Error( 'jlife_auth_code', __( 'That verification code is not valid. Please check it or ask for a new one.', 'jlife-auth' ) );
 	if ( '' === $email ) {
@@ -526,7 +572,7 @@ function jlife_auth_check_code( $email, $code, $token = '' ) {
 	}
 	$key   = jlife_auth_code_key( $email );
 	$state = get_transient( $key );
-	if ( ! is_array( $state ) || ! jlife_auth_code_is_live( $state ) ) {
+	if ( ! is_array( $state ) || ! in_array( $state['purpose'] ?? '', $purposes, true ) || ! jlife_auth_code_is_live( $state ) ) {
 		return $invalid;
 	}
 	if ( '' !== $token && ! hash_equals( (string) ( $state['resume'] ?? '' ), jlife_auth_resume_hash( $token ) ) ) {

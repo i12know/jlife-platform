@@ -23,6 +23,8 @@ return array(
 	'language'     => 'vi',
 	'plural-forms' => 'nplurals=1; plural=0;',
 	'messages'     => array(
+		'the app' => 'ứng dụng',
+		'Enter this code in %1$s to sign in to %2$s:' => 'Nhập mã này trong %1$s để đăng nhập vào %2$s:',
 		'%s: please use the staff sign-in' => '%s: vui lòng dùng trang đăng nhập dành cho ban điều hành',
 		"Someone asked for a verification code for this address. This address belongs to a staff account, and staff accounts cannot sign in with an emailed code. No code was sent.\n\nPlease sign in on the site's staff login page with your password.\n\nTo take part in a reading campaign as a participant, join with a different email address.\n\nIf you did not ask for a code, you can ignore this email." => "Có người đã xin mã số xác nhận cho địa chỉ này. Địa chỉ này thuộc về một tài khoản ban điều hành, và tài khoản ban điều hành không thể đăng nhập bằng mã số gửi qua email. Chúng tôi không gửi mã số nào.\n\nVui lòng đăng nhập bằng mật khẩu trên trang đăng nhập dành cho ban điều hành của trang web.\n\nNếu muốn tham gia một chương trình đọc Kinh Thánh với tư cách người tham gia, hãy tham gia bằng một địa chỉ email khác.\n\nNếu bạn không xin mã số, bạn có thể bỏ qua email này.",
 		'13 to 17' => '13 đến 17 tuổi',

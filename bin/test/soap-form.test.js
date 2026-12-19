@@ -17,7 +17,7 @@ const KEY = 'jl-soap-1-20-7-d001';
 
 // `carried` is the form's data-carried: a practice draft brought over for this day (#305),
 // with one ticked group box, its note and its copied photo.
-function load({ serverText = TEMPLATE, backup, status = 'draft', storageThrows = false, carried, entry = !!carried, store = new Map(), owner = '1-20', campaign = '7', day = 'd001', network, unsaved = false, busy, links = [] } = {}) {
+function load({ serverText = TEMPLATE, backup, status = 'draft', storageThrows = false, carried, entry = !!carried, store = new Map(), owner = '1-20', campaign = '7', day = 'd001', network, unsaved = false, busy, links = [], base } = {}) {
 	if (backup !== undefined) { store.set(KEY, backup); }
 	const timers = [];
 	const fetches = [];
@@ -53,7 +53,7 @@ function load({ serverText = TEMPLATE, backup, status = 'draft', storageThrows =
 			template: TEMPLATE,
 			i18n: JSON.stringify({ saving: 'Saving…', saved: 'Draft saved', local: 'Saved on this device (offline)', restored: 'Restored your unsaved draft', save_failed: 'Could not save', review_restored: 'Review your writing' })
 		},
-		querySelector(sel) { return sel === '.jl-saved' ? saved : sel === '.jl-recover-writing' ? recover : (parts[sel] || null); },
+		querySelector(sel) { return sel === '.jl-saved' ? saved : sel === '.jl-recover-writing' ? recover : (sel === 'input[name="jl_base"]' ? (base || null) : (parts[sel] || null)); },
 		querySelectorAll(sel) {
 			return carried && sel === 'input[name="jl_share_groups[]"]' ? [tick] : [];
 		},
@@ -361,4 +361,33 @@ test('blocked storage never breaks the form', () => {
 	const page = load({ storageThrows: true });
 	assert.doesNotThrow(() => type(page, 'S — Scripture\nstill typing'));
 	assert.strictEqual(page.box.value, 'S — Scripture\nstill typing');
+});
+
+// No stale overwrite (P1A): the page sends the saved version it last saw, and moves
+// it forward on its own successful save, so its next autosave or Submit is current.
+test('autosave sends the page\'s saved version and adopts the new one', async () => {
+	const base = { value: 'a'.repeat(64) };
+	const page = load({ base, network: () => Promise.resolve({ ok: true, json: () => Promise.resolve({ version: 'b'.repeat(64) }) }) });
+	type(page, 'S — Scripture\nJohn 1:14');
+	await page.timers[page.timers.length - 1].fn();
+	await new Promise((r) => setImmediate(r));
+	assert.strictEqual(JSON.parse(page.fetches[0].opts.body).base, 'a'.repeat(64));
+	assert.strictEqual(base.value, 'b'.repeat(64));
+});
+
+test('a refused stale autosave keeps the page\'s version and the device copy', async () => {
+	const base = { value: 'a'.repeat(64) };
+	const page = load({ base, network: () => Promise.resolve({ ok: false, status: 409, json: () => Promise.resolve({ code: 'jlife_entry_changed' }) }) });
+	type(page, 'Old page words');
+	await page.timers[page.timers.length - 1].fn();
+	await new Promise((r) => setImmediate(r));
+	assert.strictEqual(base.value, 'a'.repeat(64));
+	assert.strictEqual(JSON.parse(page.store.get(KEY)).text, 'Old page words', 'nothing typed is lost');
+});
+
+test('a page without a saved version (older markup) sends no base', async () => {
+	const page = load();
+	type(page, 'Words');
+	await page.timers[page.timers.length - 1].fn();
+	assert.strictEqual('base' in JSON.parse(page.fetches[0].opts.body), false);
 });

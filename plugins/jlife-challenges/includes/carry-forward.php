@@ -151,7 +151,10 @@ function jlife_challenges_carry_forward( $user_id, $campaign, $day_key ) {
 	}
 	$entry_id = (int) $wpdb->insert_id;
 	if ( $photo && ! jlife_challenges_carry_photo( $photo, $entry_id, $user_id, $cid, (string) $day_key ) && '' === $body ) {
-		$wpdb->delete( $t, array( 'id' => $entry_id ), array( '%d' ) ); // Nothing to show: the next view tries again.
+		// Nothing to show: the next view tries again. Delete only the placeholder exactly as made here, so writing
+		// saved to this row in the meantime (another tab, the participant API) is never removed.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- custom table; name from $wpdb->prefix.
+		$wpdb->query( $wpdb->prepare( "DELETE FROM {$t} WHERE id = %d AND body = '' AND status = 'draft' AND revision = 0 AND carried_untouched = 1", $entry_id ) );
 		return false;
 	}
 	return true;
@@ -200,10 +203,20 @@ function jlife_challenges_carry_photo( $photo, $entry_id, $user_id, $campaign_id
 function jlife_challenges_screen_day_view( $user_id, $day_key = null ) {
 	$view = jlife_challenges_day_view( $user_id, $day_key );
 	// phpcs:ignore WordPress.Security.NonceVerification.Missing -- only tells a form post from a page view; nothing is read from it.
-	if ( 'active' === $view['state'] && ! $view['entry'] && ! isset( $_POST['jl_action'] ) && jlife_challenges_carry_forward( $user_id, $view['campaign'], $view['day_key'] ) ) {
-		$view = jlife_challenges_day_view( $user_id, $day_key );
+	if ( 'active' !== $view['state'] || $view['entry'] || isset( $_POST['jl_action'] ) ) {
+		return $view;
 	}
-	return $view;
+	$campaign = $view['campaign'];
+	$key      = $view['day_key'];
+	$carry    = static function () use ( $user_id, $campaign, $key ) {
+		return jlife_challenges_carry_forward( $user_id, $campaign, $key );
+	};
+	// While the entry guard is on (entry-lock.php), make the carried draft under the day's lock, like every other
+	// writer of this day. If the lock is busy, show the page without carrying; the next view tries again.
+	$made = jlife_challenges_entry_guard_on( (int) $campaign['id'] )
+		? jlife_challenges_with_entry_lock( $user_id, (int) $campaign['id'], $key, $carry )
+		: $carry();
+	return true === $made ? jlife_challenges_day_view( $user_id, $day_key ) : $view;
 }
 
 /**

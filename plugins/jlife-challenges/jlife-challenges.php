@@ -36,6 +36,7 @@ require_once __DIR__ . '/includes/rollover-groups.php';
 require_once __DIR__ . '/includes/past-campaigns.php';
 require_once __DIR__ . '/includes/group-admin.php';
 require_once __DIR__ . '/includes/soap.php';
+require_once __DIR__ . '/includes/entry-lock.php';
 require_once __DIR__ . '/includes/scores.php';
 require_once __DIR__ . '/includes/photos.php';
 require_once __DIR__ . '/includes/carry-forward.php';

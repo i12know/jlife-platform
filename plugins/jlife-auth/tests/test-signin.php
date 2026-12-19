@@ -85,6 +85,74 @@ class Test_Signin extends WP_UnitTestCase {
 		return $m[1] ?? '';
 	}
 
+	/** The web and app must reject the wrong purpose without spending the code. */
+	public function test_app_code_is_not_a_web_code() {
+		$email = 'app-reader@example.test';
+		self::factory()->user->create( array( 'user_email' => $email ) );
+		$this->assertTrue( jlife_auth_request_code( $email, 'app_signin' ) );
+		$code = $this->last_code();
+		$sent = $this->sent();
+		$this->assertMatchesRegularExpression( '/^\d{6}$/', $code );
+		$this->assertStringNotContainsString( 'resume=', end( $sent )['body'] );
+		$key = jlife_auth_tries_key( get_transient( jlife_auth_code_key( $email ) ) );
+		$this->assertWPError( jlife_auth_complete( $email, $code ) );
+		$this->assertFalse( get_transient( $key ), 'wrong purpose did not count as a guess' );
+		$this->assertSame( 'app_signin', jlife_auth_check_app_signin_code( $email, $code )['purpose'] );
+		$this->assertWPError( jlife_auth_check_app_signin_code( $email, $code ) );
+
+		$this->assertTrue( jlife_auth_request_code( $email, 'signin' ) );
+		$code = $this->last_code();
+		$key  = jlife_auth_tries_key( get_transient( jlife_auth_code_key( $email ) ) );
+		$this->assertWPError( jlife_auth_check_app_signin_code( $email, $code ) );
+		$this->assertFalse( get_transient( $key ) );
+		$this->assertSame( 'signin', jlife_auth_complete( $email, $code )['purpose'] );
+	}
+
+	/** Account eligibility is unchanged on the app route. */
+	public function test_app_code_unknown_and_staff() {
+		$email = 'staff-member@example.test';
+		self::factory()->user->create(
+			array(
+				'user_email' => $email,
+				'role'       => 'administrator',
+			)
+		);
+		$this->assertTrue( jlife_auth_request_code( 'unknown-reader@example.test', 'app_signin' ) );
+		$this->assertCount( 0, $this->sent() );
+		$this->assertTrue( jlife_auth_request_code( $email, 'app_signin' ) );
+		$sent = $this->sent();
+		$this->assertCount( 1, $sent );
+		$this->assertStringContainsString( 'staff', $sent[0]['subject'] );
+		$this->assertDoesNotMatchRegularExpression( '/\b\d{6}\b/', $sent[0]['body'] );
+		$this->assertFalse( get_transient( jlife_auth_code_key( $email ) ) );
+	}
+
+	/** A web resume link cannot open a newer app flow or spend that app's code. */
+	public function test_app_code_replaces_pending_web_and_invalidates_resume() {
+		$email = 'replace-web@example.test';
+		self::factory()->user->create( array( 'user_email' => $email ) );
+		$this->assertTrue( jlife_auth_request_code( $email, 'signin' ) );
+		$sent = $this->sent();
+		$this->assertSame( 1, preg_match( '/resume=([a-f0-9]{64})/', $sent[0]['body'], $match ) );
+		$this->assertSame( 'live', jlife_auth_resume_lookup( $match[1] )['status'] );
+		$this->assertTrue( jlife_auth_request_code( $email, 'app_signin' ) );
+		$code = $this->last_code();
+		$this->assertSame( 'older', jlife_auth_resume_lookup( $match[1] )['status'] );
+		$this->assertWPError( jlife_auth_complete( $email, $code, $match[1] ) );
+		$this->assertSame( 'app_signin', jlife_auth_check_app_signin_code( $email, $code )['purpose'] );
+	}
+
+	/** Starting web sign-in supersedes even an unused app code. */
+	public function test_app_code_is_replaced_by_web_request() {
+		$email = 'replace-app@example.test';
+		self::factory()->user->create( array( 'user_email' => $email ) );
+		$this->assertTrue( jlife_auth_request_code( $email, 'app_signin' ) );
+		$old = $this->last_code();
+		$this->assertTrue( jlife_auth_request_code( $email, 'signin' ) );
+		$this->assertWPError( jlife_auth_check_app_signin_code( $email, $old ) );
+		$this->assertSame( 'signin', jlife_auth_complete( $email, $this->last_code() )['purpose'] );
+	}
+
 	/**
 	 * Join details.
 	 *

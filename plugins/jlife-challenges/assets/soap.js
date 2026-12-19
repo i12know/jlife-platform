@@ -106,6 +106,8 @@
 		}
 		var written = hasWriting(sent);
 		var data = { campaign_id: Number(form.dataset.campaign), day_key: form.dataset.day, text: sent };
+		var base = form.querySelector('input[name="jl_base"]');
+		if (base && base.value) { data.base = base.value; } // the saved version this page last saw: an older one writes nothing (409)
 		if (carried !== '') { // a carried draft remembers which boxes are ticked
 			data.share_groups = Array.prototype.filter.call(ticks, function (t) { return t.checked; }).map(function (t) { return Number(t.value); });
 		}
@@ -117,6 +119,9 @@
 			body: JSON.stringify(data)
 		}).then(function (r) {
 			if (!r.ok) { throw new Error(String(r.status)); }
+			return typeof r.json === 'function' ? r.json().catch(function () { return {}; }) : {};
+		}).then(function (body) {
+			if (base && body && typeof body.version === 'string') { base.value = body.version; } // this page's own save is the newest version
 			if (trustedText === sent) { status.textContent = written ? msg.saved : ''; }
 			lastSaved = sent;
 			acknowledge(copy);
