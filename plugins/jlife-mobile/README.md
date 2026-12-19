@@ -84,9 +84,10 @@ simply ignores capabilities it does not know.
     pair is kept only encrypted, under a key derived from the old token.
   - A wrong secret for a real device id is refused (401 `refresh_invalid`)
     and revokes nothing, so guessing cannot sign anyone out.
-  - A device session ends after 30 days without a refresh or 120 days after
-    sign-in. At most 5 per participant per site; a 6th sign-in drops the
-    least recently used.
+  - A device session lasts 180 days from sign-in, the same as a website
+    sign-in (`JLIFE_AUTH_SESSION_DAYS`), with no shorter inactivity limit
+    (owner decision, Dec 19, 2026). At most 5 per participant per site; a
+    6th sign-in drops the least recently used.
   - Revoked or expired device sessions also end their access tokens.
     `sign-out` from a device session ends its refresh tokens.
     `session/devices/revoke` signs out one of the participant's own devices.

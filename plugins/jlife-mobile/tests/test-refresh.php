@@ -76,7 +76,8 @@ class Test_Mobile_Refresh extends Jlife_Mobile_TestCase {
 		$this->assertMatchesRegularExpression( '/^[a-f0-9]{64}$/', $d['token'] );
 		$this->assertSame( 3600, $d['expires_in'] );
 		$this->assertMatchesRegularExpression( '/^ds_[a-f0-9]{16}\.[a-f0-9]{64}$/', $d['refresh_token'] );
-		$this->assertSame( 30 * DAY_IN_SECONDS, $d['refresh_expires_in'] );
+		$this->assertSame( 180 * DAY_IN_SECONDS, $d['refresh_expires_in'], 'as long as a website sign-in' );
+		$this->assertSame( JLIFE_AUTH_SESSION_DAYS * DAY_IN_SECONDS, JLIFE_MOBILE_REFRESH_ABSOLUTE );
 		$this->assertStringStartsWith( $d['device_session_id'] . '.', $d['refresh_token'] );
 		$this->assertSame( 200, $this->api( 'GET', 'today', array(), $d['token'] )->get_status() );
 
@@ -131,7 +132,7 @@ class Test_Mobile_Refresh extends Jlife_Mobile_TestCase {
 	}
 
 	/**
-	 * Idle (30 days) and absolute (120 days) limits; the refresh lifetime never passes the absolute end.
+	 * The 180-day end (and the stored idle bound, which equals it); the refresh lifetime never passes the end.
 	 */
 	public function test_idle_and_absolute_expiry() {
 		$d = $this->sign_in_device( 'a' );
