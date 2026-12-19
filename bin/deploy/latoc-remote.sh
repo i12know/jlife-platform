@@ -79,6 +79,17 @@ if [ ! -f "${WP_PATH}/wp-config.php" ]; then
   wp config set WP_ENVIRONMENT_TYPE staging --type=constant
 fi
 
+# Refuse before this run changes anything on an existing site (config, core,
+# database, plugin files): an install-only plugin may be active on one site only.
+# A first install has no network yet, so nothing can be active there.
+if wp core is-installed --network >/dev/null 2>&1; then
+  for plugin in "${INSTALL_ONLY[@]}"; do
+    if wp plugin is-active "${plugin}" --network >/dev/null 2>&1; then
+      die "${plugin} is network-activated; it may be activated on one site only. Nothing was changed."
+    fi
+  done
+fi
+
 # Private photo storage above the public web root (#244). Set once, before any
 # photo exists; files already stored elsewhere are never moved.
 if ! wp config has JLIFE_PHOTO_DIR --type=constant >/dev/null 2>&1; then
@@ -174,12 +185,6 @@ else
 fi
 wp core verify-checksums || die "WordPress core checksum verification failed."
 
-# Refuse before touching any plugin file: an install-only plugin may be active on one site only.
-for plugin in "${INSTALL_ONLY[@]}"; do
-  if wp plugin is-active "${plugin}" --network >/dev/null 2>&1; then
-    die "${plugin} is network-activated; it may be activated on one site only. Nothing was installed."
-  fi
-done
 log "Installing J-Life plugins: ${PLUGINS[*]} (install only: ${INSTALL_ONLY[*]})"
 stage="$(mktemp -d "${STATE_DIR}/stage.XXXXXX")"
 tar -xzf "${BUNDLE}" -C "${stage}"

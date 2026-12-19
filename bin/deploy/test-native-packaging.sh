@@ -11,11 +11,12 @@ grep -Eq '^[[:space:]]+jlife-studies jlife-huddles jlife-challenges jlife-auth j
 grep -q '^INSTALL_ONLY=(jlife-mobile)$' bin/deploy/latoc-remote.sh || fail "latoc-remote.sh does not install jlife-mobile"
 grep -q '^PLUGINS=(.*jlife-mobile' bin/deploy/latoc-remote.sh && fail "jlife-mobile must not be in the auto-activated PLUGINS list"
 grep -nE 'wp plugin activate .*(jlife-mobile|INSTALL_ONLY)' bin/deploy/latoc-remote.sh && fail "latoc-remote.sh activates jlife-mobile"
-# The network refusal must stop the deploy (die) and come before any plugin file is replaced.
+# The network refusal must stop the deploy (die) before the run changes anything on an existing site.
 refuse="$(grep -n -A1 'is-active "${plugin}" --network' bin/deploy/latoc-remote.sh | grep -m1 -E '^[0-9]+-[[:space:]]+die ' | cut -d- -f1)"
 [ -n "$refuse" ] || fail "the network-activation check does not stop the deploy with die"
-install_line="$(grep -n '^log "Installing J-Life plugins' bin/deploy/latoc-remote.sh | cut -d: -f1)"
-[ -n "$install_line" ] && [ "$refuse" -lt "$install_line" ] || fail "the network-activation refusal runs after plugin files are replaced"
+# ...and before the first change an existing site sees (the per-run config writes).
+first_write="$(grep -n 'wp config has JLIFE_PHOTO_DIR' bin/deploy/latoc-remote.sh | cut -d: -f1)"
+[ -n "$first_write" ] && [ "$refuse" -lt "$first_write" ] || fail "the network-activation refusal runs after the deploy has started changing the site"
 
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 tar -czf "$tmp/b.tgz" -C plugins --exclude=vendor --exclude=tests --exclude='composer.*' \
