@@ -18,8 +18,9 @@
  *   a key derived from the old token, so the database alone cannot read it.
  * - A token that matches neither the current nor the previous hash is refused
  *   without revoking anything, so guessing cannot sign someone out.
- * - Idle limit 30 days, absolute limit 120 days, at most 5 device sessions per
- *   participant per site (a 6th sign-in drops the least recently used).
+ * - A device session lasts 180 days from sign-in, the same as a website sign-in
+ *   (jlife-auth JLIFE_AUTH_SESSION_DAYS), with no shorter inactivity limit. At
+ *   most 5 per participant per site (a 6th sign-in drops the least recently used).
  * - Every refresh re-checks the account as an access check does: deleted,
  *   staff or (multisite) no longer a member means refused and revoked.
  * - Revoking a device session also ends its live access tokens (identity
@@ -30,8 +31,10 @@
 
 defined( 'ABSPATH' ) || exit;
 
-const JLIFE_MOBILE_REFRESH_IDLE     = 30 * DAY_IN_SECONDS;
-const JLIFE_MOBILE_REFRESH_ABSOLUTE = 120 * DAY_IN_SECONDS;
+// Owner decision (Dec 19, 2026): an app sign-in lasts as long as a website one, 180 days from sign-in,
+// with no shorter inactivity limit. Both follow jlife-auth's JLIFE_AUTH_SESSION_DAYS.
+const JLIFE_MOBILE_REFRESH_ABSOLUTE = JLIFE_AUTH_SESSION_DAYS * DAY_IN_SECONDS;
+const JLIFE_MOBILE_REFRESH_IDLE     = JLIFE_MOBILE_REFRESH_ABSOLUTE;
 const JLIFE_MOBILE_REFRESH_GRACE    = 30;
 const JLIFE_MOBILE_DEVICE_LIMIT     = 5;
 
