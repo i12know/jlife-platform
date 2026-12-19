@@ -174,6 +174,12 @@ else
 fi
 wp core verify-checksums || die "WordPress core checksum verification failed."
 
+# Refuse before touching any plugin file: an install-only plugin may be active on one site only.
+for plugin in "${INSTALL_ONLY[@]}"; do
+  if wp plugin is-active "${plugin}" --network >/dev/null 2>&1; then
+    die "${plugin} is network-activated; it may be activated on one site only. Nothing was installed."
+  fi
+done
 log "Installing J-Life plugins: ${PLUGINS[*]} (install only: ${INSTALL_ONLY[*]})"
 stage="$(mktemp -d "${STATE_DIR}/stage.XXXXXX")"
 tar -xzf "${BUNDLE}" -C "${stage}"
@@ -215,9 +221,6 @@ fix_web_permissions
 
 wp plugin activate "${PLUGINS[@]}" >/dev/null
 for plugin in "${INSTALL_ONLY[@]}"; do
-  if wp plugin is-active "${plugin}" --network >/dev/null 2>&1; then
-    die "${plugin} is network-activated; it may be activated on one site only."
-  fi
   # Report only; a deploy never changes whether it is on.
   if wp plugin is-active "${plugin}" >/dev/null 2>&1; then
     log "${plugin}: installed, active on the main site (unchanged by this deploy)"
