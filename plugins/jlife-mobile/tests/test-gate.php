@@ -17,16 +17,24 @@ class Test_Mobile_Gate extends Jlife_Mobile_TestCase {
 		$this->assertTrue( jlife_mobile_gate_open( true, 'local', 1, 1 ) );
 		$this->assertTrue( jlife_mobile_gate_open( true, 'staging', '3', 3 ) );
 		$this->assertTrue( jlife_mobile_gate_open( true, 'development', 2, 2 ) );
+		$this->assertTrue( jlife_mobile_gate_open( true, 'production', 1, 1, true ), 'production with the separate approval' );
 		$closed = array(
-			'undefined flag'           => array( null, 'staging', 1, 1 ),
-			'truthy but not true'      => array( 1, 'staging', 1, 1 ),
-			'string true'              => array( 'true', 'staging', 1, 1 ),
-			'production'               => array( true, 'production', 1, 1 ),
-			'empty environment'        => array( true, '', 1, 1 ),
-			'no blog configured'       => array( true, 'staging', null, 1 ),
-			'blog zero'                => array( true, 'staging', 0, 0 ),
-			'other blog'               => array( true, 'staging', 2, 1 ),
-			'non-numeric blog setting' => array( true, 'staging', 'study', 1 ),
+			'undefined flag'               => array( null, 'staging', 1, 1 ),
+			'truthy but not true'          => array( 1, 'staging', 1, 1 ),
+			'string true'                  => array( 'true', 'staging', 1, 1 ),
+			'production'                   => array( true, 'production', 1, 1 ),
+			'empty environment'            => array( true, '', 1, 1 ),
+			'no blog configured'           => array( true, 'staging', null, 1 ),
+			'blog zero'                    => array( true, 'staging', 0, 0 ),
+			'other blog'                   => array( true, 'staging', 2, 1 ),
+			'non-numeric blog setting'     => array( true, 'staging', 'study', 1 ),
+			'production, approval unset'   => array( true, 'production', 1, 1, null ),
+			'production, approval truthy'  => array( true, 'production', 1, 1, 1 ),
+			'production, approval string'  => array( true, 'production', 1, 1, 'true' ),
+			'production, approval false'   => array( true, 'production', 1, 1, false ),
+			'approved, but flag unset'     => array( null, 'production', 1, 1, true ),
+			'approved, but other blog'     => array( true, 'production', 2, 1, true ),
+			'approval does not open other' => array( true, 'maintenance', 1, 1, true ),
 		);
 		foreach ( $closed as $label => $args ) {
 			$this->assertFalse( jlife_mobile_gate_open( ...$args ), $label );
