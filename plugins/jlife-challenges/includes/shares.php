@@ -330,6 +330,10 @@ function jlife_challenges_feed_name( $user_id ) {
 		$parts = preg_split( '/\s+/', trim( (string) $u->display_name ) );
 		$first = (string) ( $parts[0] ?? '' );
 	}
+	// Never a contact detail: a display name is often the sign-up email.
+	if ( false !== strpos( $first, '@' ) ) {
+		$first = __( 'Member', 'jlife-challenges' );
+	}
 	return $first;
 }
 

@@ -81,8 +81,42 @@ class Test_Mobile_Gate extends Jlife_Mobile_TestCase {
 			$this->assertSame( 'g2' === $own, $post['mine'] );
 			$this->assertSame( 'd001', $post['day_key'] );
 			$this->assertSame( jlife_challenges_feed_name( $this->u[ 'g1' === $own ? 'b' : 'c' ] ), $post['author'] );
-			$this->assertSame( array( 'state' => 'denied' ), $this->api( 'GET', 'my-group', array( 'group_id' => $this->g[ $other ] ), $token )->get_data() );
+			// A rejected request must not read the other group's shares at all.
+			$queries = array();
+			add_filter( 'query', $record );
+			try {
+				$denied = $this->api( 'GET', 'my-group', array( 'group_id' => $this->g[ $other ] ), $token )->get_data();
+			} finally {
+				remove_filter( 'query', $record );
+			}
+			$this->assertSame( array( 'state' => 'denied' ), $denied );
+			$this->assertStringNotContainsString( jlife_challenges_table( 'group_shares' ), implode( "\n", $queries ) );
+			foreach ( $queries as $sql ) {
+				$this->assertMatchesRegularExpression( '/^\s*SELECT\b/i', $sql );
+			}
 		}
+	}
+
+	/**
+	 * A feed author is a first name, never a contact detail: an empty first
+	 * name with an email as the display name must not leak the address.
+	 */
+	public function test_feed_name_never_returns_an_email() {
+		$id = self::factory()->user->create(
+			array(
+				'first_name'   => '',
+				'display_name' => 'someone@example.test',
+			)
+		);
+		$this->assertStringNotContainsString( '@', jlife_challenges_feed_name( $id ) );
+		$this->assertNotSame( '', jlife_challenges_feed_name( $id ) );
+		wp_update_user(
+			array(
+				'ID'         => $id,
+				'first_name' => 'Anh',
+			)
+		);
+		$this->assertSame( 'Anh', jlife_challenges_feed_name( $id ) );
 	}
 
 	/**

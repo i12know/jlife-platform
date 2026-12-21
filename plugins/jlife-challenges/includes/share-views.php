@@ -176,9 +176,10 @@ function jlife_challenges_group_view( $user_id, $group_id = 0, $mobile_read = fa
 			'selected' => (int) $m['group_id'] === $chosen,
 		);
 	}
-	// A group that is not one of the viewer's own is "not allowed", never named.
-	$feed = jlife_challenges_group_feed( $user_id, $chosen, 50, ! $mobile_read );
-	if ( is_wp_error( $feed ) || ! in_array( $chosen, $ids, true ) ) {
+	// A group that is not one of the viewer's own (in this campaign) is "not
+	// allowed", never named, and its feed is never read.
+	$feed = in_array( $chosen, $ids, true ) ? jlife_challenges_group_feed( $user_id, $chosen, 50, ! $mobile_read ) : null;
+	if ( null === $feed || is_wp_error( $feed ) ) {
 		return array(
 			'state'  => 'denied',
 			'groups' => $groups,
