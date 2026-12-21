@@ -584,3 +584,24 @@ covers code only, not content.
     publish the adaptation under GPL-2.0-or-later;
   - the agreed credit added here and in the plugin header (done: "DBL");
   - a DCO sign-off by a human contributor. No agent has certified the DCO.
+
+## Public reading (proposed, additive)
+
+GET `public-reading?plan=<plan-id>&day_key=d001&lang=en` (en or vi).
+Discover via `public_reading` v1. Requires the site and HTTPS gates plus
+strict boolean `JLIFE_MOBILE_PUBLIC_READING_ENABLED === true`. Otherwise
+the route is absent (404) and neither capability list advertises it.
+Returns day_key, date, language, title, references, reading_url, source,
+devotional_html and devotional_credit. The last two are empty when the
+public page has no released devotion. Scripture passages are references,
+not Bible text. A published reading day can remain accessible after close.
+Keep the credit "Bumble's gleaning" verbatim in both languages.
+
+S5: this anonymous projection reads no participant identity, entry, ledger
+or group data. Protected, missing and unpublished reading days return 404.
+Reading is not submission, enrollment or consent to share. Only stored
+editorial text is projected; dynamic blocks (including Avatar), bindings
+and shortcodes never execute. A quotation typed by the devotional author
+remains part of that prose. No Bible translation is fetched. Publication
+on the website is not a license for mobile redistribution or offline storage:
+keep the switch off until the owner clears those uses for included quotations.

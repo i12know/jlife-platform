@@ -338,17 +338,20 @@ function jlife_challenges_feed_name( $user_id ) {
  * THAT group may read it; the posts are the ones made to that group and nothing
  * made to any of the viewer's other groups.
  *
- * @param int $viewer_user_id Viewer.
- * @param int $group_id       Group.
- * @param int $limit          Max posts.
+ * @param int  $viewer_user_id Viewer.
+ * @param int  $group_id       Group.
+ * @param int  $limit          Max posts.
+ * @param bool $release_due    Whether this read may release scheduled shares (web only).
  * @return array|WP_Error rows of { id, author, author_id (server-only, never rendered), day_key, body, updated, mine, leader, photo_id (the frozen photo copy, 0 = none; opened only through /photo/<id>/) }
  */
-function jlife_challenges_group_feed( $viewer_user_id, $group_id, $limit = 50 ) {
+function jlife_challenges_group_feed( $viewer_user_id, $group_id, $limit = 50, $release_due = true ) {
 	if ( ! jlife_challenges_can_read_feed( $viewer_user_id, (int) $group_id ) ) {
 		return jlife_challenges_denied();
 	}
 	// A share whose day has opened is released on this read (no browser session or cron needed); one still scheduled is never selected below.
-	jlife_challenges_release_due_shares( (int) $group_id );
+	if ( $release_due ) {
+		jlife_challenges_release_due_shares( (int) $group_id );
+	}
 	global $wpdb;
 	$rows   = $wpdb->get_results( $wpdb->prepare( 'SELECT * FROM ' . jlife_challenges_table( 'group_shares' ) . " WHERE group_id = %d AND status = 'shared' ORDER BY day_key DESC, advance DESC, updated DESC LIMIT %d", (int) $group_id, max( 1, (int) $limit ) ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- table name from $wpdb->prefix.
 	$out    = array();

@@ -17,6 +17,7 @@ return array(
 	'plural-forms' => 'nplurals=1; plural=0;',
 	'language'     => 'vi',
 	'messages'     => array(
+		'This group is not available.' => 'Hiện không thể xem nhóm này.',
 		'A secure connection is required.' => 'Cần có kết nối an toàn.',
 		'Choose a valid reading day.' => 'Vui lòng chọn một ngày đọc hợp lệ.',
 		'Could not sign out. Try again.' => 'Không thể đăng xuất. Vui lòng thử lại.',
@@ -25,6 +26,7 @@ return array(
 		'Enter a reflection within the allowed length.' => 'Vui lòng nhập bài suy ngẫm trong độ dài cho phép.',
 		'Enter a valid email address.' => 'Vui lòng nhập một địa chỉ email hợp lệ.',
 		'Finish account setup on the website first.' => 'Vui lòng hoàn tất việc thiết lập tài khoản trên trang web trước.',
+		'No route was found matching the URL and request method.' => 'Không tìm thấy đường dẫn phù hợp với địa chỉ và phương thức của yêu cầu này.',
 		'Please sign in again.' => 'Vui lòng đăng nhập lại.',
 		'Reload the reading before saving.' => 'Vui lòng tải lại bài đọc trước khi lưu.',
 		'Sign-in is unavailable.' => 'Hiện không thể đăng nhập.',

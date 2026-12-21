@@ -25,12 +25,23 @@ progress flags (P-flags, per-member status values), progress aggregate
 | Another huddle's leader | ❌ | ❌ | ❌ | ❌ | — | ❌ | ❌ |
 | Site admin (app layer) | ✅ (moderation, disclosed) | ❌ | **❌** | ❌ | — | ❌ | ✅ |
 | Anonymous | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Signed-out mobile reading (published reading page only, no writes) | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | S4 magic-link actor | ❌ | ❌ | ❌ | ❌ | write progress + leader-visible response only | ❌ | ❌ |
 | Coach/pastor (pilot default) | ❌ | ❌ | ❌ | ❌ | — | ❌ | via leader/HUB tile only |
 | Participant API session (P1A, `jlife-mobile`, proposed) | ❌ | ❌ | ❌ | ❌ | ❌ (own campaign entry and score only; see below) | ❌ | ❌ |
 
 Unknown huddle (no membership data): **everything denied** — the gate fails
 closed.
+
+Proposed exception (not approved): mobile group-read v1 can read only the
+same group membership summary and shared text visible to its session member
+on /group. No private entries, roster, raw user IDs, join, share or replies.
+Default off. Requires explicit owner approval before enabling on any site.
+A successful group GET issues only SELECTs. One auth-layer exception on a
+rejected request: when transients are database-backed, WordPress may delete
+the expired bearer transient and its timeout during lookup, before the API
+returns 401. This is session housekeeping, never a participant, campaign or
+group write. No token renewal or scheduled-share release runs on this GET.
 
 The participant API row is an addition (P1A, proposed, inert by default). Its
 bearer session reaches none of the objects above. It may reach only two

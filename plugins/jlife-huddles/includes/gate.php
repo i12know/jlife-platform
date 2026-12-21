@@ -248,5 +248,9 @@ function jlife_huddles_link_actor_can( $surface ) {
  * @return bool
  */
 function jlife_huddles_app_session_can( $surface ) {
+	if ( 'group_read' === $surface ) {
+		return defined( 'JLIFE_MOBILE_GROUP_READ_ENABLED' ) && true === JLIFE_MOBILE_GROUP_READ_ENABLED
+			&& function_exists( 'jlife_mobile_enabled' ) && jlife_mobile_enabled();
+	}
 	return in_array( $surface, array( 'own_entry', 'own_score', 'own_history', 'own_devices' ), true );
 }

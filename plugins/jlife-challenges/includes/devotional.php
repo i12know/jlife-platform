@@ -549,10 +549,11 @@ function jlife_challenges_devotional_set_soap_practice( $post_id, $on ) {
  * the plan's current campaign. The body is block-rendered and filtered with
  * wp_kses_post() again on the way out.
  *
- * @param array $view Day view (see jlife_challenges_day_view(), jlife_challenges_public_reading_view()).
+ * @param array $view        Day view (see jlife_challenges_day_view(), jlife_challenges_public_reading_view()).
+ * @param bool  $static_only Mobile public projection: only saved editorial markup, never rendered dynamic blocks.
  * @return string Escaped HTML, or ''.
  */
-function jlife_challenges_render_devotional( $view ) {
+function jlife_challenges_render_devotional( $view, $static_only = false ) {
 	$day_key = (string) ( $view['day_key'] ?? '' );
 	if ( '' === $day_key ) {
 		return '';
@@ -569,7 +570,7 @@ function jlife_challenges_render_devotional( $view ) {
 	if ( ! $post ) {
 		return '';
 	}
-	$body = jlife_challenges_devotional_body_html( $post );
+	$body = $static_only ? jlife_challenges_static_devotional_html( (string) $post->post_content ) : jlife_challenges_devotional_body_html( $post );
 	$out  = '<details class="jl-devotional" open><summary>' . esc_html__( 'Devotional', 'jlife-challenges' ) . '</summary>'
 		. '<div class="jl-devotional-body" lang="' . esc_attr( $lang ) . '">'
 		. '<h3 class="jl-devotional-title">' . esc_html( get_the_title( $post ) ) . '</h3>' . $body . '</div>';
@@ -577,4 +578,33 @@ function jlife_challenges_render_devotional( $view ) {
 		$out .= '<p class="jl-devotional-soap">' . esc_html__( 'Today is a SOAP practice day. If you like, tap "Use SOAP template" below the writing box to add the four SOAP headings. Nothing you write is changed.', 'jlife-challenges' ) . '</p>';
 	}
 	return $out . '</details>';
+}
+
+/**
+ * Project only stored editorial text. Do not call render_block/do_blocks,
+ * execute shortcodes or resolve block bindings, synced posts or user context.
+ *
+ * @param string $content Saved devotional content.
+ * @return string Static HTML.
+ */
+function jlife_challenges_static_devotional_html( $content ) {
+	$allowed = array( null, 'core/freeform', 'core/html', 'core/paragraph', 'core/heading', 'core/list', 'core/list-item', 'core/quote', 'core/group' );
+	$visit   = static function ( $block ) use ( &$visit, $allowed ) {
+		if ( ! in_array( $block['blockName'], $allowed, true ) ) {
+			return '';
+		}
+		$html  = '';
+		$child = 0;
+		foreach ( $block['innerContent'] as $part ) {
+			$html .= null === $part ? $visit( $block['innerBlocks'][ $child++ ] ) : $part;
+		}
+		return $html;
+	};
+	$html    = implode( '', array_map( $visit, parse_blocks( $content ) ) );
+	if ( ! has_blocks( $content ) && false === stripos( $html, '<p' ) ) {
+		$html = wpautop( $html );
+	}
+	$tags            = array_fill_keys( array( 'p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li', 'blockquote', 'br', 'em', 'strong', 'b', 'i' ), array() );
+	$tags['section'] = array( 'class' => true );
+	return wp_kses( $html, $tags );
 }

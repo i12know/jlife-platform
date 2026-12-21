@@ -10,6 +10,81 @@
  */
 class Test_Mobile_Gate extends Jlife_Mobile_TestCase {
 
+	/** With the switch unset, the REST server must not expose or advertise this route. */
+	public function test_group_read_is_absent_by_default() {
+		$this->assertFalse( defined( 'JLIFE_MOBILE_GROUP_READ_ENABLED' ) );
+		$this->assertArrayNotHasKey( '/jlife-mobile/v1/my-group', $this->reset_server()->get_routes() );
+		$meta = $this->api( 'GET', 'meta' )->get_data();
+		$this->assertNotContains( 'group_read', $meta['capabilities'] );
+		$this->assertArrayNotHasKey( 'group_read', $meta['capability_versions'] );
+		$this->assertSame( 404, $this->api( 'GET', 'my-group' )->get_status() );
+	}
+
+	/**
+	 * Exercise the proposed read-only route through WordPress with real fixture
+	 * memberships. The constant is local to this child process.
+	 *
+	 * @runInSeparateProcess
+	 * @preserveGlobalState disabled
+	 */
+	public function test_group_read_is_scoped_to_the_session_member() {
+		define( 'JLIFE_MOBILE_GROUP_READ_ENABLED', true );
+		$this->reset_server();
+		$this->assertSame( 401, $this->api( 'GET', 'my-group' )->get_status() );
+		$a   = $this->sign_in( 'a' );
+		$c   = $this->sign_in( 'c' );
+		$day = $this->api( 'GET', 'today', array(), $a )->get_data();
+		$this->assertSame( 200, $this->write( 'draft', $a, $day, 'Private fixture reflection.' )->get_status() );
+		$shares = array();
+		foreach ( array(
+			'g1' => 'b',
+			'g2' => 'c',
+		) as $group => $who ) {
+			$entry = jlife_challenges_save_draft( $this->u[ $who ], $this->campaign, 'd001', 'Shared fixture ' . $group );
+			$this->assertIsInt( $entry );
+			$shares[ $group ] = jlife_challenges_share( $this->u[ $who ], $entry, $this->g[ $group ] );
+			$this->assertIsInt( $shares[ $group ] );
+		}
+		update_option( JLIFE_CHALLENGES_REPLIES_OPTION, '1' );
+		$this->assertIsInt( jlife_challenges_post_reply( $this->u['a'], $shares['g1'], 1, 'Fixture reply', str_repeat( 'a', 32 ) ) );
+		foreach ( array( array( $a, 'g1', 'g2' ), array( $c, 'g2', 'g1' ) ) as $member ) {
+			list( $token, $own, $other ) = $member;
+
+			// The release worker scans for scheduled rows even with an empty
+			// fixture. A mobile GET must neither invoke it nor mutate shares.
+			$queries = array();
+			$record  = static function ( $sql ) use ( &$queries ) {
+				$queries[] = $sql;
+				return $sql;
+			};
+			add_filter( 'query', $record );
+			try {
+				$response = $this->api( 'GET', 'my-group', array(), $token );
+			} finally {
+				remove_filter( 'query', $record );
+			}
+			$this->assertStringContainsString( jlife_challenges_table( 'group_shares' ), implode( "\n", $queries ) );
+			$this->assertStringNotContainsString( jlife_challenges_table( 'share_replies' ), implode( "\n", $queries ) );
+			foreach ( $queries as $sql ) {
+				$this->assertMatchesRegularExpression( '/^\s*SELECT\b/i', $sql );
+				$this->assertStringNotContainsString( "'scheduled'", $sql );
+			}
+			$this->assertSame( 200, $response->get_status() );
+			$data = $response->get_data();
+			$this->assertSame( 'ok', $data['state'] );
+			$this->assertSame( array( $this->g[ $own ] ), array_column( $data['groups'], 'id' ) );
+			$this->assertCount( 1, $data['posts'] );
+			$post = $data['posts'][0];
+			$this->assertEqualsCanonicalizing( array( 'id', 'day_key', 'author', 'body', 'mine', 'edited' ), array_keys( $post ) );
+			$this->assertSame( $shares[ $own ], $post['id'] );
+			$this->assertSame( 'Shared fixture ' . $own, $post['body'] );
+			$this->assertSame( 'g2' === $own, $post['mine'] );
+			$this->assertSame( 'd001', $post['day_key'] );
+			$this->assertSame( jlife_challenges_feed_name( $this->u[ 'g1' === $own ? 'b' : 'c' ] ), $post['author'] );
+			$this->assertSame( array( 'state' => 'denied' ), $this->api( 'GET', 'my-group', array( 'group_id' => $this->g[ $other ] ), $token )->get_data() );
+		}
+	}
+
 	/**
 	 * Every input must hold; anything else keeps the API inert.
 	 */
@@ -66,6 +141,8 @@ class Test_Mobile_Gate extends Jlife_Mobile_TestCase {
 	 * No route reads or writes group data.
 	 */
 	public function test_no_group_routes() {
+		$this->assertFalse( jlife_huddles_app_session_can( 'group_read' ) );
+		$this->assertSame( 404, $this->api( 'GET', 'my-group' )->get_status() );
 		foreach ( array_keys( rest_get_server()->get_routes( 'jlife-mobile/v1' ) ) as $route ) {
 			$this->assertDoesNotMatchRegularExpression( '/group|share|feed|post/i', $route );
 		}
