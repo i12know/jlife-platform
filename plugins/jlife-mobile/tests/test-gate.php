@@ -98,6 +98,83 @@ class Test_Mobile_Gate extends Jlife_Mobile_TestCase {
 	}
 
 	/**
+	 * Regression (#441 review): a member who still holds an active membership
+	 * in a group from a previous campaign must get "denied" without that
+	 * group's feed being read.
+	 *
+	 * @runInSeparateProcess
+	 * @preserveGlobalState disabled
+	 */
+	public function test_group_read_never_reads_a_previous_campaign_group() {
+		define( 'JLIFE_MOBILE_GROUP_READ_ENABLED', true );
+		$this->reset_server();
+		global $wpdb;
+		$old_campaign = $this->campaign + 1000;
+		$enrollment   = (int) $wpdb->get_var( $wpdb->prepare( 'SELECT id FROM ' . jlife_challenges_table( 'enrollments' ) . ' WHERE user_id = %d AND campaign_id = %d', $this->u['a'], $this->campaign ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.NotPrepared -- test fixture.
+		$this->assertGreaterThan( 0, $enrollment );
+		$now = current_time( 'mysql', true );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- test fixture.
+		$wpdb->insert(
+			jlife_challenges_table( 'groups' ),
+			array(
+				'campaign_id' => $old_campaign,
+				'name'        => 'Old Group',
+				'status'      => 'active',
+				'created'     => $now,
+			)
+		);
+		$old_group = (int) $wpdb->insert_id;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- test fixture.
+		$wpdb->insert(
+			jlife_challenges_table( 'group_members' ),
+			array(
+				'campaign_id'   => $old_campaign,
+				'enrollment_id' => $enrollment,
+				'user_id'       => $this->u['a'],
+				'group_id'      => $old_group,
+				'status'        => 'active',
+				'joined_at'     => $now,
+			)
+		);
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- test fixture.
+		$wpdb->insert(
+			jlife_challenges_table( 'group_shares' ),
+			array(
+				'entry_id'    => 999999,
+				'user_id'     => $this->u['b'],
+				'group_id'    => $old_group,
+				'campaign_id' => $old_campaign,
+				'day_key'     => 'd001',
+				'body'        => 'Old campaign share',
+				'status'      => 'shared',
+				'created'     => $now,
+				'updated'     => $now,
+			)
+		);
+
+		// The fixture is meaningful: the feed itself would let this member read it.
+		$feed = jlife_challenges_group_feed( $this->u['a'], $old_group, 50, false );
+		$this->assertIsArray( $feed );
+		$this->assertCount( 1, $feed );
+
+		$token   = $this->sign_in( 'a' );
+		$queries = array();
+		$record  = static function ( $sql ) use ( &$queries ) {
+			$queries[] = $sql;
+			return $sql;
+		};
+		add_filter( 'query', $record );
+		try {
+			$denied = $this->api( 'GET', 'my-group', array( 'group_id' => $old_group ), $token )->get_data();
+		} finally {
+			remove_filter( 'query', $record );
+		}
+		$this->assertSame( 'denied', $denied['state'] );
+		$this->assertStringNotContainsString( 'Old campaign share', wp_json_encode( $denied ) );
+		$this->assertStringNotContainsString( jlife_challenges_table( 'group_shares' ), implode( "\n", $queries ) );
+	}
+
+	/**
 	 * A feed author is a first name, never a contact detail: an empty first
 	 * name with an email as the display name must not leak the address.
 	 */
