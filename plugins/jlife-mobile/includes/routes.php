@@ -19,6 +19,13 @@
  * POST day/draft | day/submit  Write to that selected day.
  * POST receipt-verify        Check a receipt is genuine, the caller's, and current.
  *
+ * Optional (contract 0.3-draft.1), each registered and advertised only when
+ * its own constant is exactly true:
+ * GET  history                 My Marathon grid (JLIFE_MOBILE_HISTORY_ENABLED).
+ * POST session/refresh         Rotate a refresh token (no access token) (JLIFE_MOBILE_REFRESH_ENABLED).
+ * GET  session/devices         The participant's device sessions.
+ * POST session/devices/revoke  Sign out one of them.
+ *
  * Every response, errors included, is `Cache-Control: private, no-store`.
  * The client never names a user or group; identity comes from the token only.
  * Nothing here is logged.
@@ -51,7 +58,83 @@ const JLIFE_MOBILE_ROUTES       = array(
 	'day/submit'     => 'POST',
 	'receipt-verify' => 'POST',
 );
-const JLIFE_MOBILE_PUBLIC       = array( 'meta', 'request-code', 'verify-code' );
+const JLIFE_MOBILE_PUBLIC       = array( 'meta', 'request-code', 'verify-code', 'session/refresh', 'public-reading' );
+
+/** Public reading requires its own operator opt-in in addition to the site gate. */
+function jlife_mobile_public_reading_enabled() {
+	return defined( 'JLIFE_MOBILE_PUBLIC_READING_ENABLED' ) && true === JLIFE_MOBILE_PUBLIC_READING_ENABLED;
+}
+
+/**
+ * Capabilities offered: 0.2's, plus each optional one switched on.
+ *
+ * @param bool|null $history History on (null: this site's constant).
+ * @param bool|null $refresh Refresh on (null: this site's constant).
+ * @return array<string,int>
+ */
+function jlife_mobile_capabilities( $history = null, $refresh = null ) {
+	$caps = JLIFE_MOBILE_CAPABILITIES;
+	if ( null === $history ? jlife_mobile_history_enabled() : $history ) {
+		$caps['history'] = 1;
+	}
+	if ( null === $refresh ? jlife_mobile_refresh_enabled() : $refresh ) {
+		$caps['session_refresh'] = 1;
+	}
+	if ( jlife_mobile_public_reading_enabled() ) {
+		$caps['public_reading'] = 1;
+	}
+	if ( jlife_huddles_app_session_can( 'group_read' ) ) {
+		$caps['group_read'] = 1;
+	}
+	return $caps;
+}
+
+/**
+ * The `unavailable` list: never offered here, minus each optional capability switched on.
+ *
+ * @param bool|null $history History on (null: this site's constant).
+ * @param bool|null $refresh Refresh on (null: this site's constant).
+ * @return string[]
+ */
+function jlife_mobile_unavailable_list( $history = null, $refresh = null ) {
+	$off = array( 'groups', 'group_feed', 'share', 'session_renewal', 'enrollment', 'progress_history' );
+	if ( null === $history ? jlife_mobile_history_enabled() : $history ) {
+		$off = array_diff( $off, array( 'progress_history' ) );
+	}
+	if ( null === $refresh ? jlife_mobile_refresh_enabled() : $refresh ) {
+		$off = array_diff( $off, array( 'session_renewal' ) );
+	}
+	if ( jlife_huddles_app_session_can( 'group_read' ) ) {
+		$off = array_diff( $off, array( 'group_feed' ) );
+	}
+	return array_values( $off );
+}
+
+/**
+ * Routes registered: 0.2's, plus those of each optional capability switched on.
+ *
+ * @param bool|null $history History on (null: this site's constant).
+ * @param bool|null $refresh Refresh on (null: this site's constant).
+ * @return array<string,string>
+ */
+function jlife_mobile_routes( $history = null, $refresh = null ) {
+	$routes = JLIFE_MOBILE_ROUTES;
+	if ( null === $history ? jlife_mobile_history_enabled() : $history ) {
+		$routes['history'] = 'GET';
+	}
+	if ( null === $refresh ? jlife_mobile_refresh_enabled() : $refresh ) {
+		$routes['session/refresh']        = 'POST';
+		$routes['session/devices']        = 'GET';
+		$routes['session/devices/revoke'] = 'POST';
+	}
+	if ( jlife_mobile_public_reading_enabled() ) {
+		$routes['public-reading'] = 'GET';
+	}
+	if ( jlife_huddles_app_session_can( 'group_read' ) ) {
+		$routes['my-group'] = 'GET';
+	}
+	return $routes;
+}
 
 add_action( 'rest_api_init', 'jlife_mobile_register_routes' );
 
@@ -62,7 +145,7 @@ function jlife_mobile_register_routes() {
 	if ( ! jlife_mobile_enabled() ) {
 		return;
 	}
-	foreach ( JLIFE_MOBILE_ROUTES as $route => $method ) {
+	foreach ( jlife_mobile_routes() as $route => $method ) {
 		register_rest_route(
 			'jlife-mobile/v1',
 			'/' . $route,
@@ -126,6 +209,46 @@ function jlife_mobile_permission( $route, $request ) {
 }
 
 /**
+ * Project only what the published reading page exposes. Never load a member
+ * or pass through reading/plan metadata, Bible text, or participant state.
+ *
+ * @param WP_REST_Request $request Public plan, day key and language.
+ * @return array|WP_Error
+ */
+function jlife_mobile_public_reading( $request ) {
+	$plan = $request->get_param( 'plan' );
+	$key  = $request->get_param( 'day_key' );
+	$lang = $request->get_param( 'lang' );
+	if ( ! is_string( $plan ) || ! preg_match( '/^[a-z0-9][a-z0-9-]{0,119}$/D', $plan )
+		|| ! is_string( $key ) || ! preg_match( '/^d(?!000)[0-9]{3}$/D', $key ) || ! in_array( $lang, array( 'en', 'vi' ), true ) ) {
+		return jlife_mobile_error( 'invalid_day', __( 'Choose a valid reading day.', 'jlife-mobile' ), 400 );
+	}
+	$post = jlife_studies_find_reading_day( $plan, $key );
+	$view = $post && JLIFE_READING_DAY_CPT === $post->post_type && 'publish' === $post->post_status && '' === $post->post_password
+		? jlife_challenges_public_reading_view( $post, $lang ) : null;
+	if ( ! $view || $view['day_key'] !== $key || $view['reading']['plan']['plan_id'] !== $plan ) {
+		return jlife_mobile_error( 'day_unavailable', __( 'Choose a valid reading day.', 'jlife-mobile' ), 404 );
+	}
+	$html = jlife_auth_in_locale(
+		'vi' === $lang ? 'vi' : 'en_US',
+		static function () use ( $view ) {
+			return jlife_challenges_render_devotional( $view, true );
+		}
+	);
+	return array(
+		'day_key'           => $key,
+		'date'              => $view['date'],
+		'language'          => $lang,
+		'title'             => $view['reading']['day']['title'],
+		'references'        => array_column( $view['reading']['day']['passages'], 'display' ),
+		'reading_url'       => add_query_arg( 'lang', $lang, get_permalink( $post ) ),
+		'source'            => (string) ( $view['reading']['plan']['source_attribution'] ?? '' ),
+		'devotional_html'   => $html,
+		'devotional_credit' => '' === $html ? '' : "Bumble's gleaning",
+	);
+}
+
+/**
  * Capability discovery.
  *
  * @return array
@@ -134,10 +257,11 @@ function jlife_mobile_meta() {
 	return array(
 		'api'                 => 'jlife-mobile',
 		'contract'            => JLIFE_MOBILE_CONTRACT,
-		'capabilities'        => array_keys( JLIFE_MOBILE_CAPABILITIES ),
-		'capability_versions' => JLIFE_MOBILE_CAPABILITIES,
-		// Never offered in this pilot, whatever a client build contains.
-		'unavailable'         => array( 'groups', 'group_feed', 'share', 'session_renewal', 'enrollment', 'progress_history' ),
+		'capabilities'        => array_keys( jlife_mobile_capabilities() ),
+		'capability_versions' => jlife_mobile_capabilities(),
+		// Not offered on this site, whatever a client build contains.
+		'unavailable'         => jlife_mobile_unavailable_list(),
+
 		'campaign_timezone'   => 'America/Los_Angeles',
 		'session_ttl_seconds' => JLIFE_MOBILE_SESSION_TTL,
 	);
@@ -154,9 +278,18 @@ function jlife_mobile_dispatch( $route, $request ) {
 	if ( 'meta' === $route ) {
 		return jlife_mobile_meta();
 	}
+	if ( 'public-reading' === $route ) {
+		if ( ! jlife_mobile_public_reading_enabled() ) {
+			return jlife_mobile_error( 'rest_no_route', __( 'No route was found matching the URL and request method.', 'jlife-mobile' ), 404 );
+		}
+		return jlife_mobile_public_reading( $request );
+	}
 	$data = (array) $request->get_json_params();
 	if ( in_array( $route, array( 'request-code', 'verify-code' ), true ) ) {
 		return jlife_mobile_auth( $route, $data );
+	}
+	if ( 'session/refresh' === $route ) {
+		return jlife_mobile_refresh( $data );
 	}
 	$user = jlife_mobile_identity( $request );
 	if ( ! $user ) {
@@ -165,10 +298,36 @@ function jlife_mobile_dispatch( $route, $request ) {
 	if ( 'sign-out' === $route ) {
 		return jlife_mobile_sign_out( $request );
 	}
+	// Managing one's own sign-ins needs no finished setup and reads no participant data.
+	if ( 'session/devices' === $route ) {
+		return jlife_mobile_devices( $user, jlife_mobile_session_device( $request ) );
+	}
+	if ( 'session/devices/revoke' === $route ) {
+		return jlife_mobile_devices_revoke( $user, $data );
+	}
 	if ( jlife_auth_needs_consent( $user ) || jlife_auth_pending_join( $user ) ) {
-		return in_array( $route, array( 'today', 'day' ), true )
+		return in_array( $route, array( 'today', 'day', 'history' ), true )
 			? array( 'state' => 'setup_required' )
 			: jlife_mobile_error( 'setup_required', __( 'Finish account setup on the website first.', 'jlife-mobile' ), 403 );
+	}
+	if ( 'my-group' === $route ) {
+		if ( ! jlife_huddles_app_session_can( 'group_read' ) ) {
+			return jlife_mobile_error( 'group_denied', __( 'This group is not available.', 'jlife-mobile' ), 403 );
+		}
+		$id = $request->get_param( 'group_id' );
+		if ( null !== $id && ( ! is_scalar( $id ) || ! ctype_digit( (string) $id ) || (int) $id < 1 ) ) {
+			return jlife_mobile_error( 'group_denied', __( 'This group is not available.', 'jlife-mobile' ), 400 );
+		}
+		$view = jlife_challenges_group_view( $user, (int) $id, true );
+		if ( 'ok' !== $view['state'] ) {
+			return array( 'state' => $view['state'] );
+		}
+		return array(
+			'state'    => 'ok',
+			'groups'   => array_map( static fn( $g ) => array_intersect_key( $g, array_flip( array( 'id', 'name', 'role', 'selected' ) ) ), $view['groups'] ),
+			'group_id' => $view['group_id'],
+			'posts'    => array_map( static fn( $p ) => array_intersect_key( $p, array_flip( array( 'id', 'day_key', 'author', 'body', 'mine', 'edited' ) ) ), $view['posts'] ),
+		);
 	}
 	// S5 first: an app session reaches only its participant's own entry and score, checked before any participant data is read.
 	if ( ! jlife_huddles_app_session_can( 'own_entry' ) || ! jlife_huddles_app_session_can( 'own_score' ) ) {
@@ -180,6 +339,8 @@ function jlife_mobile_dispatch( $route, $request ) {
 			switch ( $route ) {
 				case 'receipt-verify':
 					return jlife_mobile_verify_receipt( $user, $data );
+				case 'history':
+					return jlife_mobile_history( $user );
 				case 'today':
 					return jlife_mobile_day( $user, jlife_mobile_view( $user ) );
 				case 'day':

@@ -26,6 +26,8 @@ defined( 'ABSPATH' ) || exit;
 
 require_once __DIR__ . '/includes/gate.php';
 require_once __DIR__ . '/includes/session.php';
+require_once __DIR__ . '/includes/refresh.php';
+require_once __DIR__ . '/includes/history.php';
 require_once __DIR__ . '/includes/receipt.php';
 require_once __DIR__ . '/includes/day.php';
 require_once __DIR__ . '/includes/write.php';

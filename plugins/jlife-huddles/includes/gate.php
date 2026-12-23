@@ -238,14 +238,19 @@ function jlife_huddles_link_actor_can( $surface ) {
  * May a participant-API session (jlife-mobile bearer token, P1A) touch this surface at all?
  *
  * The session acts only as the signed-in participant: their own campaign
- * entry (author-only, through the jlife-challenges entry gate) and their own
- * official score. Never huddle threads, private notes, huddle progress,
+ * entry (author-only, through the jlife-challenges entry gate), their own
+ * official score, their own My Marathon grid (`own_history`: per-day status
+ * only, no text) and their own app sign-ins (`own_devices`). Never huddle threads, private notes, huddle progress,
  * someone else's data, group shares or group feeds, and never staff powers.
  *
- * @param string $surface One of 'own_entry', 'own_score', 'thread', 'private_note', 'progress',
+ * @param string $surface One of 'own_entry', 'own_score', 'own_history', 'own_devices', 'thread', 'private_note', 'progress',
  *                        'progress_flags', 'progress_aggregate', 'group_share', 'group_feed', 'other_entry'.
  * @return bool
  */
 function jlife_huddles_app_session_can( $surface ) {
-	return in_array( $surface, array( 'own_entry', 'own_score' ), true );
+	if ( 'group_read' === $surface ) {
+		return defined( 'JLIFE_MOBILE_GROUP_READ_ENABLED' ) && true === JLIFE_MOBILE_GROUP_READ_ENABLED
+			&& function_exists( 'jlife_mobile_enabled' ) && jlife_mobile_enabled();
+	}
+	return in_array( $surface, array( 'own_entry', 'own_score', 'own_history', 'own_devices' ), true );
 }

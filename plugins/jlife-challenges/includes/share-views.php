@@ -141,11 +141,12 @@ function jlife_challenges_public_reading_url( $view ) {
  * Data for /group: one group's feed with day numbers, and the person's groups
  * for the picker. With no group asked for, the first group joined is shown.
  *
- * @param int $user_id  Viewer.
- * @param int $group_id Group asked for (0 = default).
+ * @param int  $user_id     Viewer.
+ * @param int  $group_id    Group asked for (0 = default).
+ * @param bool $mobile_read Return only already-shared feed rows and skip web controls.
  * @return array { state: not_enrolled|solo|denied|ok, groups?: [ { id, name, role, selected } ], group_id?, group_name?, role? (member|starter, the viewer's own), member_count? (active members of the shown group), can_start?, start_note? (why Start a group is missing, plain text), posts? }
  */
-function jlife_challenges_group_view( $user_id, $group_id = 0 ) {
+function jlife_challenges_group_view( $user_id, $group_id = 0, $mobile_read = false ) {
 	$pc = jlife_challenges_participant_campaign( $user_id );
 	if ( ! $pc ) {
 		return array( 'state' => 'not_enrolled' );
@@ -153,6 +154,9 @@ function jlife_challenges_group_view( $user_id, $group_id = 0 ) {
 	$campaign = $pc['campaign'];
 	$mine     = jlife_challenges_active_memberships( (int) $campaign['id'], $user_id );
 	if ( ! $mine ) {
+		if ( $mobile_read ) {
+			return array( 'state' => 'solo' );
+		}
 		return array(
 			'state'      => 'solo',
 			'campaign'   => $campaign,
@@ -172,12 +176,21 @@ function jlife_challenges_group_view( $user_id, $group_id = 0 ) {
 			'selected' => (int) $m['group_id'] === $chosen,
 		);
 	}
-	// A group that is not one of the viewer's own is "not allowed", never named.
-	$feed = jlife_challenges_group_feed( $user_id, $chosen );
-	if ( is_wp_error( $feed ) || ! in_array( $chosen, $ids, true ) ) {
+	// A group that is not one of the viewer's own (in this campaign) is "not
+	// allowed", never named, and its feed is never read.
+	$feed = in_array( $chosen, $ids, true ) ? jlife_challenges_group_feed( $user_id, $chosen, 50, ! $mobile_read ) : null;
+	if ( null === $feed || is_wp_error( $feed ) ) {
 		return array(
 			'state'  => 'denied',
 			'groups' => $groups,
+		);
+	}
+	if ( $mobile_read ) {
+		return array(
+			'state'    => 'ok',
+			'groups'   => $groups,
+			'group_id' => $chosen,
+			'posts'    => array_map( static fn( $p ) => array_intersect_key( $p, array_flip( array( 'id', 'day_key', 'author', 'body', 'mine', 'edited' ) ) ), $feed ),
 		);
 	}
 	// Long-post disclosure (#308): a day qualifies when its feed rows (top-level shares the gate already let through; replies are not rows) come from two or more distinct authors. Only the per-day flag goes on; author IDs are dropped here so no renderer can print them.

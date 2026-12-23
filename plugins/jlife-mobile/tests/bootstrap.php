@@ -25,6 +25,10 @@ if ( ! file_exists( "{$_tests_dir}/includes/functions.php" ) ) {
 // The site's private configuration for a local test run: enabled on blog 1 only.
 define( 'JLIFE_MOBILE_ENABLED', true );
 define( 'JLIFE_MOBILE_BLOG_ID', 1 );
+// The optional 0.3 capabilities, switched on for the test site the same way (constants only).
+// Their off state is tested through the pure decisions (test-optional-off.php).
+define( 'JLIFE_MOBILE_HISTORY_ENABLED', true );
+define( 'JLIFE_MOBILE_REFRESH_ENABLED', true );
 
 require_once "{$_tests_dir}/includes/functions.php";
 
