@@ -336,7 +336,7 @@ function jlife_challenges_reminders_after_failure( $row, $campaign, $error_class
  * @return array|null { subject, text, html, today_url, unsubscribe_url }, or null when the day has no reading.
  */
 function jlife_challenges_reminder_build( $campaign, $index, $user_id, $locale ) {
-	$build = static function () use ( $campaign, $index, $user_id ) {
+	$build = static function () use ( $campaign, $index, $user_id, $locale ) {
 		if ( ! function_exists( 'jlife_studies_get_reading_day' ) || $index < 1 ) {
 			return null;
 		}
@@ -371,12 +371,21 @@ function jlife_challenges_reminder_build( $campaign, $index, $user_id, $locale )
 		$why     = __( 'You get this email because you chose daily reading emails.', 'jlife-challenges' );
 		$stop    = __( 'Stop these emails', 'jlife-challenges' );
 
+		// #444: the released devotional in the recipient's language, when there is one; otherwise the reminder as it was.
+		$dev_lang   = str_starts_with( (string) $locale, 'vi' ) ? 'vi' : 'en';
+		$devotional = jlife_challenges_reminder_devotional( $campaign, $index, $dev_lang );
+		$dev_parts  = $devotional ? jlife_challenges_reminder_devotional_parts( $devotional, $today ) : null;
+
 		$text = $hello . "\n\n" . $heading . ': ' . $title . "\n";
 		foreach ( $passages as $p ) {
 			$text .= '- ' . $p . "\n";
 		}
-		/* translators: %s: link. */
-		$text .= "\n" . sprintf( __( "Open today's reading: %s", 'jlife-challenges' ), $today ) . "\n\n--\n" . $why . "\n";
+		if ( $dev_parts ) {
+			$text .= $dev_parts['text'] . "\n--\n" . $why . "\n";
+		} else {
+			/* translators: %s: link. */
+			$text .= "\n" . sprintf( __( "Open today's reading: %s", 'jlife-challenges' ), $today ) . "\n\n--\n" . $why . "\n";
+		}
 		/* translators: %s: link. */
 		$text .= sprintf( __( 'Stop these emails: %s', 'jlife-challenges' ), $unsub ) . "\n";
 
@@ -387,7 +396,7 @@ function jlife_challenges_reminder_build( $campaign, $index, $user_id, $locale )
 		foreach ( $passages as $p ) {
 			$html .= '<li>' . esc_html( $p ) . '</li>';
 		}
-		$html .= '</ul><p><a href="' . esc_url( $today ) . '">' . esc_html( $open ) . '</a></p>'
+		$html .= '</ul>' . ( $dev_parts ? $dev_parts['html'] : '<p><a href="' . esc_url( $today ) . '">' . esc_html( $open ) . '</a></p>' )
 			. '<hr style="border:none;border-top:1px solid #ddd;margin:24px 0 12px">'
 			. '<p style="font-size:13px;color:#555">' . esc_html( $why ) . ' <a href="' . esc_url( $unsub ) . '">' . esc_html( $stop ) . '</a></p></div>';
 

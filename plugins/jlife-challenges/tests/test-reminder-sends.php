@@ -959,4 +959,191 @@ class Test_Reminder_Sends extends Jlife_Challenges_TestCase {
 		$this->assertNull( jlife_challenges_reminder_preview( $this->campaign_row(), 3, 'vi' ), 'no reading for that day' );
 		$this->assertNull( jlife_challenges_reminder_preview( $this->campaign_row(), 500, 'vi' ), 'outside the campaign' );
 	}
+
+	/**
+	 * The urls in a message body, decoded.
+	 *
+	 * @param string $message Message.
+	 * @return string[]
+	 */
+	private function urls_in( $message ) {
+		preg_match_all( '#https?://[^\s"<>\']+#', html_entity_decode( $message ), $found );
+		return array_values( array_unique( $found[0] ) );
+	}
+
+	/**
+	 * Run the scheduler on day 1 and return the one captured message.
+	 *
+	 * @param string $name Participant key.
+	 * @return array|null
+	 */
+	private function mail_for( $name ) {
+		$this->set_now( '2026-12-20 14:00:00' );
+		$this->tick();
+		foreach ( $this->sent as $m ) {
+			if ( ( is_array( $m['to'] ) ? $m['to'][0] : $m['to'] ) === $this->email( $name ) ) {
+				return $m;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * #444: the released devotional and its questions ride in the one daily email, with the
+	 * "Write my reflection" button to Today, the fixed credit and the unsubscribe link.
+	 */
+	public function test_devotional_questions_button_and_credit_in_the_one_email() {
+		$this->use_catalogs();
+		$this->make_devotional( 'publish', $this->marked_content( array( 'What did Nicodemus need to hear?', 'Write a few sentences.' ) ) . '<p>Second paragraph.</p>' );
+		$this->opt_in( array( 'a' ) );
+		$this->assertIsInt( jlife_challenges_save_draft( $this->u['a'], $this->campaign, 'd001', $this->soap( 'PRIVATE-SOAP-MARKER' ) ) );
+		$m = $this->mail_for( 'a' );
+		$this->assertNotNull( $m );
+		$this->assertCount( 1, $this->sent, 'one email, not a second campaign' );
+		$this->assertStringContainsString( 'Devotional d001 en', $m['message'] );
+		$this->assertStringContainsString( 'Lead-in.', $m['message'] );
+		$this->assertStringContainsString( 'Second paragraph.', $m['message'] );
+		$this->assertStringContainsString( 'What did Nicodemus need to hear?', $m['message'] );
+		$this->assertStringNotContainsString( 'Write a few sentences.', $m['message'], 'only the questions, as Today shows them' );
+		$this->assertSame( 1, substr_count( $m['message'], 'Reflection questions' ), 'the marked section is not repeated' );
+		$this->assertMatchesRegularExpression( '#<a href="' . preg_quote( home_url( '/today/' ), '#' ) . '"[^>]*>Write my reflection</a>#', $m['message'] );
+		$this->assertStringContainsString( 'Devotional by Pastor Bumble. Source ministry: SonLife.', $m['message'] );
+		$this->assertStringContainsString( 'Stop these emails', $m['message'] );
+		$this->assertStringNotContainsString( 'Open today', $m['message'] );
+		$this->assertStringNotContainsString( 'PRIVATE-SOAP-MARKER', $m['message'] . $m['subject'] );
+		$this->assertSame( array( home_url( '/today/' ), jlife_challenges_unsubscribe_url( $this->u['a'], $this->campaign ) ), $this->urls_in( $m['message'] ), 'only Today and the unsubscribe link, no day or user in the Today link' );
+		$this->assertStringContainsString( 'List-Unsubscribe: <', implode( "\n", (array) $m['headers'] ) );
+
+		$text = jlife_challenges_reminder_preview( $this->campaign_row(), 1, 'en_US' )['text'];
+		$this->assertStringContainsString( 'Lead-in.', $text );
+		$this->assertStringContainsString( '- What did Nicodemus need to hear?', $text );
+		$this->assertStringContainsString( 'Write my reflection: ' . home_url( '/today/' ), $text );
+		$this->assertStringNotContainsString( '<', $text );
+	}
+
+	/**
+	 * #444: Vietnamese recipients get the Vietnamese devotional and labels; a language with no
+	 * devotional gets the reminder as it was, never the other language's text.
+	 */
+	public function test_devotional_follows_the_recipients_language() {
+		$this->use_catalogs();
+		$this->make_devotional( 'publish', $this->marked_content( array( 'Bạn học được gì?' ), 'Câu hỏi' ) . '<p>Nội dung tiếng Việt.</p>', 'd001', 'vi' );
+		$this->opt_in( array( 'a' ), 'vi' );
+		$this->opt_in( array( 'b' ), 'en_US' );
+		$this->set_now( '2026-12-20 14:00:00' );
+		$this->tick();
+		$by = array();
+		foreach ( $this->sent as $m ) {
+			$by[ $m['to'] ] = $m['message'];
+		}
+		$vi = $by[ $this->email( 'a' ) ];
+		$this->assertStringContainsString( 'Nội dung tiếng Việt.', $vi );
+		$this->assertStringContainsString( 'Bạn học được gì?', $vi );
+		$this->assertStringContainsString( 'Viết suy ngẫm của tôi', $vi );
+		$this->assertStringContainsString( 'Câu hỏi suy ngẫm', $vi );
+		$this->assertStringContainsString( 'Bài suy niệm do Mục sư Bumble soạn.', $vi );
+		$this->assertStringNotContainsString( 'Write my reflection', $vi );
+		$this->assertStringNotContainsString( 'Source ministry', $vi );
+		$en = $by[ $this->email( 'b' ) ];
+		$this->assertStringContainsString( 'Open today&#039;s reading', $en, 'no English devotional: the legacy reminder' );
+		$this->assertStringNotContainsString( 'Nội dung', $en );
+		$this->assertStringNotContainsString( 'Write my reflection', $en );
+	}
+
+	/**
+	 * #444: a draft, a day that has not opened, a trashed post or no post at all leaves the reminder unchanged.
+	 */
+	public function test_missing_or_unreleased_devotional_falls_back_to_the_plain_reminder() {
+		$plain = jlife_challenges_reminder_preview( $this->campaign_row(), 1, 'en_US' );
+		$this->assertStringContainsString( 'Open today&#039;s reading', $plain['html'] );
+		$this->assertStringNotContainsString( 'Write my reflection', $plain['html'] . $plain['text'] );
+
+		$this->make_devotional( 'draft', '<p>Draft body</p>', 'd001', 'en' );
+		$this->make_devotional( 'publish', '<p>Day two body</p>', 'd002', 'en' );
+		$this->set_now( '2026-12-20 14:00:00' ); // Day 1 only.
+		$p = jlife_challenges_reminder_preview( $this->campaign_row(), 1, 'en_US' );
+		$this->assertSame( $plain['html'], $p['html'], 'a draft is not shown' );
+		$this->assertSame( $plain['text'], $p['text'] );
+		$two = jlife_challenges_reminder_preview( $this->campaign_row(), 2, 'en_US' );
+		$this->assertStringNotContainsString( 'Day two body', $two['html'] . $two['text'], 'a day that has not opened is not shown' );
+		$this->assertStringContainsString( 'Open today&#039;s reading', $two['html'] );
+
+		$this->set_now( '2026-12-21 14:00:00' ); // Day 2 has opened.
+		$two = jlife_challenges_reminder_preview( $this->campaign_row(), 2, 'en_US' );
+		$this->assertStringContainsString( 'Day two body', $two['html'] );
+		$this->assertStringContainsString( 'Write my reflection', $two['text'] );
+	}
+
+	/**
+	 * #444: consent and unsubscribe are untouched: no opt-in or an unsubscribe means no email, devotional or not.
+	 */
+	public function test_devotional_changes_nothing_about_consent_or_unsubscribe() {
+		$this->make_devotional( 'publish', '<p>Body text.</p>' );
+		$this->opt_in( array( 'a', 'b' ) );
+		jlife_challenges_unsubscribe( $this->u['b'], $this->campaign );
+		$this->set_now( '2026-12-20 14:00:00' );
+		$this->tick();
+		$this->assertSame( array( $this->email( 'a' ) ), $this->recipients_mailed(), 'c never asked, b unsubscribed' );
+		$this->assertStringContainsString( 'Body text.', $this->sent[0]['message'] );
+	}
+
+	/**
+	 * #444: ticks and retries still make one row and one accepted send per person per day, with the devotional each try.
+	 */
+	public function test_devotional_email_is_deduplicated_and_retried_like_any_reminder() {
+		$this->make_devotional( 'publish', '<p>Retry body.</p>' );
+		$this->opt_in( array( 'a' ) );
+		$this->mail_result = false;
+		$this->set_now( '2026-12-20 14:00:00' );
+		$this->tick();
+		$this->assertSame( 'queued', $this->row_of( 'a' )['status'] );
+		$this->mail_result = true;
+		$this->set_now( '2026-12-20 14:11:00' );
+		$this->tick();
+		$this->tick();
+		$this->set_now( '2026-12-20 15:30:00' );
+		$this->tick();
+		$this->assertSame( 'accepted', $this->row_of( 'a' )['status'] );
+		$this->assertCount( 1, $this->rows() );
+		$this->assertCount( 2, $this->sent, 'the failed try and the accepted one' );
+		foreach ( $this->sent as $m ) {
+			$this->assertStringContainsString( 'Retry body.', $m['message'] );
+		}
+	}
+
+	/**
+	 * #444: opened late, the same Today link stays plain: it carries no day, so Today's own gates decide what shows.
+	 */
+	public function test_late_open_link_is_the_plain_today_link() {
+		$this->make_devotional( 'publish', '<p>Body.</p>' );
+		$this->opt_in( array( 'a' ) );
+		$m = $this->mail_for( 'a' );
+		$this->assertStringContainsString( 'Day 1', $m['message'], 'the email says which day it is for' );
+		$this->assertContains( home_url( '/today/' ), $this->urls_in( $m['message'] ) );
+		foreach ( $this->urls_in( $m['message'] ) as $url ) {
+			$this->assertDoesNotMatchRegularExpression( '#d001|[?&](day|d|g|token|key)=#', jlife_challenges_unsubscribe_url( $this->u['a'], $this->campaign ) === $url ? '' : $url );
+		}
+	}
+
+	/**
+	 * #444: a very long devotional is cut at a paragraph and stays small; hostile markup cannot add scripts, images or links.
+	 */
+	public function test_long_devotional_is_bounded_and_markup_is_safe() {
+		$long = '<p>Opening <script>alert(1)</script><img src="https://evil.test/x.png" onerror="y()"><a href="https://evil.test/p">link</a> text.</p>';
+		for ( $i = 1; $i <= 60; $i++ ) {
+			$long .= '<p>Paragraph ' . $i . ' ' . str_repeat( 'word ', 200 ) . '</p>';
+		}
+		$this->make_devotional( 'publish', $long . $this->marked_content( array( 'Final question?' ) ) );
+		$this->opt_in( array( 'a' ) );
+		$m = $this->mail_for( 'a' );
+		$this->assertLessThan( 40000, strlen( $m['message'] ), 'well under the size mail apps clip at' );
+		$this->assertStringContainsString( 'Read the rest on the site.', $m['message'] );
+		$this->assertStringNotContainsString( 'Paragraph 60 ', $m['message'] );
+		$this->assertStringContainsString( 'Final question?', $m['message'], 'the questions are always kept' );
+		$this->assertStringContainsString( 'Write my reflection', $m['message'] );
+		$this->assertStringNotContainsString( '<script', $m['message'] );
+		$this->assertStringNotContainsString( '<img', $m['message'] );
+		$this->assertStringNotContainsString( 'evil.test', $m['message'] );
+		$this->assertSame( array( home_url( '/today/' ), jlife_challenges_unsubscribe_url( $this->u['a'], $this->campaign ) ), $this->urls_in( $m['message'] ) );
+	}
 }
