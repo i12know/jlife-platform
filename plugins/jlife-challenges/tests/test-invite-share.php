@@ -68,75 +68,33 @@ class Test_Invite_Share extends Jlife_Challenges_TestCase {
 	}
 
 	/**
-	 * A member with no shareable invitation gets a note to copy (#443): visible text and a
-	 * button that script reveals, with only the group's name in it, escaped.
+	 * A member with no shareable invitation gets a fixed note to copy (#443): visible text and a
+	 * button that script reveals. The note is the same for every group and holds nothing about it.
 	 */
 	public function test_ask_block_for_member_without_an_invitation() {
-		$html = jlife_challenges_invite_ask_html( '"><b>Ours' );
-		$this->assertStringNotContainsString( '<b>Ours', $html );
+		$html = jlife_challenges_invite_ask_html();
 		$this->assertStringContainsString( 'You can send them this message:', $html );
 		$this->assertStringContainsString( 'class="jl-ask-note"', $html );
 		$this->assertSame( 1, preg_match( '#<button[^>]*data-copy="([^"]*)"[^>]*hidden>Copy a message asking for the invitation</button>#', $html, $m ) );
-		$this->assertStringContainsString( 'Could you send me the invitation link for our group &quot;&quot;&gt;&lt;b&gt;', $m[1] );
-		$this->assertStringNotContainsString( '/join/', $html, 'no link' );
+		$this->assertSame( 'Could you send me the invitation link for our group? I would like to invite someone.', $m[1] );
+		$this->assertStringContainsString( '>Could you send me the invitation link for our group? I would like to invite someone.</p>', $html );
+		$this->assertStringNotContainsString( '/join', $html, 'no link' );
 		$this->assertStringNotContainsString( 'data-share-url', $html );
 		$this->assertStringContainsString( 'id="jl-copied"', $html );
 		$this->assertStringContainsString( 'invite.js?v=5', $html );
 	}
 
 	/**
-	 * A group name is free text: one that holds a join link, a code or a web address never reaches
-	 * the note a member copies, in the visible text or in the copied value (#443 review).
-	 */
-	public function test_ask_note_never_carries_a_link_or_code_from_the_group_name() {
-		$names = array(
-			'Join https://latoc.example.test/join/?code=ABCD2345 now',
-			'/join/?code=ABCD2345',
-			'ABCD2345',
-			'abcd 2345 wxyz',
-			'code=ABCD2345',
-			'www.example.test',
-			'visit example.test today',
-			'&#47;join&#47;?code=ABCD2345', // Entity-encoded slashes.
-			'&amp;#47;join&amp;#47;?code=ABCD2345', // Double-encoded.
-			'&sol;join&sol;?code&equals;ABCD2345', // Named entities.
-			'name＠example．test', // Fullwidth @ and full stop.
-			'ｃｏｄｅ＝ＡＢＣＤ２３４５', // Fullwidth letters, digits and equals sign.
-			'ＡＢＣＤ２３４５', // Fullwidth code.
-		);
-		foreach ( $names as $name ) {
-			$html = jlife_challenges_invite_ask_html( $name );
-			$this->assertSame( 1, preg_match( '#data-copy="([^"]*)"#', $html, $m ), $name );
-			$this->assertSame( 'Could you send me the invitation link for our group? I would like to invite someone.', $m[1], $name );
-			$this->assertStringContainsString( '>Could you send me the invitation link for our group? I would like to invite someone.</p>', $html, $name );
-			$this->assertStringNotContainsString( 'ABCD', $html, $name );
-			$this->assertStringNotContainsString( 'example.test', $html, $name );
-			$this->assertStringNotContainsString( '/join', $html, $name );
-			$this->assertStringNotContainsString( '&#47', $html, $name );
-			$this->assertStringNotContainsString( '&sol', $html, $name );
-		}
-		// Ordinary names, also in Vietnamese and with digits, keep their place in the note.
-		foreach ( array( 'Friends', 'Nhóm Gia Đình 2026', 'Group 7' ) as $name ) {
-			$this->assertStringContainsString( 'for our group &quot;' . $name . '&quot;?', jlife_challenges_invite_ask_html( $name ), $name );
-		}
-	}
-
-	/**
 	 * The copy button says what to do when the browser cannot copy, and selects the message (#443 review).
 	 */
 	public function test_ask_block_has_a_manual_copy_fallback() {
-		$html = jlife_challenges_invite_ask_html( 'Friends' );
+		$html = jlife_challenges_invite_ask_html();
 		$this->assertStringContainsString( 'id="jl-ask-note"', $html );
 		$this->assertStringContainsString( 'data-select="jl-ask-note"', $html );
 		$this->assertStringContainsString( 'data-fail="Copying did not work. The message is selected: copy it, then paste it in a message to the group starter or an organizer."', $html );
 		$js = (string) file_get_contents( dirname( __DIR__ ) . '/assets/invite.js' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- reads a local asset in a test.
 		$this->assertStringContainsString( "getAttribute('data-fail')", $js );
 		$this->assertMatchesRegularExpression( '/\}\s*else\s*\{\s*fail\(\);/', $js, 'no Clipboard API: the same fallback' );
-		$this->go_vietnamese();
-		$vi = jlife_challenges_invite_ask_html( 'Friends' );
-		$this->assertStringContainsString( 'data-fail="Không sao chép được.', $vi );
-		$this->assertStringNotContainsString( 'Copying did not work', $vi );
-		$this->assertStringContainsString( 'Bạn có thể gửi cho mình liên kết mời vào nhóm của chúng ta', jlife_challenges_invite_ask_html( 'ABCD2345' ) );
 	}
 
 	/**
@@ -144,13 +102,15 @@ class Test_Invite_Share extends Jlife_Challenges_TestCase {
 	 */
 	public function test_ask_block_in_vietnamese() {
 		$this->go_vietnamese();
-		$html = jlife_challenges_invite_ask_html( 'Nhóm Một' );
+		$html = jlife_challenges_invite_ask_html();
 		$this->assertStringContainsString( 'Bạn có thể gửi họ tin nhắn này:', $html );
-		$this->assertStringContainsString( 'Bạn có thể gửi cho mình liên kết mời vào nhóm &quot;Nhóm Một&quot; được không?', $html );
-		$this->assertStringContainsString( 'Sao chép tin nhắn xin lời mời', $html );
+		$this->assertStringContainsString( 'Bạn có thể gửi cho mình liên kết mời vào nhóm của chúng ta được không? Mình muốn mời thêm một người.', $html );
+		$this->assertStringContainsString( '>Sao chép tin nhắn xin liên kết mời.</button>', $html );
 		$this->assertStringContainsString( 'data-done="Đã sao chép. Hãy dán vào tin nhắn gửi người lập nhóm hoặc ban tổ chức."', $html );
+		$this->assertStringContainsString( 'data-fail="Không sao chép được.', $html );
 		$this->assertStringNotContainsString( 'Could you send', $html );
 		$this->assertStringNotContainsString( 'Copy a message', $html );
+		$this->assertStringNotContainsString( 'Copying did not work', $html );
 	}
 
 	/**

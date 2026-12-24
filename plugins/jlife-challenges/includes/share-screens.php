@@ -429,7 +429,7 @@ function jlife_challenges_group_invite_html( $view ) {
 	$heading = '<h2>' . esc_html( sprintf( __( 'Invite people to %s', 'jlife-challenges' ), (string) $view['group_name'] ) ) . '</h2>';
 	if ( ! $starter ) {
 		return $open . $heading . '<p>' . esc_html__( 'We can\'t share an invitation for this group right now. The group starter or an organizer can help.', 'jlife-challenges' ) . '</p>'
-			. jlife_challenges_invite_ask_html( (string) $view['group_name'] ) . '</div>';
+			. jlife_challenges_invite_ask_html() . '</div>';
 	}
 	$texts = array(
 		'legacy'      => __( 'We can\'t show this group\'s current invitation code again, but it still works. To get a link you can share any time, make a new one; the old code then stops working.', 'jlife-challenges' ),
@@ -445,60 +445,19 @@ function jlife_challenges_group_invite_html( $view ) {
 }
 
 /**
- * Could a group name carry a link or an invitation code? A name is free text, so it can
- * hold a join link or a code (jlife_challenges_reset_invite() makes 8 letters and digits).
- * Anything with a slash, a colon, an equals sign, a web address or a run of 8 code
- * characters counts, and the note then leaves the name out (#443).
- *
- * @param string $name Group name.
- * @return bool
- */
-function jlife_challenges_name_could_carry_invite( $name ) {
-	$name = (string) $name;
-	// esc_html() leaves an entity alone and a browser shows what it stands for, so a name
-	// holding one is judged after decoding (twice, for a double-encoded one), and never trusted raw.
-	if ( 1 === preg_match( '/&#?\w+;?/u', $name ) ) {
-		return true;
-	}
-	for ( $i = 0; $i < 3; $i++ ) {
-		$name = html_entity_decode( $name, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
-	}
-	if ( class_exists( 'Normalizer' ) ) {
-		$name = (string) Normalizer::normalize( $name, Normalizer::FORM_KC ); // Fullwidth and look-alike forms become the plain ones.
-	}
-	// Without intl, fullwidth ASCII (U+FF01 to U+FF5E) is mapped by hand.
-	$name = (string) preg_replace_callback(
-		'/[\x{FF01}-\x{FF5E}]/u',
-		static fn( $m ) => chr( mb_ord( $m[0], 'UTF-8' ) - 0xFEE0 ),
-		$name
-	);
-	// Plain and fullwidth: / \ : = ? @ . (U+FF0F, U+FF3C, U+FF1A, U+FF1D, U+FF1F, U+FF20, U+FF0E, U+3002).
-	if ( 1 === preg_match( '#[/\\\\:=?@\x{FF0F}\x{FF3C}\x{FF1A}\x{FF1D}\x{FF1F}\x{FF20}\x{FF0E}\x{3002}]|www\.|\w\.\w#iu', $name ) ) {
-		return true;
-	}
-	return 1 === preg_match( '/[A-HJ-NP-Z2-9]{8}/i', (string) preg_replace( '/[\s\-_]+/u', '', $name ) );
-}
-
-/**
  * For a member who cannot get the group's invitation (#443): a ready-made note
  * to copy and send to the group's starter or an organizer, so the person who
  * tapped the invite icon has a next step instead of a dead end. The note holds
- * only the group's name, never a code or a link; nothing is sent from here.
+ * nothing about the group (no name, code or link); nothing is sent from here.
  * assets/invite.js shows the button and copies the note; without JavaScript the
  * button stays hidden and the text above it still says who can help.
  *
- * @param string $group_name Group name.
  * @return string Escaped HTML, including the copy script.
  */
-function jlife_challenges_invite_ask_html( $group_name ) {
+function jlife_challenges_invite_ask_html() {
 	$base = plugins_url( 'assets/', dirname( __DIR__ ) . '/jlife-challenges.php' );
-	if ( jlife_challenges_name_could_carry_invite( $group_name ) ) {
-		// A name that looks like a link or a code never goes into the note; the starter knows which group it is.
-		$note = __( 'Could you send me the invitation link for our group? I would like to invite someone.', 'jlife-challenges' );
-	} else {
-		/* translators: %s: group name. The member sends this note to the group starter. */
-		$note = sprintf( __( 'Could you send me the invitation link for our group "%s"? I would like to invite someone.', 'jlife-challenges' ), $group_name );
-	}
+	// The same fixed note for every group: the name is never in it, so nothing a name holds can be copied.
+	$note = __( 'Could you send me the invitation link for our group? I would like to invite someone.', 'jlife-challenges' );
 	return '<p>' . esc_html__( 'You can send them this message:', 'jlife-challenges' ) . '</p><p class="jl-ask-note" id="jl-ask-note" style="word-break:break-word">' . esc_html( $note ) . '</p>'
 		. '<button type="button" class="jl-button" data-copy="' . esc_attr( $note ) . '" data-select="jl-ask-note" data-fail="' . esc_attr__( 'Copying did not work. The message is selected: copy it, then paste it in a message to the group starter or an organizer.', 'jlife-challenges' ) . '" data-done="' . esc_attr__( 'Copied. Paste it in a message to the group starter or an organizer.', 'jlife-challenges' ) . '" hidden>' . esc_html__( 'Copy a message asking for the invitation', 'jlife-challenges' ) . '</button>'
 		. '<p class="jl-saved" id="jl-copied" aria-live="polite"></p>'

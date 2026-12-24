@@ -851,12 +851,11 @@ return array(
 		// Group members can share the invitation (#372). DRAFT for native-speaker review.
 		'Send this link or invitation code only to people you want in this group. It stays the same unless the group starter or an organizer makes a new one. You can find it again on My Group.' => 'Chỉ gửi liên kết hoặc mã tự mời này cho những người bạn muốn mời vào nhóm. Mã không đổi, trừ khi người lập nhóm hoặc ban tổ chức tạo mã mới. Bạn có thể xem lại mã trong Nhóm của tôi.',
 		'We can\'t share an invitation for this group right now. The group starter or an organizer can help.' => 'Hiện chúng tôi chưa thể chia sẻ lời mời của nhóm này. Người lập nhóm hoặc ban tổ chức có thể giúp bạn.',
-		'Could you send me the invitation link for our group "%s"? I would like to invite someone.' => 'Bạn có thể gửi cho mình liên kết mời vào nhóm "%s" được không? Mình muốn mời thêm một người.',
 		'Copied. Paste it in a message to the group starter or an organizer.' => 'Đã sao chép. Hãy dán vào tin nhắn gửi người lập nhóm hoặc ban tổ chức.',
 		'Could you send me the invitation link for our group? I would like to invite someone.' => 'Bạn có thể gửi cho mình liên kết mời vào nhóm của chúng ta được không? Mình muốn mời thêm một người.',
 		'Copying did not work. The message is selected: copy it, then paste it in a message to the group starter or an organizer.' => 'Không sao chép được. Tin nhắn đã được chọn sẵn: hãy sao chép rồi dán vào tin nhắn gửi người lập nhóm hoặc ban tổ chức.',
 		'You can send them this message:' => 'Bạn có thể gửi họ tin nhắn này:',
-		'Copy a message asking for the invitation' => 'Sao chép tin nhắn xin lời mời',
+		'Copy a message asking for the invitation' => 'Sao chép tin nhắn xin liên kết mời.',
 		// Settings > Appearance (#420). DRAFT for native-speaker review.
 		'Appearance' => 'Giao diện',
 		'System (same as this device)' => 'Hệ thống (giống thiết bị này)',
