@@ -374,31 +374,42 @@ function jlife_challenges_reminder_build( $campaign, $index, $user_id, $locale )
 		// #444: the released devotional in the recipient's language, when there is one; otherwise the reminder as it was.
 		$dev_lang   = str_starts_with( (string) $locale, 'vi' ) ? 'vi' : 'en';
 		$devotional = jlife_challenges_reminder_devotional( $campaign, $index, $dev_lang );
-		$dev_parts  = $devotional ? jlife_challenges_reminder_devotional_parts( $devotional, $today ) : null;
 
-		$text = $hello . "\n\n" . $heading . ': ' . $title . "\n";
+		$text_head = $hello . "\n\n" . $heading . ': ' . $title . "\n";
 		foreach ( $passages as $p ) {
-			$text .= '- ' . $p . "\n";
-		}
-		if ( $dev_parts ) {
-			$text .= $dev_parts['text'] . "\n--\n" . $why . "\n";
-		} else {
-			/* translators: %s: link. */
-			$text .= "\n" . sprintf( __( "Open today's reading: %s", 'jlife-challenges' ), $today ) . "\n\n--\n" . $why . "\n";
+			$text_head .= '- ' . $p . "\n";
 		}
 		/* translators: %s: link. */
-		$text .= sprintf( __( 'Stop these emails: %s', 'jlife-challenges' ), $unsub ) . "\n";
+		$text_tail = sprintf( __( 'Stop these emails: %s', 'jlife-challenges' ), $unsub ) . "\n";
 
-		$html = '<div style="font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;color:#1a1a1a;max-width:560px">'
+		$html_head = '<div style="font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;color:#1a1a1a;max-width:560px">'
 			. '<p>' . esc_html( $hello ) . '</p>'
 			. '<h2 style="margin:16px 0 4px;font-size:20px">' . esc_html( $heading ) . '</h2>'
 			. '<p style="margin:0 0 8px"><strong>' . esc_html( $title ) . '</strong></p><ul>';
 		foreach ( $passages as $p ) {
-			$html .= '<li>' . esc_html( $p ) . '</li>';
+			$html_head .= '<li>' . esc_html( $p ) . '</li>';
 		}
-		$html .= '</ul>' . ( $dev_parts ? $dev_parts['html'] : '<p><a href="' . esc_url( $today ) . '">' . esc_html( $open ) . '</a></p>' )
-			. '<hr style="border:none;border-top:1px solid #ddd;margin:24px 0 12px">'
+		$html_head .= '</ul>';
+		$html_tail  = '<hr style="border:none;border-top:1px solid #ddd;margin:24px 0 12px">'
 			. '<p style="font-size:13px;color:#555">' . esc_html( $why ) . ' <a href="' . esc_url( $unsub ) . '">' . esc_html( $stop ) . '</a></p></div>';
+
+		if ( $devotional ) {
+			// The devotional parts get what is left of the whole message's budget after the rest of it is counted.
+			$dev_parts = jlife_challenges_reminder_devotional_parts(
+				$devotional,
+				$today,
+				array(
+					'html' => JLIFE_CHALLENGES_REMINDER_DEVOTIONAL_MAX_HTML - strlen( $html_head . $html_tail ),
+					'text' => JLIFE_CHALLENGES_REMINDER_DEVOTIONAL_MAX_TEXT - strlen( $text_head . "\n--\n" . $why . "\n" . $text_tail ),
+				)
+			);
+			$text      = $text_head . $dev_parts['text'] . "\n--\n" . $why . "\n" . $text_tail;
+			$html      = $html_head . $dev_parts['html'] . $html_tail;
+		} else {
+			/* translators: %s: link. */
+			$text = $text_head . "\n" . sprintf( __( "Open today's reading: %s", 'jlife-challenges' ), $today ) . "\n\n--\n" . $why . "\n" . $text_tail;
+			$html = $html_head . '<p><a href="' . esc_url( $today ) . '">' . esc_html( $open ) . '</a></p>' . $html_tail;
+		}
 
 		return array(
 			'subject'         => $subject,

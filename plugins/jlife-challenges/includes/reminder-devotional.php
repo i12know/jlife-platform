@@ -89,8 +89,8 @@ function jlife_challenges_reminder_devotional_questions( $post, $saved ) {
 		}
 	}
 	$questions = jlife_challenges_extract_questions( $lines );
-	$questions = $questions ? $questions : array_map( 'trim', $lines );
-	$out       = array();
+	// No recognisable question: no lines at all. A section of other text (a quoted verse) is never mailed.
+	$out = array();
 	foreach ( $questions as $question ) {
 		$question = trim( wp_strip_all_tags( $question ) );
 		if ( '' === $question ) {
@@ -152,8 +152,9 @@ function jlife_challenges_reminder_devotional( $campaign, $index, $lang ) {
 					break;
 				}
 				// One long first block: cut it rather than send nothing.
-				$text = rtrim( mb_substr( $text, 0, max( 200, $room ) ) ) . '…';
-				$part = '<p>' . esc_html( $text ) . '</p>';
+				$text      = rtrim( mb_substr( $text, 0, max( 200, $room ) ) ) . '…';
+				$part      = '<p>' . esc_html( $text ) . '</p>';
+				$truncated = true;
 			}
 			$used    += mb_strlen( $text );
 			$blocks[] = jlife_challenges_reminder_inline_styles( $part );
@@ -210,16 +211,20 @@ function jlife_challenges_reminder_inline_styles( $html ) {
  *
  * @param array  $devotional jlife_challenges_reminder_devotional() result.
  * @param string $today_url  The /today/ link.
+ * @param array  $budget     { html: int, text: int } bytes left for these parts in the whole message.
  * @return array { html: string, text: string }
  */
-function jlife_challenges_reminder_devotional_parts( $devotional, $today_url ) {
-	$write  = __( 'Write my reflection', 'jlife-challenges' );
-	$ask    = __( 'Reflection questions', 'jlife-challenges' );
-	$more   = __( 'Read the rest on the site.', 'jlife-challenges' );
-	$credit = jlife_challenges_reminder_devotional_credit();
-	$blocks = $devotional['blocks'];
-	$texts  = $devotional['texts'];
-	$cut    = (bool) $devotional['truncated'];
+function jlife_challenges_reminder_devotional_parts( $devotional, $today_url, $budget = array() ) {
+	$max_html = (int) ( $budget['html'] ?? JLIFE_CHALLENGES_REMINDER_DEVOTIONAL_MAX_HTML );
+	$max_text = (int) ( $budget['text'] ?? JLIFE_CHALLENGES_REMINDER_DEVOTIONAL_MAX_TEXT );
+	$write    = __( 'Write my reflection', 'jlife-challenges' );
+	$ask      = __( 'Reflection questions', 'jlife-challenges' );
+	$more     = __( 'Read the rest on the site.', 'jlife-challenges' );
+	$credit   = jlife_challenges_reminder_devotional_credit();
+	$blocks   = $devotional['blocks'];
+	$texts    = $devotional['texts'];
+	$cut      = (bool) $devotional['truncated'];
+	$asks     = $devotional['questions'];
 	do {
 		$html = '';
 		$text = '';
@@ -231,10 +236,10 @@ function jlife_challenges_reminder_devotional_parts( $devotional, $today_url ) {
 			$html .= '<p style="margin:0 0 12px"><em>' . esc_html( $more ) . '</em></p>';
 			$text .= "\n" . $more . "\n";
 		}
-		if ( $devotional['questions'] ) {
+		if ( $asks ) {
 			$html .= '<h3 style="margin:20px 0 8px;font-size:18px">' . esc_html( $ask ) . '</h3><ul style="margin:0 0 12px;padding-left:22px">';
 			$text .= "\n" . $ask . "\n";
-			foreach ( $devotional['questions'] as $question ) {
+			foreach ( $asks as $question ) {
 				$html .= '<li style="margin-bottom:6px">' . esc_html( $question ) . '</li>';
 				$text .= '- ' . $question . "\n";
 			}
@@ -243,14 +248,38 @@ function jlife_challenges_reminder_devotional_parts( $devotional, $today_url ) {
 		$html .= '<p style="margin:20px 0"><a href="' . esc_url( $today_url ) . '" style="display:block;background:#1a5fb4;color:#ffffff;text-decoration:none;text-align:center;font-weight:bold;font-size:18px;padding:14px 20px;border-radius:6px">' . esc_html( $write ) . '</a></p>'
 			. '<p style="margin:0 0 12px;font-size:13px;color:#555">' . esc_html( $credit ) . '</p>';
 		$text .= "\n" . $write . ': ' . $today_url . "\n\n" . $credit . "\n";
-		$over  = strlen( $html ) > JLIFE_CHALLENGES_REMINDER_DEVOTIONAL_MAX_HTML || strlen( $text ) > JLIFE_CHALLENGES_REMINDER_DEVOTIONAL_MAX_TEXT;
-		if ( $over && count( $blocks ) > 1 ) { // The whole message is budgeted, not only the body text: drop trailing paragraphs.
+		if ( strlen( $html ) <= $max_html && strlen( $text ) <= $max_text ) {
+			break;
+		}
+		// Over the budget of the whole message: shed, in order, trailing paragraphs, then the
+		// one remaining paragraph (cut by characters, dropped when little is left), then questions.
+		$cut = true;
+		if ( count( $blocks ) > 1 ) {
 			array_pop( $blocks );
 			array_pop( $texts );
-			$cut = true;
 			continue;
 		}
-		break;
+		if ( $blocks ) {
+			$short = rtrim( mb_substr( $texts[0], 0, (int) ( mb_strlen( $texts[0] ) * 0.7 ) ) );
+			if ( mb_strlen( $short ) < 80 ) {
+				$blocks = array();
+				$texts  = array();
+			} else {
+				$space = mb_strrpos( $short, ' ' ); // A word boundary, when there is one.
+				if ( false !== $space && $space > 40 ) {
+					$short = mb_substr( $short, 0, $space );
+				}
+				$short    = rtrim( $short, ' ,;:.-–—·' ) . '…';
+				$blocks   = array( jlife_challenges_reminder_inline_styles( '<p>' . esc_html( $short ) . '</p>' ) );
+				$texts[0] = $short;
+			}
+			continue;
+		}
+		if ( $asks ) {
+			array_pop( $asks );
+			continue;
+		}
+		break; // Only the button and the credit are left.
 	} while ( true );
 	return array(
 		'html' => $html,

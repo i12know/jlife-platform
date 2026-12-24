@@ -1241,8 +1241,8 @@ class Test_Reminder_Sends extends Jlife_Challenges_TestCase {
 		$this->make_devotional( 'publish', $body . $this->marked_content( $questions ) );
 		add_filter( 'jlife_challenges_reminder_include_devotional_body', '__return_true' );
 		$out = jlife_challenges_reminder_preview( $this->campaign_row(), 1, 'en_US' );
-		$this->assertLessThanOrEqual( JLIFE_CHALLENGES_REMINDER_DEVOTIONAL_MAX_HTML + 5000, strlen( $out['html'] ) );
-		$this->assertLessThanOrEqual( JLIFE_CHALLENGES_REMINDER_DEVOTIONAL_MAX_TEXT + 1500, strlen( $out['text'] ) );
+		$this->assertLessThanOrEqual( JLIFE_CHALLENGES_REMINDER_DEVOTIONAL_MAX_HTML, strlen( $out['html'] ) );
+		$this->assertLessThanOrEqual( JLIFE_CHALLENGES_REMINDER_DEVOTIONAL_MAX_TEXT, strlen( $out['text'] ) );
 		$this->assertSame( JLIFE_CHALLENGES_REMINDER_DEVOTIONAL_MAX_QUESTIONS, preg_match_all( '/<li style="margin-bottom:6px">/', $out['html'] ) );
 		$this->assertStringContainsString( 'Question 8 ', $out['html'] );
 		$this->assertStringNotContainsString( 'Question 9 ', $out['html'] );
@@ -1291,5 +1291,64 @@ class Test_Reminder_Sends extends Jlife_Challenges_TestCase {
 		$this->assertSame( 'accepted', $this->row_of( 'a' )['status'] );
 		remove_action( 'phpmailer_init', $smtp );
 		reset_phpmailer_instance();
+	}
+
+	/**
+	 * #444 review: with no recognisable question, no line of the questions section is mailed, whatever the
+	 * gate says: a section holding only a quoted verse sends the plain reminder (and no verse).
+	 */
+	public function test_questions_section_without_a_question_sends_no_lines() {
+		$this->make_devotional( 'publish', $this->marked_content( array( 'For God so loved the world, that he gave his only Son.', 'John 3:16' ) ) );
+		foreach ( array( false, true ) as $on ) {
+			remove_all_filters( 'jlife_challenges_reminder_include_devotional_body' );
+			if ( $on ) {
+				add_filter( 'jlife_challenges_reminder_include_devotional_body', '__return_true' );
+			}
+			$out = jlife_challenges_reminder_preview( $this->campaign_row(), 1, 'en_US' );
+			$this->assertStringNotContainsString( 'For God so loved', $out['html'] . $out['text'] );
+			$this->assertStringNotContainsString( 'Reflection questions', $out['html'] . $out['text'] );
+			$this->assertStringContainsString( 'John 3:1-21', $out['text'], 'the reading references stay' );
+			$this->assertStringContainsString( home_url( '/today/' ), $out['text'], 'and the button or link to Today' );
+		}
+		// The import record is judged the same way.
+		$id = $this->make_devotional( 'publish', '<p>Plain.</p>', 'd002', 'en', "In the beginning was the Word.\nJohn 1:1" );
+		$this->assertIsInt( $id );
+		$this->set_now( '2026-12-21 14:00:00' );
+		remove_all_filters( 'jlife_challenges_reminder_include_devotional_body' );
+		$two = jlife_challenges_reminder_preview( $this->campaign_row(), 2, 'en_US' );
+		$this->assertStringNotContainsString( 'In the beginning', $two['html'] . $two['text'] );
+	}
+
+	/**
+	 * #444 review: the limits apply to the whole assembled message, also for one huge block, in the
+	 * final HTML and text parts (greeting, reading and footer included).
+	 */
+	public function test_one_huge_block_cannot_exceed_the_whole_message_budget() {
+		add_filter( 'jlife_challenges_reminder_include_devotional_body', '__return_true' );
+		$cases = array(
+			'paragraph'  => '<p>' . str_repeat( 'Đoạn văn rất dài. ', 6000 ) . '</p>',
+			'list'       => '<ul><li>' . str_repeat( 'Mục dài ', 5000 ) . '</li></ul>',
+			'one-word'   => '<p>' . str_repeat( 'Ư', 30000 ) . '</p>',
+			'questioned' => '<p>' . str_repeat( 'a ', 20000 ) . '</p>' . $this->marked_content( array_fill( 0, 8, str_repeat( 'Câu hỏi? ', 40 ) . '?' ) ),
+		);
+		foreach ( $cases as $name => $content ) {
+			$id = $this->make_devotional( 'publish', $content, 'd00' . ( 3 + array_search( $name, array_keys( $cases ), true ) ), 'en' );
+			$this->assertIsInt( $id );
+		}
+		$this->set_now( '2026-12-25 14:00:00' ); // Day 6: all four days have opened.
+		$i = 3;
+		foreach ( array_keys( $cases ) as $name ) {
+			$this->make_reading_day( $i );
+			$out = jlife_challenges_reminder_preview( $this->campaign_row(), $i, 'en_US' );
+			$this->assertNotNull( $out, $name );
+			$this->assertLessThanOrEqual( JLIFE_CHALLENGES_REMINDER_DEVOTIONAL_MAX_HTML, strlen( $out['html'] ), $name . ' html' );
+			$this->assertLessThanOrEqual( JLIFE_CHALLENGES_REMINDER_DEVOTIONAL_MAX_TEXT, strlen( $out['text'] ), $name . ' text' );
+			$this->assertStringContainsString( 'Write my reflection', $out['html'], $name );
+			$this->assertStringContainsString( 'Stop these emails', $out['html'], $name . ': the footer is inside the budget' );
+			$this->assertStringContainsString( 'Stop these emails', $out['text'], $name );
+			$this->assertTrue( mb_check_encoding( $out['html'] . $out['text'], 'UTF-8' ), $name );
+			$this->assertStringContainsString( 'Read the rest on the site.', $out['text'], $name );
+			++$i;
+		}
 	}
 }
