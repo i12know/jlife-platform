@@ -251,11 +251,10 @@ return array(
 		'You get this email because you chose daily reading emails.' => 'Bạn nhận email này vì bạn đã chọn nhận email bài đọc mỗi ngày.',
 		'Stop these emails' => 'Ngừng nhận các email này',
 		'Stop these emails: %s' => 'Ngừng nhận các email này: %s',
-		// Devotional in the daily email (#444). DRAFT for native-speaker review; the credit wording is the owner's to confirm.
+		// Devotional in the daily email (#444). DRAFT for native-speaker review. The credit "Bumble's gleaning" is deliberately not translated.
 		'Write my reflection' => 'Viết suy ngẫm của tôi',
 		'Reflection questions' => 'Câu hỏi suy ngẫm',
 		'Read the rest on the site.' => 'Đọc phần còn lại trên trang web.',
-		'Devotional by Pastor Bumble. Source ministry: SonLife.' => 'Bài suy niệm do Mục sư Bumble soạn. Mục vụ nguồn: SonLife.',
 		// Reminders admin page (#131).
 		'Daily reading reminders' => 'Nhắc đọc Kinh Thánh mỗi ngày',
 		'Reminders' => 'Nhắc nhở',

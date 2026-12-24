@@ -58,13 +58,101 @@ function jlife_challenges_reminder_devotional_body_allowed() {
 }
 
 /**
- * The fixed credit line under the devotional. The wording is the owner's to confirm
- * (docs/content-rights.md); it claims no copyright holder and grants no licence.
+ * The fixed credit line under the devotional content: the credit already established on
+ * the app's devotional (jlife-mobile routes), verbatim and in every language. It is a
+ * proper name, so it is deliberately not translated, and it claims no author or source.
  *
- * @return string In the current locale.
+ * @return string
  */
 function jlife_challenges_reminder_devotional_credit() {
-	return __( 'Devotional by Pastor Bumble. Source ministry: SonLife.', 'jlife-challenges' );
+	return "Bumble's gleaning";
+}
+
+/**
+ * Remove quoted Scripture from saved devotional content (owner decision on #450): quote
+ * blocks, verse blocks and any element marked as a quote or as Scripture. Only the
+ * author's own text and questions may go into email; Scripture goes by reference and link
+ * unless that translation's email rights are verified. Done on the saved markup, before
+ * anything else reads it, so the body and the questions share one boundary.
+ *
+ * @param string $content Saved post content.
+ * @return string
+ */
+function jlife_challenges_reminder_without_quotes( $content ) {
+	// One block: null when it is a quote or Scripture block, else the block with its surviving inner blocks.
+	$clean = static function ( array $block ) use ( &$clean ) {
+		$name = (string) ( $block['blockName'] ?? '' );
+		if ( '' !== $name && 1 === preg_match( '/quote|verse|scripture|bible|cite/i', $name ) ) {
+			return null;
+		}
+		if ( 1 === preg_match( '/scripture|verse|bible|quote/i', (string) ( $block['attrs']['className'] ?? '' ) . ' ' . (string) ( $block['attrs']['anchor'] ?? '' ) ) ) {
+			return null;
+		}
+		if ( ! empty( $block['innerBlocks'] ) ) {
+			$original = $block['innerBlocks'];
+			$inner    = array();
+			$content  = array();
+			foreach ( $block['innerContent'] as $part ) {
+				if ( null !== $part ) {
+					$content[] = $part;
+					continue;
+				}
+				$child = $clean( (array) array_shift( $original ) );
+				if ( null !== $child ) {
+					$inner[]   = $child;
+					$content[] = null;
+				}
+			}
+			$block['innerBlocks']  = $inner;
+			$block['innerContent'] = $content;
+		}
+		return $block;
+	};
+	$kept  = array();
+	foreach ( parse_blocks( (string) $content ) as $block ) {
+		$block = $clean( $block );
+		if ( null !== $block ) {
+			$kept[] = $block;
+		}
+	}
+	$content = serialize_blocks( $kept );
+	if ( '' === trim( $content ) || ! class_exists( 'DOMDocument' ) ) {
+		return jlife_challenges_reminder_quotes_by_pattern( $content );
+	}
+	$doc  = new DOMDocument();
+	$prev = libxml_use_internal_errors( true );
+	$doc->loadHTML( '<?xml encoding="utf-8" ?><div id="jl-quote-root">' . $content . '</div>', LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD );
+	libxml_clear_errors();
+	libxml_use_internal_errors( $prev );
+	$xpath  = new DOMXPath( $doc );
+	$marked = $xpath->query( '//blockquote | //q | //cite | //*[@class[contains(translate(., "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"), "scripture") or contains(translate(., "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"), "verse") or contains(translate(., "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"), "bible") or contains(translate(., "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"), "quote")]]' );
+	$remove = array();
+	foreach ( $marked ? $marked : array() as $node ) {
+		$remove[] = $node;
+	}
+	foreach ( $remove as $node ) {
+		if ( $node->parentNode ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM property.
+			$node->parentNode->removeChild( $node ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM property.
+		}
+	}
+	$root = $doc->getElementById( 'jl-quote-root' );
+	$out  = '';
+	if ( $root ) {
+		foreach ( $root->childNodes as $child ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM property.
+			$out .= $doc->saveHTML( $child );
+		}
+	}
+	return jlife_challenges_reminder_quotes_by_pattern( $out );
+}
+
+/**
+ * The same removal by pattern, for what a DOM pass cannot parse (and as a second net).
+ *
+ * @param string $html Markup.
+ * @return string
+ */
+function jlife_challenges_reminder_quotes_by_pattern( $html ) {
+	return (string) preg_replace( '/<(blockquote|q|cite)\b[^>]*>.*?<\/\1\s*>/is', '', (string) $html );
 }
 
 /**
@@ -122,7 +210,7 @@ function jlife_challenges_reminder_devotional( $campaign, $index, $lang ) {
 		return null;
 	}
 	// Script and style elements go with their contents (wp_kses alone would keep the text).
-	$saved     = (string) preg_replace( '/<(script|style)\b.*?<\/\1\s*>/is', '', (string) $post->post_content );
+	$saved     = jlife_challenges_reminder_without_quotes( (string) preg_replace( '/<(script|style)\b.*?<\/\1\s*>/is', '', (string) $post->post_content ) );
 	$html      = jlife_challenges_static_devotional_html( $saved );
 	$questions = jlife_challenges_reminder_devotional_questions( $post, $html );
 
