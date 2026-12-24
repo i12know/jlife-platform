@@ -68,6 +68,37 @@ class Test_Invite_Share extends Jlife_Challenges_TestCase {
 	}
 
 	/**
+	 * A member with no shareable invitation gets a note to copy (#443): visible text and a
+	 * button that script reveals, with only the group's name in it, escaped.
+	 */
+	public function test_ask_block_for_member_without_an_invitation() {
+		$html = jlife_challenges_invite_ask_html( '"><b>Ours</b>' );
+		$this->assertStringNotContainsString( '<b>Ours', $html );
+		$this->assertStringContainsString( 'You can send them this message:', $html );
+		$this->assertStringContainsString( 'class="jl-ask-note"', $html );
+		$this->assertSame( 1, preg_match( '#<button[^>]*data-copy="([^"]*)"[^>]*hidden>Copy a message asking for the invitation</button>#', $html, $m ) );
+		$this->assertStringContainsString( 'Could you send me the invitation link for our group &quot;&quot;&gt;&lt;b&gt;', $m[1] );
+		$this->assertStringNotContainsString( '/join/', $html, 'no link' );
+		$this->assertStringNotContainsString( 'data-share-url', $html );
+		$this->assertStringContainsString( 'id="jl-copied"', $html );
+		$this->assertStringContainsString( 'invite.js?v=4', $html );
+	}
+
+	/**
+	 * The same block in Vietnamese: every string translated, none left in English.
+	 */
+	public function test_ask_block_in_vietnamese() {
+		$this->go_vietnamese();
+		$html = jlife_challenges_invite_ask_html( 'Nhóm Một' );
+		$this->assertStringContainsString( 'Bạn có thể gửi họ tin nhắn này:', $html );
+		$this->assertStringContainsString( 'Bạn có thể gửi cho mình liên kết mời vào nhóm &quot;Nhóm Một&quot; được không?', $html );
+		$this->assertStringContainsString( 'Sao chép tin nhắn xin lời mời', $html );
+		$this->assertStringContainsString( 'data-done="Đã sao chép. Hãy dán vào tin nhắn gửi người lập nhóm hoặc ban tổ chức."', $html );
+		$this->assertStringNotContainsString( 'Could you send', $html );
+		$this->assertStringNotContainsString( 'Copy a message', $html );
+	}
+
+	/**
 	 * Vietnamese gets Vietnamese share text and the lang=vi link.
 	 */
 	public function test_vietnamese_share_text_and_link() {

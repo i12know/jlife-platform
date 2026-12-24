@@ -430,11 +430,15 @@ class Test_Persistent_Invites extends Jlife_Challenges_TestCase {
 			$this->assertStringContainsString( 'The group starter or an organizer can help.', $page, $state );
 			$this->assertStringContainsString( 'href="#jl-invite-group-' . $r['id'] . '"', $page, $state );
 			$this->assertStringContainsString( 'id="jl-invite-group-' . $r['id'] . '"', $page, $state );
-			foreach ( array( $r['invite_code'], 'confirm=reset', 'Make a new', '/join/?code=', 'data-copy=', 'data-share-url=' ) as $absent ) {
+			foreach ( array( $r['invite_code'], 'confirm=reset', 'Make a new', '/join/?code=', 'data-share-url=' ) as $absent ) {
 				$this->assertStringNotContainsString( $absent, $page, $state . ': ' . $absent );
 			}
+			// #443: a next step, not a dead end: a note to copy for the starter, holding only the group's name.
+			$this->assertMatchesRegularExpression( '#<button[^>]*data-copy="Could you send me the invitation link for our group &quot;Ours&quot;\? I would like to invite someone\."[^>]*hidden>Copy a message asking for the invitation</button>#', $page, $state );
+			$this->assertStringContainsString( 'invite.js?v=4', $page, $state );
 			$starter = jlife_challenges_group_body( jlife_challenges_group_view( $u, $r['id'] ) );
 			$this->assertStringContainsString( 'confirm=reset', $starter, $state );
+			$this->assertStringNotContainsString( 'Copy a message asking', $starter, $state );
 			$this->assertStringNotContainsString( 'organizer can help', $starter, $state );
 			$this->assertSame( $before, $this->group( $r['id'] ), $state . ': viewing changed nothing' );
 			$this->set_group( $r['id'], $good );
