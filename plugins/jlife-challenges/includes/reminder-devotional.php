@@ -9,6 +9,12 @@
  * a size budget. When there is no such devotional, the reminder is the one it
  * always was.
  *
+ * - Safe by default (rights): the body of a devotional can hold Scripture quotations,
+ *   and the owner has not cleared it for email (docs/content-rights.md). So the body
+ *   is left out unless the gate jlife_challenges_reminder_include_devotional_body
+ *   (off by default) says otherwise; with it off the mail carries the reading's
+ *   references, the questions and the button only. A password-protected or
+ *   non-public post is never used.
  * - The content gate is the one Today uses (jlife_challenges_devotional_for_day()):
  *   published, the day has opened in the campaign, the recipient's language, no
  *   fallback to the other language.
@@ -22,10 +28,34 @@
 defined( 'ABSPATH' ) || exit;
 
 /**
- * Most characters of devotional text one email carries. The whole message stays far
- * below the size at which common mail apps clip it (about 100 KB of HTML).
+ * Limits for one email, so it stays small for a phone and far below the size at which
+ * common mail apps clip it (about 100 KB of HTML): characters of devotional body text,
+ * most questions and characters per question, most paragraphs, and bytes of the whole
+ * assembled HTML and text parts.
  */
-const JLIFE_CHALLENGES_REMINDER_DEVOTIONAL_MAX_CHARS = 6000;
+const JLIFE_CHALLENGES_REMINDER_DEVOTIONAL_MAX_CHARS      = 6000;
+const JLIFE_CHALLENGES_REMINDER_DEVOTIONAL_MAX_QUESTIONS  = 8;
+const JLIFE_CHALLENGES_REMINDER_DEVOTIONAL_QUESTION_CHARS = 300;
+const JLIFE_CHALLENGES_REMINDER_DEVOTIONAL_MAX_BLOCKS     = 40;
+const JLIFE_CHALLENGES_REMINDER_DEVOTIONAL_MAX_HTML       = 40000;
+const JLIFE_CHALLENGES_REMINDER_DEVOTIONAL_MAX_TEXT       = 16000;
+
+/**
+ * May the devotional's body go into the email? Off by default: the body can hold
+ * Scripture quotations that are cleared for the app but not for email, and that
+ * decision is the owner's. Turn it on only with that decision.
+ *
+ * @return bool
+ */
+function jlife_challenges_reminder_devotional_body_allowed() {
+	/**
+	 * Filters whether the daily reminder carries the devotional body (questions, the
+	 * reading's references and the button are always carried when a devotional is released).
+	 *
+	 * @param bool $allowed Default false.
+	 */
+	return true === apply_filters( 'jlife_challenges_reminder_include_devotional_body', false );
+}
 
 /**
  * The fixed credit line under the devotional. The wording is the owner's to confirm
@@ -38,63 +68,103 @@ function jlife_challenges_reminder_devotional_credit() {
 }
 
 /**
+ * The questions of a devotional from its saved static markup only (never do_blocks(),
+ * so a dynamic block cannot add text): the marked section, else the lines recorded at
+ * import. Capped in number and length.
+ *
+ * @param WP_Post $post  Devotional post.
+ * @param string  $saved Its static, script-free HTML.
+ * @return string[]
+ */
+function jlife_challenges_reminder_devotional_questions( $post, $saved ) {
+	$marked = jlife_challenges_devotional_marked_section( $saved );
+	$lines  = array();
+	if ( $marked ) {
+		$lines = $marked['lines'];
+	} else {
+		foreach ( explode( "\n", (string) get_post_meta( $post->ID, '_jlife_dev_questions', true ) ) as $line ) {
+			if ( '' !== trim( $line ) ) {
+				$lines[] = trim( $line );
+			}
+		}
+	}
+	$questions = jlife_challenges_extract_questions( $lines );
+	$questions = $questions ? $questions : array_map( 'trim', $lines );
+	$out       = array();
+	foreach ( $questions as $question ) {
+		$question = trim( wp_strip_all_tags( $question ) );
+		if ( '' === $question ) {
+			continue;
+		}
+		if ( mb_strlen( $question ) > JLIFE_CHALLENGES_REMINDER_DEVOTIONAL_QUESTION_CHARS ) {
+			$question = rtrim( mb_substr( $question, 0, JLIFE_CHALLENGES_REMINDER_DEVOTIONAL_QUESTION_CHARS - 1 ) ) . '…';
+		}
+		$out[] = $question;
+		if ( count( $out ) >= JLIFE_CHALLENGES_REMINDER_DEVOTIONAL_MAX_QUESTIONS ) {
+			break;
+		}
+	}
+	return $out;
+}
+
+/**
  * The devotional of one campaign day for the reminder, as safe email parts.
  *
  * @param array  $campaign Campaign row.
  * @param int    $index    Day index.
  * @param string $lang     en or vi.
- * @return array|null { title: string, blocks: string[] (escaped HTML paragraphs and lists, with inline styles), texts: string[] (the same, as plain text), questions: string[], truncated: bool }, or null when there is nothing to show.
+ * @return array|null { title: string, blocks: string[] (escaped HTML paragraphs and lists, with inline styles; empty unless the body gate is on), texts: string[] (the same, as plain text), questions: string[], truncated: bool }, or null when there is nothing to show.
  */
 function jlife_challenges_reminder_devotional( $campaign, $index, $lang ) {
 	$post = jlife_challenges_devotional_for_day( $campaign, jlife_challenges_day_key( (int) $index ), 'vi' === $lang ? 'vi' : 'en' );
-	if ( ! $post ) {
+	// Published is not enough: a password-protected post is not public.
+	if ( ! $post || '' !== (string) $post->post_password || 'publish' !== $post->post_status ) {
 		return null;
 	}
-	$title = trim( wp_strip_all_tags( get_the_title( $post ) ) );
 	// Script and style elements go with their contents (wp_kses alone would keep the text).
-	$saved = (string) preg_replace( '/<(script|style)\b.*?<\/\1\s*>/is', '', (string) $post->post_content );
-	$html  = jlife_challenges_static_devotional_html( $saved );
-	// The questions are listed apart, so the marked section is not repeated in the body.
-	$html = (string) preg_replace( '/<section\b[^>]*\bjl-reflection-questions\b[^>]*>.*?<\/section>/is', '', $html );
-	// Headings become bold lines; every tag loses its attributes.
-	$html = (string) preg_replace( '/<h[1-6]\b[^>]*>(.*?)<\/h[1-6]>/is', '<p><strong>$1</strong></p>', $html );
-	$tags = array_fill_keys( array( 'p', 'ul', 'ol', 'li', 'blockquote', 'br', 'em', 'strong', 'b', 'i' ), array() );
-	$html = trim( wp_kses( $html, $tags ) );
+	$saved     = (string) preg_replace( '/<(script|style)\b.*?<\/\1\s*>/is', '', (string) $post->post_content );
+	$html      = jlife_challenges_static_devotional_html( $saved );
+	$questions = jlife_challenges_reminder_devotional_questions( $post, $html );
 
 	$blocks    = array();
 	$texts     = array();
-	$used      = 0;
 	$truncated = false;
-	foreach ( (array) preg_split( '/(?<=<\/p>|<\/ul>|<\/ol>|<\/blockquote>)/i', $html, -1, PREG_SPLIT_NO_EMPTY ) as $part ) {
-		$text = jlife_challenges_reminder_html_to_text( $part );
-		if ( '' === $text ) {
-			continue;
+	if ( jlife_challenges_reminder_devotional_body_allowed() ) {
+		// The questions are listed apart, so the marked section is not repeated in the body.
+		$html = (string) preg_replace( '/<section\b[^>]*\bjl-reflection-questions\b[^>]*>.*?<\/section>/is', '', $html );
+		// Headings become bold lines; every tag loses its attributes.
+		$html = (string) preg_replace( '/<h[1-6]\b[^>]*>(.*?)<\/h[1-6]>/is', '<p><strong>$1</strong></p>', $html );
+		$tags = array_fill_keys( array( 'p', 'ul', 'ol', 'li', 'blockquote', 'br', 'em', 'strong', 'b', 'i' ), array() );
+		$html = trim( wp_kses( $html, $tags ) );
+		$room = JLIFE_CHALLENGES_REMINDER_DEVOTIONAL_MAX_CHARS;
+		foreach ( $questions as $question ) {
+			$room -= mb_strlen( $question );
 		}
-		$length = mb_strlen( $text );
-		if ( $used + $length > JLIFE_CHALLENGES_REMINDER_DEVOTIONAL_MAX_CHARS ) {
-			if ( ! $blocks ) { // One long first block: cut it rather than send nothing.
-				$text = rtrim( mb_substr( $text, 0, JLIFE_CHALLENGES_REMINDER_DEVOTIONAL_MAX_CHARS ) ) . '…';
-				$part = '<p>' . esc_html( $text ) . '</p>';
-			} else {
-				$truncated = true;
-				break;
+		$used = 0;
+		foreach ( (array) preg_split( '/(?<=<\/p>|<\/ul>|<\/ol>|<\/blockquote>)/i', $html, -1, PREG_SPLIT_NO_EMPTY ) as $part ) {
+			$text = jlife_challenges_reminder_html_to_text( $part );
+			if ( '' === $text ) {
+				continue;
 			}
+			if ( count( $blocks ) >= JLIFE_CHALLENGES_REMINDER_DEVOTIONAL_MAX_BLOCKS || $used + mb_strlen( $text ) > $room ) {
+				if ( $blocks ) {
+					$truncated = true;
+					break;
+				}
+				// One long first block: cut it rather than send nothing.
+				$text = rtrim( mb_substr( $text, 0, max( 200, $room ) ) ) . '…';
+				$part = '<p>' . esc_html( $text ) . '</p>';
+			}
+			$used    += mb_strlen( $text );
+			$blocks[] = jlife_challenges_reminder_inline_styles( $part );
+			$texts[]  = $text;
 		}
-		$used    += mb_strlen( $text );
-		$blocks[] = jlife_challenges_reminder_inline_styles( $part );
-		$texts[]  = $text;
-	}
-	$questions = array();
-	$marked    = jlife_challenges_devotional_questions( $post );
-	if ( $marked ) {
-		$questions = jlife_challenges_extract_questions( $marked['lines'] );
-		$questions = $questions ? $questions : array_map( 'trim', $marked['lines'] );
 	}
 	if ( ! $blocks && ! $questions ) {
 		return null;
 	}
 	return array(
-		'title'     => $title,
+		'title'     => $blocks ? trim( wp_strip_all_tags( get_the_title( $post ) ) ) : '',
 		'blocks'    => $blocks,
 		'texts'     => $texts,
 		'questions' => $questions,
@@ -147,24 +217,41 @@ function jlife_challenges_reminder_devotional_parts( $devotional, $today_url ) {
 	$ask    = __( 'Reflection questions', 'jlife-challenges' );
 	$more   = __( 'Read the rest on the site.', 'jlife-challenges' );
 	$credit = jlife_challenges_reminder_devotional_credit();
-	$html   = '<h3 style="margin:20px 0 8px;font-size:18px">' . esc_html( $devotional['title'] ) . '</h3>' . implode( '', $devotional['blocks'] );
-	$text   = "\n" . $devotional['title'] . "\n\n" . implode( "\n\n", $devotional['texts'] ) . "\n";
-	if ( $devotional['truncated'] ) {
-		$html .= '<p style="margin:0 0 12px"><em>' . esc_html( $more ) . '</em></p>';
-		$text .= "\n" . $more . "\n";
-	}
-	if ( $devotional['questions'] ) {
-		$html .= '<h3 style="margin:20px 0 8px;font-size:18px">' . esc_html( $ask ) . '</h3><ul style="margin:0 0 12px;padding-left:22px">';
-		$text .= "\n" . $ask . "\n";
-		foreach ( $devotional['questions'] as $question ) {
-			$html .= '<li style="margin-bottom:6px">' . esc_html( $question ) . '</li>';
-			$text .= '- ' . $question . "\n";
+	$blocks = $devotional['blocks'];
+	$texts  = $devotional['texts'];
+	$cut    = (bool) $devotional['truncated'];
+	do {
+		$html = '';
+		$text = '';
+		if ( $blocks ) {
+			$html .= '<h3 style="margin:20px 0 8px;font-size:18px">' . esc_html( $devotional['title'] ) . '</h3>' . implode( '', $blocks );
+			$text .= "\n" . $devotional['title'] . "\n\n" . implode( "\n\n", $texts ) . "\n";
 		}
-		$html .= '</ul>';
-	}
-	$html .= '<p style="margin:20px 0"><a href="' . esc_url( $today_url ) . '" style="display:block;background:#1a5fb4;color:#ffffff;text-decoration:none;text-align:center;font-weight:bold;font-size:18px;padding:14px 20px;border-radius:6px">' . esc_html( $write ) . '</a></p>'
-		. '<p style="margin:0 0 12px;font-size:13px;color:#555">' . esc_html( $credit ) . '</p>';
-	$text .= "\n" . $write . ': ' . $today_url . "\n\n" . $credit . "\n";
+		if ( $cut ) {
+			$html .= '<p style="margin:0 0 12px"><em>' . esc_html( $more ) . '</em></p>';
+			$text .= "\n" . $more . "\n";
+		}
+		if ( $devotional['questions'] ) {
+			$html .= '<h3 style="margin:20px 0 8px;font-size:18px">' . esc_html( $ask ) . '</h3><ul style="margin:0 0 12px;padding-left:22px">';
+			$text .= "\n" . $ask . "\n";
+			foreach ( $devotional['questions'] as $question ) {
+				$html .= '<li style="margin-bottom:6px">' . esc_html( $question ) . '</li>';
+				$text .= '- ' . $question . "\n";
+			}
+			$html .= '</ul>';
+		}
+		$html .= '<p style="margin:20px 0"><a href="' . esc_url( $today_url ) . '" style="display:block;background:#1a5fb4;color:#ffffff;text-decoration:none;text-align:center;font-weight:bold;font-size:18px;padding:14px 20px;border-radius:6px">' . esc_html( $write ) . '</a></p>'
+			. '<p style="margin:0 0 12px;font-size:13px;color:#555">' . esc_html( $credit ) . '</p>';
+		$text .= "\n" . $write . ': ' . $today_url . "\n\n" . $credit . "\n";
+		$over  = strlen( $html ) > JLIFE_CHALLENGES_REMINDER_DEVOTIONAL_MAX_HTML || strlen( $text ) > JLIFE_CHALLENGES_REMINDER_DEVOTIONAL_MAX_TEXT;
+		if ( $over && count( $blocks ) > 1 ) { // The whole message is budgeted, not only the body text: drop trailing paragraphs.
+			array_pop( $blocks );
+			array_pop( $texts );
+			$cut = true;
+			continue;
+		}
+		break;
+	} while ( true );
 	return array(
 		'html' => $html,
 		'text' => $text,
