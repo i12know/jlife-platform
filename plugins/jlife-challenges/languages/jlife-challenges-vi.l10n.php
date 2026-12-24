@@ -853,6 +853,8 @@ return array(
 		'We can\'t share an invitation for this group right now. The group starter or an organizer can help.' => 'Hiện chúng tôi chưa thể chia sẻ lời mời của nhóm này. Người lập nhóm hoặc ban tổ chức có thể giúp bạn.',
 		'Could you send me the invitation link for our group "%s"? I would like to invite someone.' => 'Bạn có thể gửi cho mình liên kết mời vào nhóm "%s" được không? Mình muốn mời thêm một người.',
 		'Copied. Paste it in a message to the group starter or an organizer.' => 'Đã sao chép. Hãy dán vào tin nhắn gửi người lập nhóm hoặc ban tổ chức.',
+		'Could you send me the invitation link for our group? I would like to invite someone.' => 'Bạn có thể gửi cho mình liên kết mời vào nhóm của chúng ta được không? Mình muốn mời thêm một người.',
+		'Copying did not work. The message is selected: copy it, then paste it in a message to the group starter or an organizer.' => 'Không sao chép được. Tin nhắn đã được chọn sẵn: hãy sao chép rồi dán vào tin nhắn gửi người lập nhóm hoặc ban tổ chức.',
 		'You can send them this message:' => 'Bạn có thể gửi họ tin nhắn này:',
 		'Copy a message asking for the invitation' => 'Sao chép tin nhắn xin lời mời',
 		// Settings > Appearance (#420). DRAFT for native-speaker review.

@@ -445,6 +445,23 @@ function jlife_challenges_group_invite_html( $view ) {
 }
 
 /**
+ * Could a group name carry a link or an invitation code? A name is free text, so it can
+ * hold a join link or a code (jlife_challenges_reset_invite() makes 8 letters and digits).
+ * Anything with a slash, a colon, an equals sign, a web address or a run of 8 code
+ * characters counts, and the note then leaves the name out (#443).
+ *
+ * @param string $name Group name.
+ * @return bool
+ */
+function jlife_challenges_name_could_carry_invite( $name ) {
+	$name = (string) $name;
+	if ( 1 === preg_match( '#[/\\\\:=?@]|www\.|\w\.\w#iu', $name ) ) {
+		return true;
+	}
+	return 1 === preg_match( '/[A-HJ-NP-Z2-9]{8}/i', (string) preg_replace( '/[\s\-_]+/u', '', $name ) );
+}
+
+/**
  * For a member who cannot get the group's invitation (#443): a ready-made note
  * to copy and send to the group's starter or an organizer, so the person who
  * tapped the invite icon has a next step instead of a dead end. The note holds
@@ -457,10 +474,15 @@ function jlife_challenges_group_invite_html( $view ) {
  */
 function jlife_challenges_invite_ask_html( $group_name ) {
 	$base = plugins_url( 'assets/', dirname( __DIR__ ) . '/jlife-challenges.php' );
-	/* translators: %s: group name. The member sends this note to the group starter. */
-	$note = sprintf( __( 'Could you send me the invitation link for our group "%s"? I would like to invite someone.', 'jlife-challenges' ), $group_name );
-	return '<p>' . esc_html__( 'You can send them this message:', 'jlife-challenges' ) . '</p><p class="jl-ask-note" style="word-break:break-word">' . esc_html( $note ) . '</p>'
-		. '<button type="button" class="jl-button" data-copy="' . esc_attr( $note ) . '" data-done="' . esc_attr__( 'Copied. Paste it in a message to the group starter or an organizer.', 'jlife-challenges' ) . '" hidden>' . esc_html__( 'Copy a message asking for the invitation', 'jlife-challenges' ) . '</button>'
+	if ( jlife_challenges_name_could_carry_invite( $group_name ) ) {
+		// A name that looks like a link or a code never goes into the note; the starter knows which group it is.
+		$note = __( 'Could you send me the invitation link for our group? I would like to invite someone.', 'jlife-challenges' );
+	} else {
+		/* translators: %s: group name. The member sends this note to the group starter. */
+		$note = sprintf( __( 'Could you send me the invitation link for our group "%s"? I would like to invite someone.', 'jlife-challenges' ), $group_name );
+	}
+	return '<p>' . esc_html__( 'You can send them this message:', 'jlife-challenges' ) . '</p><p class="jl-ask-note" id="jl-ask-note" style="word-break:break-word">' . esc_html( $note ) . '</p>'
+		. '<button type="button" class="jl-button" data-copy="' . esc_attr( $note ) . '" data-select="jl-ask-note" data-fail="' . esc_attr__( 'Copying did not work. The message is selected: copy it, then paste it in a message to the group starter or an organizer.', 'jlife-challenges' ) . '" data-done="' . esc_attr__( 'Copied. Paste it in a message to the group starter or an organizer.', 'jlife-challenges' ) . '" hidden>' . esc_html__( 'Copy a message asking for the invitation', 'jlife-challenges' ) . '</button>'
 		. '<p class="jl-saved" id="jl-copied" aria-live="polite"></p>'
 		. '<script src="' . esc_url( $base . 'invite.js?v=4' ) . '"></script>'; // phpcs:ignore WordPress.WP.EnqueuedResources.NonEnqueuedScript -- standalone page without wp_footer.
 }

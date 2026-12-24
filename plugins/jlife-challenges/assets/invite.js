@@ -29,8 +29,25 @@
 		btn.addEventListener('click', function () {
 			var text = btn.getAttribute('data-copy');
 			var done = function () { if (note) { note.textContent = btn.getAttribute('data-done') || ''; } };
+			/* No Clipboard API, or it refuses: say so and select the visible text to copy by hand. */
+			var fail = function () {
+				var source = document.getElementById(btn.getAttribute('data-select') || '');
+				if (source && window.getSelection && document.createRange) {
+					var range = document.createRange();
+					range.selectNodeContents(source);
+					window.getSelection().removeAllRanges();
+					window.getSelection().addRange(range);
+				}
+				if (note) { note.textContent = btn.getAttribute('data-fail') || ''; }
+			};
 			if (navigator.clipboard && navigator.clipboard.writeText) {
-				navigator.clipboard.writeText(text).then(done, function () { /* select it by hand */ }).then(window.jlifeBusy.hold(btn));
+				try {
+					navigator.clipboard.writeText(text).then(done, fail).then(window.jlifeBusy.hold(btn));
+				} catch (e) {
+					fail();
+				}
+			} else {
+				fail();
 			}
 		});
 	});
