@@ -49,7 +49,7 @@ class Test_Invite_Share extends Jlife_Challenges_TestCase {
 	public function test_share_button_and_data_attributes() {
 		$html = jlife_challenges_invite_reveal_html( 'Friends', 'ABCDEFGH' );
 		$this->assertMatchesRegularExpression( '#<button[^>]*data-share-text="[^"]*Friends[^"]*ABCDEFGH"[^>]*data-share-url="[^"]*/join/\?code=ABCDEFGH"[^>]*hidden>Invite someone</button>#', $html );
-		$this->assertStringContainsString( 'invite.js?v=4', $html );
+		$this->assertStringContainsString( 'invite.js?v=5', $html );
 		$this->assertStringNotContainsString( 'The invitation code works', $html, 'no promise without a stored expiry' );
 		$this->assertStringContainsString( 'This is the only time we show the invitation code.', $html );
 	}
@@ -81,7 +81,7 @@ class Test_Invite_Share extends Jlife_Challenges_TestCase {
 		$this->assertStringNotContainsString( '/join/', $html, 'no link' );
 		$this->assertStringNotContainsString( 'data-share-url', $html );
 		$this->assertStringContainsString( 'id="jl-copied"', $html );
-		$this->assertStringContainsString( 'invite.js?v=4', $html );
+		$this->assertStringContainsString( 'invite.js?v=5', $html );
 	}
 
 	/**
@@ -97,6 +97,12 @@ class Test_Invite_Share extends Jlife_Challenges_TestCase {
 			'code=ABCD2345',
 			'www.example.test',
 			'visit example.test today',
+			'&#47;join&#47;?code=ABCD2345', // Entity-encoded slashes.
+			'&amp;#47;join&amp;#47;?code=ABCD2345', // Double-encoded.
+			'&sol;join&sol;?code&equals;ABCD2345', // Named entities.
+			'name＠example．test', // Fullwidth @ and full stop.
+			'ｃｏｄｅ＝ＡＢＣＤ２３４５', // Fullwidth letters, digits and equals sign.
+			'ＡＢＣＤ２３４５', // Fullwidth code.
 		);
 		foreach ( $names as $name ) {
 			$html = jlife_challenges_invite_ask_html( $name );
@@ -106,6 +112,8 @@ class Test_Invite_Share extends Jlife_Challenges_TestCase {
 			$this->assertStringNotContainsString( 'ABCD', $html, $name );
 			$this->assertStringNotContainsString( 'example.test', $html, $name );
 			$this->assertStringNotContainsString( '/join', $html, $name );
+			$this->assertStringNotContainsString( '&#47', $html, $name );
+			$this->assertStringNotContainsString( '&sol', $html, $name );
 		}
 		// Ordinary names, also in Vietnamese and with digits, keep their place in the note.
 		foreach ( array( 'Friends', 'Nhóm Gia Đình 2026', 'Group 7' ) as $name ) {

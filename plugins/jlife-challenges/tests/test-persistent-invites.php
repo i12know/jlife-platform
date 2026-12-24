@@ -435,7 +435,7 @@ class Test_Persistent_Invites extends Jlife_Challenges_TestCase {
 			}
 			// #443: a next step, not a dead end: a note to copy for the starter, holding only the group's name.
 			$this->assertMatchesRegularExpression( '#<button[^>]*data-copy="Could you send me the invitation link for our group &quot;Ours&quot;\? I would like to invite someone\."[^>]*hidden>Copy a message asking for the invitation</button>#', $page, $state );
-			$this->assertStringContainsString( 'invite.js?v=4', $page, $state );
+			$this->assertStringContainsString( 'invite.js?v=5', $page, $state );
 			$starter = jlife_challenges_group_body( jlife_challenges_group_view( $u, $r['id'] ) );
 			$this->assertStringContainsString( 'confirm=reset', $starter, $state );
 			$this->assertStringNotContainsString( 'Copy a message asking', $starter, $state );

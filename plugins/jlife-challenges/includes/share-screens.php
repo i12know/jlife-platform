@@ -344,7 +344,7 @@ function jlife_challenges_invite_reveal_html( $group_name, $code, $group_id = 0,
 		. '<p>' . ( $kept
 			? esc_html( $kept_text )
 			: esc_html__( 'This is the only time we show the invitation code. Send it only to people you want in your group. If you lose it, you can reset it from My Group: the old code then stops working.', 'jlife-challenges' ) ) . '</p></section>'
-		. '<script src="' . esc_url( $base . 'invite.js?v=4' ) . '"></script>'; // phpcs:ignore WordPress.WP.EnqueuedResources.NonEnqueuedScript -- standalone page without wp_footer.
+		. '<script src="' . esc_url( $base . 'invite.js?v=5' ) . '"></script>'; // phpcs:ignore WordPress.WP.EnqueuedResources.NonEnqueuedScript -- standalone page without wp_footer.
 }
 
 /**
@@ -455,7 +455,25 @@ function jlife_challenges_group_invite_html( $view ) {
  */
 function jlife_challenges_name_could_carry_invite( $name ) {
 	$name = (string) $name;
-	if ( 1 === preg_match( '#[/\\\\:=?@]|www\.|\w\.\w#iu', $name ) ) {
+	// esc_html() leaves an entity alone and a browser shows what it stands for, so a name
+	// holding one is judged after decoding (twice, for a double-encoded one), and never trusted raw.
+	if ( 1 === preg_match( '/&#?\w+;?/u', $name ) ) {
+		return true;
+	}
+	for ( $i = 0; $i < 3; $i++ ) {
+		$name = html_entity_decode( $name, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+	}
+	if ( class_exists( 'Normalizer' ) ) {
+		$name = (string) Normalizer::normalize( $name, Normalizer::FORM_KC ); // Fullwidth and look-alike forms become the plain ones.
+	}
+	// Without intl, fullwidth ASCII (U+FF01 to U+FF5E) is mapped by hand.
+	$name = (string) preg_replace_callback(
+		'/[\x{FF01}-\x{FF5E}]/u',
+		static fn( $m ) => chr( mb_ord( $m[0], 'UTF-8' ) - 0xFEE0 ),
+		$name
+	);
+	// Plain and fullwidth: / \ : = ? @ . (U+FF0F, U+FF3C, U+FF1A, U+FF1D, U+FF1F, U+FF20, U+FF0E, U+3002).
+	if ( 1 === preg_match( '#[/\\\\:=?@\x{FF0F}\x{FF3C}\x{FF1A}\x{FF1D}\x{FF1F}\x{FF20}\x{FF0E}\x{3002}]|www\.|\w\.\w#iu', $name ) ) {
 		return true;
 	}
 	return 1 === preg_match( '/[A-HJ-NP-Z2-9]{8}/i', (string) preg_replace( '/[\s\-_]+/u', '', $name ) );
@@ -484,7 +502,7 @@ function jlife_challenges_invite_ask_html( $group_name ) {
 	return '<p>' . esc_html__( 'You can send them this message:', 'jlife-challenges' ) . '</p><p class="jl-ask-note" id="jl-ask-note" style="word-break:break-word">' . esc_html( $note ) . '</p>'
 		. '<button type="button" class="jl-button" data-copy="' . esc_attr( $note ) . '" data-select="jl-ask-note" data-fail="' . esc_attr__( 'Copying did not work. The message is selected: copy it, then paste it in a message to the group starter or an organizer.', 'jlife-challenges' ) . '" data-done="' . esc_attr__( 'Copied. Paste it in a message to the group starter or an organizer.', 'jlife-challenges' ) . '" hidden>' . esc_html__( 'Copy a message asking for the invitation', 'jlife-challenges' ) . '</button>'
 		. '<p class="jl-saved" id="jl-copied" aria-live="polite"></p>'
-		. '<script src="' . esc_url( $base . 'invite.js?v=4' ) . '"></script>'; // phpcs:ignore WordPress.WP.EnqueuedResources.NonEnqueuedScript -- standalone page without wp_footer.
+		. '<script src="' . esc_url( $base . 'invite.js?v=5' ) . '"></script>'; // phpcs:ignore WordPress.WP.EnqueuedResources.NonEnqueuedScript -- standalone page without wp_footer.
 }
 
 /**
