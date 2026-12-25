@@ -1463,4 +1463,149 @@ class Test_Reminder_Sends extends Jlife_Challenges_TestCase {
 		$this->assertStringNotContainsString( 'Lu-ca viết', $two['text'], 'unreleased: nothing' );
 		$this->assertStringNotContainsString( "Bumble's gleaning", $two['html'] . $two['text'] );
 	}
+
+	/**
+	 * Preview of day 1 with one devotional built from the content and (optionally) a scripture version.
+	 *
+	 * @param string      $content Post content.
+	 * @param string|null $version Value of _jlife_dev_scripture_version, or null for none.
+	 * @param string      $lang    en or vi.
+	 * @return array subject/html/text.
+	 */
+	private function preview_with_version( $content, $version, $lang = 'en' ) {
+		foreach ( get_posts(
+			array(
+				'post_type'   => JLIFE_DEVOTIONAL_CPT,
+				'post_status' => 'any',
+				'numberposts' => -1,
+			)
+		) as $p ) {
+			wp_delete_post( $p->ID, true );
+		}
+		$id = $this->make_devotional( 'publish', $content, 'd001', $lang );
+		if ( null !== $version ) {
+			update_post_meta( $id, '_jlife_dev_scripture_version', $version );
+		}
+		return jlife_challenges_reminder_preview( $this->campaign_row(), 1, 'vi' === $lang ? 'vi' : 'en_US' );
+	}
+
+	/**
+	 * Quote allowlist: with the body gate on, an allowlisted version keeps marked quotations and ends the body with its notice, once.
+	 */
+	public function test_allowlisted_version_keeps_quotes_with_one_notice() {
+		add_filter( 'jlife_challenges_reminder_include_devotional_body', '__return_true' );
+		$notices = jlife_challenges_reminder_quote_notices();
+		$markup  = '<p>Authored sentence.</p><blockquote><p>QUOTE-X</p></blockquote><p>Closing sentence.</p>' . $this->marked_content( array( 'A question?' ) );
+		foreach ( array( 'NLT', 'NKJV', 'CSB' ) as $code ) {
+			foreach ( array( $code, ' ' . strtolower( $code ) . ' ' ) as $stored ) {
+				$out = $this->preview_with_version( $markup, $stored );
+				$this->assertStringContainsString( 'QUOTE-X', $out['html'], $stored );
+				$this->assertStringContainsString( 'QUOTE-X', $out['text'], $stored );
+				$this->assertSame( 1, substr_count( $out['html'], esc_html( $notices[ $code ] ) ), $code . ' html notice once' );
+				$this->assertSame( 1, substr_count( $out['text'], $notices[ $code ] ), $code . ' text notice once' );
+				$this->assertGreaterThan( strpos( $out['text'], 'Closing sentence.' ), strpos( $out['text'], $notices[ $code ] ), 'after the body' );
+				$this->assertLessThan( strpos( $out['text'], 'Reflection questions' ), strpos( $out['text'], $notices[ $code ] ) );
+				$this->assertStringContainsString( 'Write my reflection', $out['html'] );
+				$this->assertStringContainsString( "Bumble's gleaning", $out['text'] );
+			}
+		}
+		$this->assertStringStartsWith( 'Scripture quotations are taken from the Holy Bible, New Living Translation, copyright © 1996, 2004, 2015 by Tyndale House Foundation.', $notices['NLT'] );
+		$this->assertSame( 'Scripture taken from the New King James Version®. Copyright © 1982 by Thomas Nelson. Used by permission. All rights reserved.', $notices['NKJV'] );
+	}
+
+	/**
+	 * Quote allowlist (Vietnamese): KT1925 (public domain) keeps the quotation with a translated notice.
+	 */
+	public function test_kt1925_keeps_quotes_with_a_translated_notice() {
+		add_filter( 'jlife_challenges_reminder_include_devotional_body', '__return_true' );
+		$markup = '<p>Câu mở đầu.</p><blockquote><p>TRICH-X</p></blockquote><p>Câu kết.</p>';
+		$out    = $this->preview_with_version( $markup, 'KT1925', 'vi' );
+		$this->assertStringContainsString( 'TRICH-X', $out['text'] );
+		$this->assertSame( 1, substr_count( $out['text'], 'thuộc phạm vi công cộng. Văn bản: eBible.org.' ) );
+		$this->assertSame( 1, substr_count( $out['html'], 'thuộc phạm vi công cộng. Văn bản: eBible.org.' ) );
+		$this->assertStringNotContainsString( 'William Cadman translation', $out['text'], 'not the English wording' );
+		$en = $this->preview_with_version( '<p>Opening.</p><blockquote><p>QUOTE-X</p></blockquote>', 'kt1925' );
+		$this->assertStringContainsString( 'public domain. Text: eBible.org.', $en['text'] );
+	}
+
+	/**
+	 * Quote allowlist: an empty, unknown or look-alike version strips exactly as before, with no notice.
+	 */
+	public function test_other_versions_still_strip_quotes() {
+		add_filter( 'jlife_challenges_reminder_include_devotional_body', '__return_true' );
+		$markup = '<p>Authored sentence.</p><blockquote><p>QUOTE-X</p></blockquote><p>Closing sentence.</p>';
+		$base   = $this->preview_with_version( $markup, null );
+		$this->assertStringNotContainsString( 'QUOTE-X', $base['text'] );
+		foreach ( array( '', 'ESV', 'NIV', 'NLT2', 'NLT NKJV', 'nlt,csb', 'KJV' ) as $value ) {
+			$out = $this->preview_with_version( $markup, $value );
+			$this->assertStringNotContainsString( 'QUOTE-X', $out['html'] . $out['text'], $value );
+			$this->assertStringNotContainsString( 'Used by permission', $out['html'] . $out['text'], $value );
+			$this->assertSame( $base['html'], $out['html'], $value );
+			$this->assertSame( $base['text'], $out['text'], $value );
+		}
+	}
+
+	/**
+	 * Quote allowlist: a non-string version meta (array) is no version and raises no warning.
+	 */
+	public function test_non_string_version_meta_is_ignored() {
+		add_filter( 'jlife_challenges_reminder_include_devotional_body', '__return_true' );
+		$id = $this->make_devotional( 'publish', '<p>Authored.</p><blockquote><p>QUOTE-X</p></blockquote>' );
+		update_post_meta( $id, '_jlife_dev_scripture_version', array( 'NLT' ) );
+		$this->assertSame( '', jlife_challenges_reminder_quote_version( $id ) );
+		$out = jlife_challenges_reminder_preview( $this->campaign_row(), 1, 'en_US' );
+		$this->assertStringNotContainsString( 'QUOTE-X', $out['html'] . $out['text'] );
+		$this->assertStringContainsString( 'Authored.', $out['text'] );
+	}
+
+	/**
+	 * Quote allowlist: with the body gate off nothing changes, whatever the version meta says.
+	 */
+	public function test_gate_off_output_is_unchanged_by_the_version() {
+		$markup = '<p>Authored sentence.</p><blockquote><p>QUOTE-X</p></blockquote>' . $this->marked_content( array( 'A question?' ) );
+		$base   = $this->preview_with_version( $markup, null );
+		foreach ( array( 'NLT', 'NKJV', 'CSB', 'KT1925', 'ESV' ) as $code ) {
+			$out = $this->preview_with_version( $markup, $code );
+			$this->assertSame( $base['html'], $out['html'], $code );
+			$this->assertSame( $base['text'], $out['text'], $code );
+			$this->assertStringNotContainsString( 'QUOTE-X', $out['html'] . $out['text'] );
+			$this->assertStringNotContainsString( 'Authored sentence.', $out['html'] . $out['text'] );
+		}
+	}
+
+	/**
+	 * Quote allowlist: the notice counts in the whole-message budget, and the button, credit and notice survive trimming.
+	 */
+	public function test_notice_is_inside_the_budget() {
+		add_filter( 'jlife_challenges_reminder_include_devotional_body', '__return_true' );
+		$long = '<p>Opening.</p><blockquote><p>QUOTE-X</p><p>QUOTE-Y</p></blockquote>';
+		for ( $i = 1; $i <= 60; $i++ ) {
+			$long .= '<p>Paragraph ' . $i . ' ' . str_repeat( 'word ', 200 ) . '</p>';
+		}
+		$out    = $this->preview_with_version( $long . $this->marked_content( array( 'Final question?' ) ), 'NLT' );
+		$notice = jlife_challenges_reminder_quote_notices()['NLT'];
+		$this->assertLessThanOrEqual( JLIFE_CHALLENGES_REMINDER_DEVOTIONAL_MAX_HTML, strlen( $out['html'] ) );
+		$this->assertLessThanOrEqual( JLIFE_CHALLENGES_REMINDER_DEVOTIONAL_MAX_TEXT, strlen( $out['text'] ) );
+		$this->assertSame( 1, substr_count( $out['text'], $notice ) );
+		$this->assertStringContainsString( 'Read the rest on the site.', $out['text'] );
+		$this->assertStringContainsString( 'QUOTE-Y', $out['text'], 'a quotation is one block' );
+		$this->assertSame( substr_count( $out['html'], '<blockquote' ), substr_count( $out['html'], '</blockquote>' ), 'balanced' );
+		$this->assertStringContainsString( 'Write my reflection', $out['html'] );
+		$this->assertStringContainsString( 'Bumble&#039;s gleaning', $out['html'] );
+		// A tight budget: the parts shed body first and never exceed it.
+		$devotional = jlife_challenges_reminder_devotional( $this->campaign_row(), 1, 'en' );
+		$this->assertSame( 'NLT', array_search( $devotional['notice'], array( 'NLT' => $notice ), true ) );
+		$parts = jlife_challenges_reminder_devotional_parts(
+			$devotional,
+			home_url( '/today/' ),
+			array(
+				'html' => 2500,
+				'text' => 1800,
+			)
+		);
+		$this->assertLessThanOrEqual( 2500, strlen( $parts['html'] ) );
+		$this->assertLessThanOrEqual( 1800, strlen( $parts['text'] ) );
+		$this->assertLessThanOrEqual( 1, substr_count( $parts['text'], $notice ) );
+		$this->assertStringContainsString( 'Write my reflection', $parts['html'] );
+	}
 }

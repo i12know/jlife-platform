@@ -39,6 +39,17 @@ Rule of the repo: **do not publish or commit third-party copyrighted expression 
 - **Bible text remains a separate question:** link to licensed online Bible pages, or secure permission/a suitable license before rendering copyrighted Bible translation verses inside J-Life. Do not infer a Bible-text license from use of reading references.
 - **Status:** this is a documented, scope-limited project decision for the data in PR #50. It is **not** a declaration that all possible arrangements are unprotected or that all future content is licensed. No content-rights hold on the Nov 20 proof-of-concept or the existing reference-only schedule. Data/parser testing, hosting and security approvals remain their own milestones.
 
+## 1c. Scripture quotation tally (references only)
+
+Publishers cap quoted verses per work (500 verses for NLT and NKJV, 1,000 for CSB; see [bible-quotation-permissions.md](bible-quotation-permissions.md)). J-Life treats **500 verses as the aggregate project cap across all quoted versions**, so the strictest rule holds whichever version is used, and never splits content to stay under it. This table lists **references only, never Scripture text**. Add a row whenever a quotation goes into an email, page or document, and total the verses.
+
+| Reference | Verses | Version | Where used | Notice carried |
+|---|---|---|---|---|
+| Matthew 4:4 | 1 | NLT | d010 EN reminder devotional (#444) | NLT notice |
+| Matthew 4:4 | 1 | KT1925 | d010 VI reminder devotional (#444) | KT1925 credit |
+
+**Totals:** NLT 1 verse (counts toward the 500-verse aggregate cap); KT1925 1 verse (listed; public domain, no publisher cap). Per the HP step-1 audit plan, the d010 EN quotation is to be replaced with the NLT wording of Matthew 4:4 and the d010 VI one aligned to KT1925 before the gate goes on.
+
 ## 1b. Software license boundary and embedded content (#278, 2026-11-28)
 
 The first-party **software** is GPL-2.0-or-later ([LICENSE](../LICENSE)). That license **does not** grant rights over devotionals, curriculum, Scripture text, translations of ministry content, reading-plan editorial content, illustrations, logos, photography or participant submissions. Public-domain material stays public domain, and third-party material keeps its own terms. Attribution is distinct from ownership and permission, and publishing or deploying a work here does not transfer copyright.

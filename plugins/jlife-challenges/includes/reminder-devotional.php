@@ -69,6 +69,41 @@ function jlife_challenges_reminder_devotional_credit() {
 }
 
 /**
+ * Versions whose marked Scripture quotations may stay in the email body, with the notice each
+ * one requires (docs/bible-quotation-permissions.md). Keys are the short codes of the
+ * Scripture registry (plugins/jlife-scripture/data/bible-versions.json). The three
+ * publisher notices are verbatim and deliberately not translated; the KT1925 line is our own
+ * wording for a public-domain text and is translatable. Any other version, or none, keeps
+ * the exclusion.
+ *
+ * @return array<string,string> Short code => notice.
+ */
+function jlife_challenges_reminder_quote_notices() {
+	return array(
+		'NLT'    => 'Scripture quotations are taken from the Holy Bible, New Living Translation, copyright © 1996, 2004, 2015 by Tyndale House Foundation. Used by permission of Tyndale House Publishers, Inc., Carol Stream, Illinois 60188. All rights reserved.',
+		'NKJV'   => 'Scripture taken from the New King James Version®. Copyright © 1982 by Thomas Nelson. Used by permission. All rights reserved.',
+		'CSB'    => 'Scripture quotations marked CSB have been taken from the Christian Standard Bible, Copyright © 2017 by Holman Bible Publishers. Used by permission. Christian Standard Bible and CSB are federally registered trademarks of Holman Bible Publishers.',
+		'KT1925' => __( 'Scripture quotations are from the William Cadman translation (New Testament 1923, Old Testament 1925), public domain. Text: eBible.org.', 'jlife-challenges' ),
+	);
+}
+
+/**
+ * The allowlisted version code of a devotional (post meta _jlife_dev_scripture_version,
+ * compared trimmed and case-insensitively), or '' when it is empty or not on the list.
+ *
+ * @param int $post_id Devotional post id.
+ * @return string
+ */
+function jlife_challenges_reminder_quote_version( $post_id ) {
+	$meta = get_post_meta( (int) $post_id, '_jlife_dev_scripture_version', true );
+	if ( ! is_string( $meta ) ) { // An array or object value is never a version.
+		return '';
+	}
+	$version = strtoupper( trim( $meta ) );
+	return array_key_exists( $version, jlife_challenges_reminder_quote_notices() ) ? $version : '';
+}
+
+/**
  * Remove quoted Scripture from saved devotional content (owner decision on #450): quote
  * blocks, verse blocks and any element marked as a quote or as Scripture. Only the
  * author's own text and questions may go into email; Scripture goes by reference and link
@@ -201,7 +236,7 @@ function jlife_challenges_reminder_devotional_questions( $post, $saved ) {
  * @param array  $campaign Campaign row.
  * @param int    $index    Day index.
  * @param string $lang     en or vi.
- * @return array|null { title: string, blocks: string[] (escaped HTML paragraphs and lists, with inline styles; empty unless the body gate is on), texts: string[] (the same, as plain text), questions: string[], truncated: bool }, or null when there is nothing to show.
+ * @return array|null { notice: string (the allowlisted version's required notice, empty otherwise), title: string, blocks: string[] (escaped HTML paragraphs and lists, with inline styles; empty unless the body gate is on), texts: string[] (the same, as plain text), questions: string[], truncated: bool }, or null when there is nothing to show.
  */
 function jlife_challenges_reminder_devotional( $campaign, $index, $lang ) {
 	$post = jlife_challenges_devotional_for_day( $campaign, jlife_challenges_day_key( (int) $index ), 'vi' === $lang ? 'vi' : 'en' );
@@ -210,9 +245,15 @@ function jlife_challenges_reminder_devotional( $campaign, $index, $lang ) {
 		return null;
 	}
 	// Script and style elements go with their contents (wp_kses alone would keep the text).
-	$saved     = jlife_challenges_reminder_without_quotes( (string) preg_replace( '/<(script|style)\b.*?<\/\1\s*>/is', '', (string) $post->post_content ) );
+	$raw       = (string) preg_replace( '/<(script|style)\b.*?<\/\1\s*>/is', '', (string) $post->post_content );
+	$saved     = jlife_challenges_reminder_without_quotes( $raw );
 	$html      = jlife_challenges_static_devotional_html( $saved );
 	$questions = jlife_challenges_reminder_devotional_questions( $post, $html );
+	// Marked quotations stay in the body only for an allowlisted version, with its notice; the questions never use them.
+	$version = jlife_challenges_reminder_devotional_body_allowed() ? jlife_challenges_reminder_quote_version( $post->ID ) : '';
+	if ( '' !== $version ) {
+		$html = jlife_challenges_static_devotional_html( $raw );
+	}
 
 	$blocks    = array();
 	$texts     = array();
@@ -223,13 +264,30 @@ function jlife_challenges_reminder_devotional( $campaign, $index, $lang ) {
 		// Headings become bold lines; every tag loses its attributes.
 		$html = (string) preg_replace( '/<h[1-6]\b[^>]*>(.*?)<\/h[1-6]>/is', '<p><strong>$1</strong></p>', $html );
 		$tags = array_fill_keys( array( 'p', 'ul', 'ol', 'li', 'blockquote', 'br', 'em', 'strong', 'b', 'i' ), array() );
+		if ( '' !== $version ) {
+			$tags += array_fill_keys( array( 'q', 'cite' ), array() );
+		}
 		$html = trim( wp_kses( $html, $tags ) );
 		$room = JLIFE_CHALLENGES_REMINDER_DEVOTIONAL_MAX_CHARS;
 		foreach ( $questions as $question ) {
 			$room -= mb_strlen( $question );
 		}
 		$used = 0;
-		foreach ( (array) preg_split( '/(?<=<\/p>|<\/ul>|<\/ol>|<\/blockquote>)/i', $html, -1, PREG_SPLIT_NO_EMPTY ) as $part ) {
+		// A quotation (blockquote) stays one block with all its paragraphs; the rest splits after each closing tag.
+		$parts = array();
+		if ( '' !== $version ) {
+			preg_match_all( '/<blockquote\b[^>]*>.*?<\/blockquote>|.+?(?:<\/p>|<\/ul>|<\/ol>|$)/is', $html, $found );
+			$parts = array_filter(
+				$found[0],
+				static function ( $piece ) {
+					return '' !== $piece;
+				}
+			);
+		} else {
+			$parts = (array) preg_split( '/(?<=<\/p>|<\/ul>|<\/ol>|<\/blockquote>)/i', $html, -1, PREG_SPLIT_NO_EMPTY );
+		}
+		foreach ( $parts as $part ) {
+			$part = force_balance_tags( $part ); // Runs on every gate-on body, allowlisted or not; for plain paragraphs and lists it changes nothing.
 			$text = jlife_challenges_reminder_html_to_text( $part );
 			if ( '' === $text ) {
 				continue;
@@ -258,6 +316,7 @@ function jlife_challenges_reminder_devotional( $campaign, $index, $lang ) {
 		'texts'     => $texts,
 		'questions' => $questions,
 		'truncated' => $truncated,
+		'notice'    => $blocks && '' !== $version ? (string) ( jlife_challenges_reminder_quote_notices()[ $version ] ?? '' ) : '',
 	);
 }
 
@@ -313,12 +372,17 @@ function jlife_challenges_reminder_devotional_parts( $devotional, $today_url, $b
 	$texts    = $devotional['texts'];
 	$cut      = (bool) $devotional['truncated'];
 	$asks     = $devotional['questions'];
+	$notice   = (string) ( $devotional['notice'] ?? '' );
 	do {
 		$html = '';
 		$text = '';
 		if ( $blocks ) {
 			$html .= '<h3 style="margin:20px 0 8px;font-size:18px">' . esc_html( $devotional['title'] ) . '</h3>' . implode( '', $blocks );
 			$text .= "\n" . $devotional['title'] . "\n\n" . implode( "\n\n", $texts ) . "\n";
+			if ( '' !== $notice ) { // Once, at the end of the body.
+				$html .= '<p style="margin:0 0 12px;font-size:13px;color:#555">' . esc_html( $notice ) . '</p>';
+				$text .= "\n" . $notice . "\n";
+			}
 		}
 		if ( $cut ) {
 			$html .= '<p style="margin:0 0 12px"><em>' . esc_html( $more ) . '</em></p>';
