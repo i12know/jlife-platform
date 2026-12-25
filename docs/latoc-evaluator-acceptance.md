@@ -30,8 +30,9 @@ place where you had to guess.
 | 13 | If you have your own API.Bible key: save, test, replace and remove it. | The key is never shown again after saving. |
 | 14 | Run `backup`. Find where the secrets are. | You can say who could read this backup and where you would keep it. |
 | 15 | `restore` it into a second, empty installation. | The data is there. Old invitations don't work and the provider key must be entered again, as the guide says. |
-| 16 | If you were given two versions: upgrade from the older to the newer. | Data, invitations and the key id are unchanged. |
-| 17 | Remove the test site. | You know everything that has to be deleted, including backups. |
+| 16 | Delete the first site and its database, then `recover` it from the backup as the guide describes. | The key id is the same, an earlier invitation still works, and you had to sign in again. |
+| 17 | If you were given two versions: upgrade from the older to the newer. | Data, invitations and the key id are unchanged. |
+| 18 | Remove the test site. | You know everything that has to be deleted, including backups. |
 
 At the end, answer in a sentence or two each:
 

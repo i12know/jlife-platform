@@ -185,6 +185,16 @@ Run web permission/REST and participant/photo acceptance on the restored target
 before switching any access route. A filesystem identity change may need narrow
 operator permission repair before verification can succeed.
 
+`recover` is the explicit same-installation mode (#341), for a lost server or
+lost files. It has the same empty-target, pin, archive, database and blocked-mail
+checks as `restore`, and also requires `--expect-installation` and `--expect-url`
+to match the configuration and the backup. It installs the backup's salts and
+invitation key, checks the key against the backup's receipt, and ends all
+WordPress sign-ins. The receipt records `same_installation: true`. Saved provider
+keys survive only under the same database name, which they are sealed to. State
+from after the backup (revocations, deletions, withdrawals) must be repeated by
+the operator. Nothing can detect a second running copy elsewhere.
+
 Reset means provisioning another fresh generation and retaining the previous
 one; no db-reset, deletion or volume pruning command is provided. Implicit
 upgrades are refused: `install`/`verify` never replace a different build.

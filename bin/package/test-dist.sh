@@ -374,6 +374,38 @@ code="$(rwp eval 'echo jlife_challenges_hash_invite( "CI-SYNTHETIC-CODE" );')"
 [ "$code" != "$(wp_cli eval 'echo jlife_challenges_hash_invite( "CI-SYNTHETIC-CODE" );')" ] || fail "invitations made before a restore were expected to stop working; update the operator guide"
 [ "$D2" = "$(data)" ] && [ "$KEY_ID" = "$(key_id)" ] || fail "restore changed the first installation"
 pass "restored into a second installation with its own keys; as the guide says, provider keys and invitations must be made again"
+# --- 11. The first server is lost: recover the same installation on empty storage --
+kill "$SERVER2_PID" 2>/dev/null || true; T="$W/third"; mkdir -p "$T"/{root,state,photos,backups,private}; chmod 755 "$T/root"
+jq '.mode="blocked"' "$W/private/mail.json" > "$T/private/mail.json"
+# As an operator would: the configuration saved in the backup, with only the new places changed.
+jq --arg r "$T" --arg probe "http://127.0.0.1:$((PORT + 6))" '.probe_origin=$probe | .root=$r+"/root" | .state=$r+"/state"
+  | .photos=$r+"/photos" | .backups=$r+"/backups" | .mail_file=$r+"/private/mail.json"' "$W/backups/for-restore/configuration.json" > "$T/private/installation.json"
+chmod 600 "$T/private/"*.json
+"$PHP" -S "127.0.0.1:$((PORT + 6))" -t "$T/root" "$W/router.php" >"$T/server.log" 2>&1 &
+SERVER2_PID=$!
+twp() { "$PHP" "$W/cli/wp-cli.phar" --path="$T/root" --url="$(jq -r .url "$CFG")" "$@"; }
+ID="$(jq -r .installation_id "$CFG")"; URL="$(jq -r .url "$CFG")"
+rec() { installer recover --config="$1" --source="$W/backups/for-restore" --sha256="$sha" "${@:2}"; }
+no_rec() { local label="$1" want="$2"; shift 2; if rec "$@" >"$W/out.txt" 2>&1; then fail "accepted: $label"; fi; grep -qF "$want" "$W/out.txt" || { cat "$W/out.txt"; fail "$label: wrong reason"; }; [ -z "$(ls -A "$T/state")" ] || fail "$label: something was written"; }
+SESSIONS='$t = WP_Session_Tokens::get_instance( 1 ); echo count( $t->get_all() );'
+FACTS='echo jlife_challenges_hash_invite( "CI-SYNTHETIC-CODE" ), " ", jlife_scripture_credential_saved( "apibible" )["state"], " ", hash( "sha256", jlife_scripture_credential( "apibible" ) ), " ", count_users()["total_users"], " ", wp_count_posts( "jlife_reading_day" )->publish;'
+[ "$(wp_cli eval "$SESSIONS")" -gt 0 ] || fail "the test needs an open sign-in"
+facts="$(wp_cli eval "$FACTS")"; [[ "$facts" == *" ok "* ]] || fail "the test needs a saved provider key"
+no_rec "recovery over a live installation" "must be fresh and empty" "$CFG" --expect-installation="$ID" --expect-url="$URL"
+jq '.installation_id+="-other"' "$T/private/installation.json" > "$T/private/other.json"; chmod 600 "$T/private/other.json"
+# Lost for real: the database is gone too. Same name, new and empty.
+root_sql -e "DROP DATABASE $DB; CREATE DATABASE $DB"
+no_rec "recovery that names no installation" "Name the installation to recover" "$T/private/installation.json"
+no_rec "recovery under another installation ID" "belongs to another installation" "$T/private/other.json" --expect-installation="$ID-other" --expect-url="$URL"
+if installer restore --config="$T/private/installation.json" --source="$W/backups/for-restore" --sha256="$sha" >"$W/out.txt" 2>&1; then fail "plain restore accepted the same installation ID"; fi
+rec "$T/private/installation.json" --expect-installation="$ID" --expect-url="$URL" | tee "$W/out.txt"
+! grep -qF "$(jq -r .key "$W/state/invite-key.json")" "$W/out.txt" "$T/state/installation.json" || fail "recovery showed the invitation key"
+jq -e --arg id "${KEY_ID#ready }" '.status=="complete" and .restore.same_installation and .restore.independent_salts==false and .invite_key=={status:"ready",key_id:$id}' "$T/state/installation.json" >/dev/null || fail "recovery receipt"
+cmp -s "$W/state/salts.json" "$T/state/salts.json" && cmp -s "$W/state/invite-key.json" "$T/state/invite-key.json" || fail "recovery did not keep the matched keys"
+[ "$(twp eval "$FACTS")" = "$facts" ] || fail "invitations, provider key or data do not survive recovery"
+[ "$(twp eval "$SESSIONS")" = 0 ] || fail "old sign-ins survive recovery"
+installer verify --config="$T/private/installation.json"
+pass "recovered the same installation on empty storage: invitations and provider keys work, old sign-ins ended; other targets refused"
 [ "$DECOYS_BEFORE" = "$(decoys)" ] || fail "a protected or unrelated target changed"
 pass "protected and unrelated targets untouched"
 echo "$PASSES distribution checks passed."

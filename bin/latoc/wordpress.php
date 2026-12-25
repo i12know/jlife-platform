@@ -14,6 +14,10 @@ if ( 'bind' === $task ) {
 	add_option( 'latoc_installation_id', $cfg['installation_id'], '', false );
 } elseif ( 'restore-bind' === $task ) {
 	update_option( 'latoc_installation_id', $cfg['installation_id'], false );
+} elseif ( 'recover-bind' === $task ) {
+	if ( get_option( 'latoc_installation_id' ) !== $cfg['installation_id'] ) { WP_CLI::error( 'The recovered database belongs to another installation.' ); }
+	// The salts are unchanged, so sign-ins from before the loss would still be valid.
+	WP_Session_Tokens::destroy_all_for_all_users();
 } elseif ( 'content' === $task ) {
 	$profile = json_decode( file_get_contents( $cfg['bundle'] . '/profile.json' ), true, 512, JSON_THROW_ON_ERROR );
 	WP_CLI::runcommand( 'rewrite structure /%postname%/', array( 'exit_error' => true ) );
