@@ -21,6 +21,7 @@ This repository is starting as a planning and prototype space. The first source 
 - [latoc Staging Runbook](docs/staging-latoc.md) — deploy, admin login, backups, restore and rollback for the staging site
 - [Browser QA Work Records](docs/browser-qa.md) — location and handling of local reports, handoffs and screenshots outside the Git checkout
 - [Invitation key runbook](docs/invite-key.md) — `JLIFE_INVITE_KEY` for shareable group invite codes (#330): provisioning, backup apart from DB dumps, loss, restore, rotation
+- [LATOC operator guide](docs/latoc-operator-guide.md) — installing and maintaining LATOC from the portable ZIP (#331); ships in the ZIP with the [evaluator acceptance script](docs/latoc-evaluator-acceptance.md)
 - [Portable LATOC installer](docs/portable-latoc-installer.md) — bounded fresh Multisite profile, private configuration, recovery, matched scratch restore and the explicit guarded upgrade
 - [Deploy LATOC QA runbook](docs/latoc-qa-deploy.md) — manual QA deployment of an exact reviewed `latoc-ux`/`main` commit, recovery handoff, `latoc-ux` → `main` promotion
 - [Integration Boundaries](docs/integration-boundaries.md) — data ownership and sync rules across ChMeetings, Disciple.Tools, and the study surface

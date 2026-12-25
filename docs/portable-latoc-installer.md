@@ -143,6 +143,13 @@ manual repair, never automatic table deletion. An interrupted restore is also
 retained; retry into a new empty destination. This is recovery without a
 destructive reset, not a promise to repair arbitrary corrupt databases.
 
+Each installation also gets its own random invitation key in
+`state/invite-key.json` (#341). `verify` refuses a missing or damaged key and
+never replaces it; an installation made before this gets one from its next
+`upgrade`. See [invite-key.md](invite-key.md). Keep `wp-cli.phar` in a folder of
+its own: preflight refuses one that contains the document root, because
+WordPress would then guess a wrong first address.
+
 ## Matched backup, scratch restore and reset
 
 ```sh
@@ -163,9 +170,11 @@ secrets. They are same-account recovery artifacts, not off-site disaster recover
 Scratch config must name an independent empty DB/root/private paths, new ID and
 new credentials; the table prefix and package must match the source. Restore
 checks a pinned backup manifest, safe archive members and every extracted file
-hash, imports only into an empty DB, verifies raw SQL identity, then explicitly
+hash, imports only into an empty DB, verifies SQL identity (apart from the
+redundant character set MySQL 8 adds to column definitions), then explicitly
 rebinds routing/URLs and ownership for the new target. It generates independent
-salts and retains restored old private state under `recovery-source` for review;
+salts and its own invitation key (so existing invitations and saved provider keys
+stop working) and retains restored old private state under `recovery-source` for review;
 it does not activate the source mail policy or copy the source DB credentials
 into the new config. Mail remains the target's independently configured policy.
 Restore requires delivery blocked (or local `.test` capture). It retains the
