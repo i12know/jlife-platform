@@ -174,7 +174,9 @@ hash, imports only into an empty DB, verifies SQL identity (apart from the
 redundant character set MySQL 8 adds to column definitions), then explicitly
 rebinds routing/URLs and ownership for the new target. It generates independent
 salts and its own invitation key (so existing invitations and saved provider keys
-stop working) and retains restored old private state under `recovery-source` for review;
+stop working). The source's private state (salts, invitation key, captured mail)
+is checked by its checksum but never unpacked into the target; only the restored
+code and photos are kept under `recovery-source` for review;
 it does not activate the source mail policy or copy the source DB credentials
 into the new config. Mail remains the target's independently configured policy.
 Restore requires delivery blocked (or local `.test` capture). It retains the

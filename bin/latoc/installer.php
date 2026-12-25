@@ -343,7 +343,8 @@ function restore(array $c, string $source, string $sha): void {
     require_ok(!in_array(read_json($c['mail_file'])['mode'] ?? '',['smtp','delegated'],true),'Real delivery must remain blocked during restore.');
     require_ok($m['receipt']['installation_id']!==$c['installation_id'],'Scratch/recovery generation needs a new installation ID and independent target.');
     $j=prepare($c); $j['status']='restoring'; atomic_json($c['state'].'/installation.json',$j); $work=$c['state'].'/recovery-source';mkdir($work,0700);
-    extract_archive($source.'/wordpress.tar.gz',$work.'/wordpress',$m['wordpress_files']);extract_archive($source.'/photos.tar.gz',$work.'/photos',$m['photo_files']);extract_archive($source.'/state.tar.gz',$work.'/state',$m['state_files']);
+    extract_archive($source.'/wordpress.tar.gz',$work.'/wordpress',$m['wordpress_files']);extract_archive($source.'/photos.tar.gz',$work.'/photos',$m['photo_files']);
+    // Never extract state.tar.gz here: it holds the source's salts and invitation key, and this target has its own. Its checksum was verified above.
     foreach($m['wordpress_files'] as $name=>$hash) { if(!in_array($name,['wp-config.php','.latoc-owner.json','.htaccess'],true)) { put_known($c['root'].'/'.$name,file_get_contents($work.'/wordpress/'.$name)); } }
     put_known($c['root'].'/wp-config.php',configuration_php($c),0600);
     install_rewrites($c);

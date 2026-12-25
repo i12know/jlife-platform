@@ -374,6 +374,19 @@ code="$(rwp eval 'echo jlife_challenges_hash_invite( "CI-SYNTHETIC-CODE" );')"
 [ "$code" != "$(wp_cli eval 'echo jlife_challenges_hash_invite( "CI-SYNTHETIC-CODE" );')" ] || fail "invitations made before a restore were expected to stop working; update the operator guide"
 [ "$D2" = "$(data)" ] && [ "$KEY_ID" = "$(key_id)" ] || fail "restore changed the first installation"
 pass "restored into a second installation with its own keys; as the guide says, provider keys and invitations must be made again"
+# The source's secrets must be nowhere in the target's private state or in a later backup of it (#341).
+# Values go to a private pattern file and are never printed.
+{ jq -r '.[]' "$W/state/salts.json"; jq -r .key "$W/state/invite-key.json"; } > "$R/patterns"
+chmod 600 "$R/patterns"; [ "$(wc -l < "$R/patterns")" = 9 ] && ! grep -qx '' "$R/patterns" || fail "secret patterns"
+holds_secret() { grep -rqFf "$R/patterns" "$1"; }
+unpack() { mkdir "$2" && for a in wordpress photos state; do mkdir "$2/$a" && tar -xzf "$1/$a.tar.gz" -C "$2/$a"; done && cp "$1"/*.json "$1"/*.sql "$2/"; }
+unpack "$W/backups/for-restore" "$R/control"
+while IFS= read -r p; do grep -rqF -e "$p" "$R/control/state" || fail "the search does not find the source's own secrets"; done < "$R/patterns"
+installer backup --config="$R/private/installation.json" --name=after-restore >/dev/null
+unpack "$R/backups/after-restore" "$R/check"
+for where in "$R/state" "$R/root" "$R/photos" "$R/check"; do ! holds_secret "$where" || fail "source keys or salts retained in ${where#"$R"/}"; done
+! grep -rqF "$(jq -r .database.password "$CFG")" "$R/state" "$R/check/state" || fail "source database password retained in the restored state"
+pass "a restored installation and its next backup hold none of the source's keys, salts or database password"
 [ "$DECOYS_BEFORE" = "$(decoys)" ] || fail "a protected or unrelated target changed"
 pass "protected and unrelated targets untouched"
 echo "$PASSES distribution checks passed."
