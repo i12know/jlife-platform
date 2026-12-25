@@ -5,7 +5,9 @@
  * A profile seed script, run once by the installer's content phase through
  * `wp eval-file`. Imports the shipped public-domain Kinh Thánh 1925 text and
  * turns the on-page Scripture reader on, so Bible Gateway pages are linked,
- * never framed. No API keys are set: versions that need one fall back to a link.
+ * never framed. English opens as King James Version links on Bible Gateway, on
+ * this kind of installation only. No API keys are set: versions that need one are
+ * offered once the operator saves a key of their own.
  *
  * @package jlife-platform
  */
@@ -25,4 +27,8 @@ if ( is_wp_error( $result ) ) {
 	WP_CLI::error( $result->get_error_message() );
 }
 update_option( 'jlife_scripture_native_reader', '1' );
-WP_CLI::log( 'Kinh Thánh 1925 ' . $result['status'] . '; on-page reader on.' );
+update_option( 'jlife_scripture_english_default', 'kjv' );
+if ( 'kjv' !== ( jlife_scripture_default_version( 'en' )['key'] ?? '' ) ) {
+	WP_CLI::error( 'The English default did not become King James Version links.' );
+}
+WP_CLI::log( 'Kinh Thánh 1925 ' . $result['status'] . '; on-page reader on; English opens KJV links.' );

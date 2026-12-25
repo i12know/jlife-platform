@@ -82,6 +82,42 @@ function jlife_scripture_version_problems( $v ) {
 }
 
 /**
+ * The registry for a site that reads English in one of the file's
+ * `optional_versions` (#331). The portable installation's content profile sets
+ * the option `jlife_scripture_english_default` to "kjv": KJV, a Bible Gateway
+ * link, becomes the English default and the English fallback, and versions that
+ * need an API.Bible key are offered only while this site has one, so nobody
+ * meets a version that cannot load. Without the option (every other site) the
+ * registry is returned exactly as it is.
+ *
+ * @param array $doc Decoded registry file.
+ * @return array
+ */
+function jlife_scripture_with_english_default( $doc ) {
+	$key = (string) get_option( 'jlife_scripture_english_default', '' );
+	$add = null;
+	foreach ( '' === $key ? array() : (array) ( $doc['optional_versions'] ?? array() ) as $v ) {
+		if ( $key === ( $v['key'] ?? '' ) && 'en' === ( $v['language'] ?? '' ) && 'link' === ( $v['source'] ?? '' ) ) {
+			$add = $v;
+		}
+	}
+	if ( null === $add ) {
+		return $doc;
+	}
+	$has_key = '' !== jlife_scripture_credential_effective( 'apibible' );
+	foreach ( $doc['versions'] as $i => $v ) {
+		$doc['versions'][ $i ]['default_for'] = array_values( array_diff( (array) ( $v['default_for'] ?? array() ), array( 'en' ) ) );
+		if ( 'apibible' === ( $v['source'] ?? '' ) && ! $has_key ) {
+			$doc['versions'][ $i ]['enabled'] = false;
+		}
+	}
+	$add['default_for']                 = array( 'en' );
+	$doc['versions'][]                  = $add;
+	$doc['languages']['en']['fallback'] = $key;
+	return $doc;
+}
+
+/**
  * The validated registry: languages, and versions keyed by `key`. Invalid
  * versions are left out (so they can never render). Filterable for tests and
  * for a site that needs a different allowlist without a code change.
@@ -89,7 +125,7 @@ function jlife_scripture_version_problems( $v ) {
  * @return array{languages: array<string, array>, versions: array<string, array>}
  */
 function jlife_scripture_registry() {
-	$doc = apply_filters( 'jlife_scripture_registry', jlife_scripture_registry_file() );
+	$doc = apply_filters( 'jlife_scripture_registry', jlife_scripture_with_english_default( jlife_scripture_registry_file() ) );
 	$doc = is_array( $doc ) ? $doc : array();
 	$out = array(
 		'languages' => array(),
