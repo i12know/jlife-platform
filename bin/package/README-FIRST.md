@@ -6,8 +6,8 @@ content is not cleared for sharing: do not install it outside a disposable test,
 and do not share it.
 
 This installs one fresh, dedicated WordPress site. It does not convert, adopt or
-upgrade an existing site. The step-by-step operator guide is not part of this
-build yet.
+upgrade an existing site. **Follow `OPERATOR-GUIDE.md`**; read its list of what
+this version does not do before you put real people on the site.
 
 ## Check what you received
 
@@ -21,6 +21,9 @@ build yet.
   then `install`, `verify` and `backup --name=NAME` the same way.
 - `templates/` private configuration and mail policy examples. Copy them outside
   this folder and outside the web root, set mode 0600 and replace every value.
+- `OPERATOR-GUIDE.md` installing, keys, email, Bibles, backups, upgrades.
+- `EVALUATOR-ACCEPTANCE.md` a step-by-step trial for an independent evaluator.
+- `CONTENT-NOTICE.md` what you may and may not reuse.
 - `bundle/` the pinned plugins, content profile and manifest. Set `bundle` to
   this folder's absolute path and `manifest_sha256` to
   `bundle_manifest_sha256` from `RELEASE.json`.
@@ -37,6 +40,6 @@ build yet.
 ## Licensing
 
 First-party software is GPL-2.0-or-later (`LICENSE`); see
-`THIRD_PARTY_NOTICES.md`. The software license does not cover ministry content,
+`THIRD_PARTY_NOTICES.md`, and `CONTENT-NOTICE.md` for everything else. The software license does not cover ministry content,
 Scripture, reading-plan editorial content, logos or images in this package.
 Devotionals and licensed Bible text are not included.

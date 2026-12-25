@@ -3,7 +3,7 @@
 #   latoc-scan.sh STAGE_DIRECTORY
 # Fails on any path outside the allowlist, any secret-shaped string and any
 # email address outside the reserved .test domain. Software notices and the
-# SHA256-pinned third-party Polylang ZIP are not content-scanned.
+# SHA256-pinned third-party Polylang and FluentSMTP ZIPs are not content-scanned.
 # Needs bash, grep, find and unzip.
 set -euo pipefail
 export LC_ALL=C
@@ -16,11 +16,12 @@ violation() { echo "VIOLATION: $*" >&2; BAD=1; }
 
 PLUGINS='jlife-(studies|huddles|challenges|auth|scripture)'
 ALLOWED=(
-  'README-FIRST\.md|RELEASE\.json|SHA256SUMS|LICENSE|THIRD_PARTY_NOTICES\.md'
+  '(README-FIRST|OPERATOR-GUIDE|EVALUATOR-ACCEPTANCE|CONTENT-NOTICE)\.md|RELEASE\.json|SHA256SUMS|LICENSE|THIRD_PARTY_NOTICES\.md'
   'tools/(installer|assemble|wordpress|runtime)\.php'
   'templates/(config|mail)\.example\.json'
   "bundle/$PLUGINS\\.zip"
   'bundle/polylang\.3\.9\.2\.zip'
+  'bundle/fluent-smtp\.2\.5\.0\.zip'
   'bundle/latoc-(landing|landing-content|eval-defaults)\.php'
   'bundle/2026-12-20_life-and-teachings-of-jesus_primary\.json'
   'bundle/2026-12-20_harmony-parallel_supplemental\.json'

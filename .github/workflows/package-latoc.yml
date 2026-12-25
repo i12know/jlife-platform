@@ -39,6 +39,8 @@ on:
       - plugins/jlife-scripture/**
       - LICENSE
       - THIRD_PARTY_NOTICES.md
+      - docs/latoc-operator-guide.md
+      - docs/latoc-evaluator-acceptance.md
 
 permissions:
   contents: read

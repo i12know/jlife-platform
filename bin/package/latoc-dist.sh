@@ -63,6 +63,7 @@ else
   jq -e '.approved_for_this_deployment==true and .public_redistribution_approved==true' "$PROFILE" >/dev/null \
     || die "The content profile is not approved for public redistribution (#331). Only an --unapproved-test build is possible; never share one."
   ! jq -r .rights_review "$PROFILE" | grep -qE 'PENDING|OWNER TO CONFIRM' || die "Profile is marked approved but rights_review still holds a placeholder."
+  ! grep -q 'OWNER TO CONFIRM' "$HERE/CONTENT-NOTICE.md" || die "CONTENT-NOTICE.md still holds an OWNER TO CONFIRM placeholder."
   # The approval covers the content of its own commit only, so both must be the same commit.
   [ -z "$(git -C "$TOOLING" status --porcelain)" ] || die "The packaging checkout has uncommitted changes; a release build needs a committed approval."
   [ "$COMMIT" = "$TOOLING_COMMIT" ] || die "The content approval is in commit $TOOLING_COMMIT, but the application is $COMMIT. A release build needs the same commit."
@@ -96,6 +97,10 @@ grep -q 'zip -qrX' <<<"$RECIPE" && grep -qF 'P="$RUNNER_TEMP/payload"' <<<"$RECI
 INPUTS="$W/payload/inputs"
 curl -fsSL -o "$INPUTS/polylang.$POLYLANG_VERSION.zip" "https://downloads.wordpress.org/plugin/polylang.$POLYLANG_VERSION.zip"
 echo "$POLYLANG_SHA256  $INPUTS/polylang.$POLYLANG_VERSION.zip" | sha256sum -c --quiet - || die "Polylang differs from the pinned SHA256."
+# FluentSMTP: version and hash come from the installer, which refuses any other ZIP (#412).
+read -r FLUENTSMTP_ZIP FLUENTSMTP_SHA256 < <(php -r 'require $argv[1]; echo LATOC_FLUENTSMTP_ZIP, " ", LATOC_FLUENTSMTP_SHA256, "\n";' "$W/src/bin/latoc/installer.php")
+curl -fsSL -o "$INPUTS/$FLUENTSMTP_ZIP" "https://downloads.wordpress.org/plugin/$FLUENTSMTP_ZIP"
+echo "$FLUENTSMTP_SHA256  $INPUTS/$FLUENTSMTP_ZIP" | sha256sum -c --quiet - || die "FluentSMTP differs from the pinned SHA256."
 cp "$HERE/latoc-eval-defaults.php" "$INPUTS/"
 php -r 'require $argv[1]; atomic_json($argv[2]."/manifest.json",["commit"=>$argv[3],"files"=>inventory($argv[2],["manifest.json"])]);' \
   "$W/src/bin/latoc/installer.php" "$INPUTS" "$COMMIT"
@@ -108,7 +113,9 @@ php "$W/src/bin/latoc/assemble.php" "$INPUTS" "$W/core" "$W/profile.json" "$STAG
 for f in installer assemble wordpress runtime; do cp "$W/src/bin/latoc/$f.php" "$STAGE/tools/"; done
 cp "$W/src/bin/latoc/config.example.json" "$W/src/bin/latoc/mail.example.json" "$STAGE/templates/"
 cp "$W/src/LICENSE" "$W/src/THIRD_PARTY_NOTICES.md" "$STAGE/"
-cp "$HERE/README-FIRST.md" "$STAGE/"
+cp "$HERE/README-FIRST.md" "$HERE/CONTENT-NOTICE.md" "$STAGE/"
+cp "$TOOLING/docs/latoc-operator-guide.md" "$STAGE/OPERATOR-GUIDE.md"
+cp "$TOOLING/docs/latoc-evaluator-acceptance.md" "$STAGE/EVALUATOR-ACCEPTANCE.md"
 
 [ "$(jq -r .core_sha256 "$STAGE/bundle/manifest.json")" = "$(jq -r .core_tree_sha256 <<<"$CORE_PINS")" ] || die "The bundle manifest does not hold the pinned core fingerprint."
 read -r INSTALLER_VERSION INSTALLER_SHA < <(php -r 'require $argv[1]; echo LATOC_INSTALLER_VERSION, " ", installer_hash(), "\n";' "$STAGE/tools/installer.php")
@@ -119,6 +126,7 @@ jq -n \
   --argjson core "$CORE_PINS" \
   --arg cli_version "$WP_CLI_VERSION" --arg cli_url "$WP_CLI_URL" --arg cli_sha "$WP_CLI_SHA512" \
   --arg polylang_version "$POLYLANG_VERSION" --arg polylang_sha "$POLYLANG_SHA256" \
+  --arg fluentsmtp_version "$(sed 's/^fluent-smtp\.//; s/\.zip$//' <<<"$FLUENTSMTP_ZIP")" --arg fluentsmtp_sha "$FLUENTSMTP_SHA256" \
   --arg profile "$(jq -r .version "$PROFILE")" --arg run "$RUN_ID" \
   '{format:1, name:"latoc-portable", version:$version, rights_review_approved:$approved,
     application_commit:$commit, tooling_commit:$tooling,
@@ -127,6 +135,7 @@ jq -n \
     wordpress:$core,
     wp_cli:{version:$cli_version, url:$cli_url, sha512:$cli_sha},
     polylang:{version:$polylang_version, sha256:$polylang_sha},
+    fluent_smtp:{version:$fluentsmtp_version, sha256:$fluentsmtp_sha},
     content_profile_version:$profile, build_run_id:$run}' > "$STAGE/RELEASE.json"
 
 find "$STAGE" -type d -exec chmod 755 {} +

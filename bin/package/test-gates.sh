@@ -47,6 +47,8 @@ rights() { # LABEL MESSAGE DEPLOYMENT PUBLIC REVIEW
 rights "release without any approval" "not approved for public redistribution" false false "Synthetic review."
 rights "release with evaluation-only approval" "not approved for public redistribution" true false "Synthetic review."
 rights "release with a placeholder review" "still holds a placeholder" true true "PENDING"
+rights "release with open placeholders in the content notice" "CONTENT-NOTICE.md still holds" true true "Synthetic review."
+sed -i 's/OWNER TO CONFIRM/synthetic/g' "$W/repo/bin/package/CONTENT-NOTICE.md"
 rights "release with an uncommitted approval" "uncommitted changes" true true "Synthetic review."
 git -C "$W/repo" -c user.name=CI -c user.email=ci@example.test -c commit.gpgsign=false commit -qam "Synthetic approval"
 refused "approval from another commit" "needs the same commit" \
