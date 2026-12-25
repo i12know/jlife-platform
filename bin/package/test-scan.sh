@@ -18,6 +18,7 @@ fresh
 bash "$HERE/latoc-scan.sh" "$W/stage" >/dev/null || fail "clean tree refused"
 echo "PASS clean tree accepted"
 fresh; echo x > "$W/stage/bundle/devotional.json"; expect "unlisted file" "not on the allowlist"
+fresh; echo x > "$W/stage/bundle/fluent-smtp.2.5.0.zip"; expect "FluentSMTP ZIP" "not on the allowlist"
 fresh; printf 'someone@example.%s\n' org >> "$W/stage/tools/installer.php"; expect "real-looking address" "non-.test email"
 fresh; printf '$api_%s = "%s";\n' key abcdef0123456789abcdef >> "$W/stage/tools/installer.php"; expect "assigned secret" "secret-shaped"
 fresh; printf 'AKIA%s\n' ABCDEFGHIJKLMNOP >> "$W/stage/tools/installer.php"; expect "access key shape" "secret-shaped"

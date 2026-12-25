@@ -11,7 +11,7 @@ This is not a legal opinion. The owner should have anything marked **open** revi
 No plugin has a runtime Composer or npm dependency, and the root `composer.json` has no `require` entries. The sites themselves also run these separate programs:
 
 - **WordPress** (GPL-2.0-or-later) and, on the command line, **WP-CLI** (MIT). Neither is redistributed: the operator downloads the pinned versions.
-- **Polylang**, and optionally **FluentSMTP**: separate plugins installed next to ours from unmodified upstream ZIPs. See section 2.
+- **Polylang**: a separate plugin installed next to ours from its unmodified upstream ZIP. **FluentSMTP** can be added the same way on sites installed with J-Life's own tools; the portable distribution does not contain it. See section 2.
 
 ## 2. Bundled or distributed with the plugins
 
@@ -22,30 +22,15 @@ These are copied into the repository and shipped inside the plugin bundle built 
 | Parsedown (Emanuil Rusev) | `plugins/jlife-challenges/lib/parsedown/` | 1.8.0 | MIT | `LICENSE.txt` is present in the directory and ships in the bundle | Vendored unchanged (see the note in `phpcs.xml.dist`). The MIT notice must stay with the code. MIT is compatible with shipping it inside a GPL-2.0-or-later plugin. |
 | Kinh Thánh 1925 text (eBible.org `vie1934`) | `plugins/jlife-scripture/data/vie1934/` | n/a | Public domain per eBible.org (NT since 2019-01-01, OT since 2021-01-01) | Source URL, edition and checksums are recorded in `data/bible-versions.json` and checked by `bin/validate-scripture.js` | Content, not software. Not covered by the software license; see [content-rights.md](docs/content-rights.md). |
 | Home-screen launcher icons | `plugins/jlife-challenges/assets/launcher/` | n/a | **Open** | Not verified | Made from the owner's LATOC logo emblem (#251). A brand asset: not licensed under the software license. Rights holder wording: **[OWNER TO CONFIRM]**. |
-| FluentSMTP (WPManageNinja) | LATOC installer bundle, `wp-content/plugins/fluent-smtp/` | 2.5.0 | GPL-2.0-or-later | Plugin header (`License: GPL2`) and `readme.txt` (`GPLv2 or later`) checked, 2026-12-11 | Not vendored in this repository. Included in an installer bundle when `fluent-smtp.2.5.0.zip` is supplied (the portable distribution always does); it must match the SHA-256 pinned in `bin/latoc/installer.php` (from `downloads.wordpress.org`); activated only for the delegated mail mode (#412). Compatible with GPL-2.0-or-later. |
+| FluentSMTP (WPManageNinja) | LATOC installer bundle, `wp-content/plugins/fluent-smtp/` | 2.5.0 | GPL-2.0-or-later | Plugin header (`License: GPL2`) and `readme.txt` (`GPLv2 or later`) checked, 2026-12-11 | Not vendored in this repository. **Not in the portable distribution** (#331). Included in an installer bundle only when the operator supplies `fluent-smtp.2.5.0.zip`; it must match the SHA-256 pinned in `bin/latoc/installer.php` (from `downloads.wordpress.org`); activated only for the delegated mail mode (#412). Compatible with GPL-2.0-or-later. |
 
 **Portable LATOC distribution only** (#331; `bin/package/latoc-dist.sh`). Not in this repository or the plugin bundle:
 
 | Component | Where | Version | License | Verified | Notes |
 |---|---|---|---|---|---|
 | Polylang (WP SYNTEX) | Unmodified upstream ZIP inside the distribution's `bundle/` | 3.9.2, pinned by SHA-256 | GPL-3.0-or-later | Plugin header, readme and license file in the pinned ZIP (independent review on PR 362, 2026-12-08) | A separate plugin that keeps its own license files. |
-| FluentSMTP (WPManageNinja) | Unmodified upstream ZIP inside the distribution's `bundle/`; installed inactive | 2.5.0, pinned by SHA-256 | GPL-2.0-or-later | 2026-12-24: plugin header, readme and `composer.json`; all 935 files match wordpress.org's published checksums for 2.5.0 | Source: <https://github.com/WPManageNinja/fluent-smtp>. Contains the libraries below. |
 
-Libraries inside the FluentSMTP ZIP, as found on 2026-12-24 (they are its authors' choice; we change nothing):
-
-| Library | License | How checked |
-|---|---|---|
-| Google API client, API client services (Gmail), Google Auth | Apache-2.0 | File headers; `COPYING` in Google Auth |
-| Firebase PHP-JWT | BSD-3-Clause | File headers |
-| phpseclib | MIT | File headers |
-| Composer autoloader; the database layer in `app/Services/DB` | MIT | `LICENSE` files in the ZIP |
-| Guzzle, Guzzle Promises, Guzzle PSR-7, Monolog, PSR interfaces (cache, http-client, http-factory, http-message, log), `ralouphie/getallheaders`, `symfony/deprecation-contracts` | MIT per upstream | **Not from the ZIP:** it has no license text for these |
-| DOMPurify 3.4.13 | Apache-2.0 or MPL-2.0 | File banner |
-| Compiled admin JavaScript: Vue, Element Plus, Day.js, Lodash, Popper, async-validator, ECharts | MIT per upstream; ECharts Apache-2.0 per upstream | **Not from the ZIP:** recognized by name in the compiled file, which has no license comments; the list may be incomplete |
-
-Apache-2.0 code can be combined with GPL-2.0-**or-later** code under GPL version 3.
-
-**Open before any public release of the ZIP:** the upstream ZIP leaves out license texts that some of these libraries ask to be passed on. Decide with a reviewer whether to add those texts next to the ZIP, ask upstream, or let operators download FluentSMTP themselves like WordPress. This does not affect test builds, which are never shared.
+FluentSMTP is left out on purpose: it cannot send mail on this build, and its upstream ZIP omits license texts for some libraries inside it (checked 2026-12-24). Settle that before adding it to any distributed package.
 
 WordPress and WP-CLI are not in the ZIP; the operator downloads them.
 

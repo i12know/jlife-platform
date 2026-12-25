@@ -50,7 +50,6 @@ jq . "$PKG/RELEASE.json"
 [ "$(release .bundle_manifest_sha256)" = "$(sha256sum "$PKG/bundle/manifest.json" | awk '{print $1}')" ] || fail "RELEASE.json manifest hash"
 [ "$(release .application_commit)" = "$(jq -r .application_commit "$PKG/bundle/manifest.json")" ] || fail "RELEASE.json commit"
 [ "$(release .polylang.sha256)" = "$(sha256sum "$PKG/bundle/polylang.$(release .polylang.version).zip" | awk '{print $1}')" ] || fail "RELEASE.json Polylang hash"
-[ "$(release .fluent_smtp.sha256)" = "$(sha256sum "$PKG/bundle/fluent-smtp.$(release .fluent_smtp.version).zip" | awk '{print $1}')" ] || fail "RELEASE.json FluentSMTP hash"
 [ "$(release .installer.code_sha256)" = "$("$PHP" -r 'require $argv[1]; echo installer_hash();' "$PKG/tools/installer.php")" ] || fail "RELEASE.json installer hash"
 for f in OPERATOR-GUIDE EVALUATOR-ACCEPTANCE CONTENT-NOTICE README-FIRST; do [ -s "$PKG/$f.md" ] || fail "$f.md is missing"; done
 if [[ "$ZIP" != *UNAPPROVED-TEST* ]]; then ! grep -q 'OWNER TO CONFIRM' "$PKG/CONTENT-NOTICE.md" || fail "a shareable package still has open rights placeholders"; fi
@@ -200,10 +199,9 @@ pass "mail captured to .test addresses only"
 # Mail an operator sets up later. Fake credentials; the provider and the SMTP server are stand-ins inside the process.
 policy() { jq "$1" "$W/private/mail.json" > "$W/private/mail.tmp"; chmod 600 "$W/private/mail.tmp"; mv "$W/private/mail.tmp" "$W/private/mail.json"; }
 [ "$(jq -r .mode "$PKG/templates/mail.example.json")" = blocked ] || fail "the mail template does not start blocked"
-[ "$(wp_cli plugin get fluent-smtp --field=status)" = inactive ] || fail "FluentSMTP is not installed inactive"
+[ ! -e "$W/root/wp-content/plugins/fluent-smtp" ] && ! wp_cli plugin is-installed fluent-smtp || fail "this package must not install FluentSMTP"
 cat > "$W/mail-test.php" <<'PHP'
 <?php
-define( 'FLUENTMAIL_SENDINBLUE_API_KEY', 'synthetic-ci-not-a-key' );
 $seen = array( 'http' => 0, 'smtp' => array() );
 add_filter( 'pre_http_request', function () use ( &$seen ) { ++$seen['http']; return new WP_Error( 'ci', 'no network' ); }, PHP_INT_MAX );
 require_once ABSPATH . WPINC . '/PHPMailer/SMTP.php';
@@ -230,21 +228,16 @@ echo wp_json_encode( array( 'sent' => $sent, 'http' => $seen['http'], 'smtp' => 
 PHP
 mail_test() { wp_cli eval-file "$W/mail-test.php" | tail -n 1; }
 none='.sent==[false,false] and .http==0 and .smtp==[]'
-wp_cli plugin activate fluent-smtp --quiet
-wp_cli option update fluentmail-settings --format=json --quiet '{"connections":{"ci-mock":{"title":"CI mock","provider_settings":{"provider":"sendinblue","sender_name":"Synthetic","sender_email":"sender@example.test","force_from_name":"no","force_from_email":"yes","return_path":"yes","key_store":"wp_config","api_key":""}}},"mappings":{"sender@example.test":"ci-mock"},"misc":{"default_connection":"ci-mock","fallback_connection":"","simulate_emails":"no","log_emails":"no"}}'
 policy '.mode="blocked"'
 out="$(mail_test)"; jq -e "$none" <<<"$out" >/dev/null || fail "blocked mode sent something: $out"
 installer verify --config="$CFG" >/dev/null
-pass "FluentSMTP ships inactive; mail stays blocked even with FluentSMTP active and configured"
+pass "mail starts blocked and sends nothing; FluentSMTP is not in the package"
 policy '.mode="delegated"'
 out="$(mail_test)"
-# Delegated mode needs J-Life's own FluentSMTP route (#200). A build without it must send nothing.
-if jq -e '.route' <<<"$out" >/dev/null; then echo "note: this build has J-Life's FluentSMTP route; test-upgrade.sh covers its handoff"
-else jq -e "$none" <<<"$out" >/dev/null || fail "delegated mode sent without J-Life's FluentSMTP route: $out"; fi
+# Delegated mode needs FluentSMTP and J-Life's route to it (#200). This package has neither and must send nothing.
+jq -e "$none" <<<"$out" >/dev/null || fail "delegated mode sent something: $out"
 pass "delegated mode without a selected, ready route sends nothing"
 policy '.mode="smtp" | .host="smtp.operator.test" | .port=587 | .encryption="tls" | .username="operator-login" | .password="EXAMPLE-NOT-A-REAL-KEY" | .from_email="office@example.test" | .reply_to="office@example.test"'
-if installer verify --config="$CFG" >"$W/out.txt" 2>&1; then fail "operator SMTP accepted while FluentSMTP is active"; fi
-wp_cli plugin deactivate fluent-smtp --quiet
 installer verify --config="$CFG" >/dev/null
 out="$(mail_test)"
 jq -e '.sent==[true,false] and .http==0 and .smtp==["smtp.operator.test:587","login operator-login","from office@example.test","to tester@example.test"]' <<<"$out" >/dev/null || fail "operator SMTP: $out"
@@ -348,8 +341,7 @@ tail -n 1 "$W/out.txt" | jq -e --arg sha "$NEXT" '.result=="upgraded" and .appli
 installer verify --config="$CFG"
 [ "$KEY_ID" = "$(key_id)" ] || fail "the upgrade changed the invitation key"
 [ "$KEYS" = "$(key_state)" ] || fail "the upgrade changed a provider key"
-[ "$MAIL1" = "$(sha256sum "$W/private/mail.json")" ] && [ "$(wp_cli option get fluentmail-settings --format=json | jq -r '.misc.default_connection')" = ci-mock ] \
-  && [ "$(wp_cli plugin get fluent-smtp --field=status)" = inactive ] || fail "the upgrade changed the mail settings"
+[ "$MAIL1" = "$(sha256sum "$W/private/mail.json")" ] || fail "the upgrade changed the mail settings"
 ! grep -rqF -e "$K1" -e "$K2" "$W/state/installation.json" "$W/server.log" "$W/backups/before-upgrade/database.sql" "$W/out.txt" || fail "a provider key leaked into a receipt, log or database dump"
 ! grep -qF -- "$(jq -r .key "$W/state/invite-key.json")" "$W/backups/before-upgrade/database.sql" "$W/state/installation.json" "$W/server.log" "$W/out.txt" || fail "the invitation key leaked into a database dump, receipt, log or output"
 pass "upgraded from package files alone: verified backup first, data, wp-config.php, mail settings, invitation and provider keys unchanged"

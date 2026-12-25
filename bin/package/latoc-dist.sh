@@ -97,10 +97,6 @@ grep -q 'zip -qrX' <<<"$RECIPE" && grep -qF 'P="$RUNNER_TEMP/payload"' <<<"$RECI
 INPUTS="$W/payload/inputs"
 curl -fsSL -o "$INPUTS/polylang.$POLYLANG_VERSION.zip" "https://downloads.wordpress.org/plugin/polylang.$POLYLANG_VERSION.zip"
 echo "$POLYLANG_SHA256  $INPUTS/polylang.$POLYLANG_VERSION.zip" | sha256sum -c --quiet - || die "Polylang differs from the pinned SHA256."
-# FluentSMTP: version and hash come from the installer, which refuses any other ZIP (#412).
-read -r FLUENTSMTP_ZIP FLUENTSMTP_SHA256 < <(php -r 'require $argv[1]; echo LATOC_FLUENTSMTP_ZIP, " ", LATOC_FLUENTSMTP_SHA256, "\n";' "$W/src/bin/latoc/installer.php")
-curl -fsSL -o "$INPUTS/$FLUENTSMTP_ZIP" "https://downloads.wordpress.org/plugin/$FLUENTSMTP_ZIP"
-echo "$FLUENTSMTP_SHA256  $INPUTS/$FLUENTSMTP_ZIP" | sha256sum -c --quiet - || die "FluentSMTP differs from the pinned SHA256."
 cp "$HERE/latoc-eval-defaults.php" "$INPUTS/"
 php -r 'require $argv[1]; atomic_json($argv[2]."/manifest.json",["commit"=>$argv[3],"files"=>inventory($argv[2],["manifest.json"])]);' \
   "$W/src/bin/latoc/installer.php" "$INPUTS" "$COMMIT"
@@ -126,7 +122,6 @@ jq -n \
   --argjson core "$CORE_PINS" \
   --arg cli_version "$WP_CLI_VERSION" --arg cli_url "$WP_CLI_URL" --arg cli_sha "$WP_CLI_SHA512" \
   --arg polylang_version "$POLYLANG_VERSION" --arg polylang_sha "$POLYLANG_SHA256" \
-  --arg fluentsmtp_version "$(sed 's/^fluent-smtp\.//; s/\.zip$//' <<<"$FLUENTSMTP_ZIP")" --arg fluentsmtp_sha "$FLUENTSMTP_SHA256" \
   --arg profile "$(jq -r .version "$PROFILE")" --arg run "$RUN_ID" \
   '{format:1, name:"latoc-portable", version:$version, rights_review_approved:$approved,
     application_commit:$commit, tooling_commit:$tooling,
@@ -135,7 +130,6 @@ jq -n \
     wordpress:$core,
     wp_cli:{version:$cli_version, url:$cli_url, sha512:$cli_sha},
     polylang:{version:$polylang_version, sha256:$polylang_sha},
-    fluent_smtp:{version:$fluentsmtp_version, sha256:$fluentsmtp_sha},
     content_profile_version:$profile, build_run_id:$run}' > "$STAGE/RELEASE.json"
 
 find "$STAGE" -type d -exec chmod 755 {} +
