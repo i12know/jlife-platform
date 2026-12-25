@@ -45,10 +45,6 @@ The installer (`bin/latoc/installer.php`, #341) does the Provision steps itself:
 - `restore` builds an independent installation with new salts **and its own new
   key**, so it does not preserve existing invitations: old codes stop working
   and groups need new ones.
-- `recover` puts the **same** installation (same ID and address) on new empty
-  storage after a loss, with the backup's own salts and key: the key id stays
-  the same and invitations keep working. Never use it while the old copy runs,
-  or after a break-in.
 - To rotate: save the old key's text to a private file, replace the `key` value
   in `<state>/invite-key.json` with a newly generated one (mode 600, same owner),
   run `reencrypt` as under Rotation, then `verify`. It prints a notice that the

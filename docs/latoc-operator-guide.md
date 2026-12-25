@@ -14,15 +14,14 @@ automated test build: its content is not cleared for sharing or real use.
 - **Restore does not preserve existing invitations.** `restore` builds a new,
   independent installation with new security keys. Accounts, campaigns, groups
   and reflections come back; every group invitation made before the restore
-  stops working and has to be made again. Use `recover` only when the original
-  site is gone: see "If the server or its files are lost".
+  stops working and has to be made again.
 - **Changing the security keys (salts) means entering provider keys again.**
   Scripture provider keys saved in wp-admin are encrypted with the salts. After a
   restore, or any change to `state/salts.json`, the page says the saved key
   cannot be read; enter it again. Everybody is also signed out, and existing
   invitations stop working. There is no supported command to change the salts.
-- **No rewind in place.** `recover` and `restore` both need an empty folder and an
-  empty database. No command puts an old backup over a running site.
+- **No in-place recovery.** There is no command yet that puts an old backup back
+  into the same installation.
 - **No scheduled jobs.** Daily reminder emails are forced off, and WordPress's
   automatic updates and web cron are disabled. You update by installing a newer ZIP.
 - **It stays private-looking on purpose.** Every page tells search engines not
@@ -242,43 +241,6 @@ latoc restore --config=$HOME/latoc2/private/installation.json \
 ```
 
 Practise this once before real people depend on the site.
-
-### If the server or its files are lost
-
-`recover` rebuilds the **same** installation from a backup, on the same address,
-in new empty folders and an empty database. It uses the backup's own keys, so
-invitations keep working. It signs everyone out.
-
-1. Make sure the old copy is gone or can never be reached again. Two running
-   copies of one installation will go apart, and neither will notice.
-2. Unpack the ZIP version the backup was made with, and fetch the same WordPress
-   and WP-CLI (steps 1 to 3).
-3. Copy `configuration.json` from the backup to your new
-   `private/installation.json` and `mail.json` to `private/mail.json`, mode 600.
-   Change only the paths and, if needed, the database host, user and password.
-   Keep `installation_id`, `url`, the table prefix and `manifest_sha256`. Set
-   `mode` in `mail.json` to `blocked`.
-4. Give the new, empty database **the same name** as before. Saved Scripture
-   provider keys are tied to it; with another name you must enter them again.
-5. Point the domain at the new folder, then run:
-
-```sh
-latoc recover --config=$HOME/latoc3/private/installation.json \
-  --source=/path/to/backup --sha256=MANIFEST-CHECKSUM \
-  --expect-installation=YOUR-INSTALLATION-ID --expect-url=https://latoc.example.test
-```
-
-6. **Repeat what happened after the backup.** The site is back as it was that
-   day. Invitations you revoked, accounts you deleted, and photos or consent
-   people withdrew since then are back too. Put those right before you invite
-   people in, then set up `mail.json` again and run `verify`.
-
-If you think someone broke into the old site, don't use `recover`: its keys may
-be known. Use `restore`, which makes new ones, and change every password.
-
-The keep-safe list for this: the backup, its manifest checksum, and the ZIP.
-After an upgrade, also keep the folder `bundle` points to (`private/bundle-new`
-in the example above), because backups don't contain it.
 
 ## Troubleshooting
 

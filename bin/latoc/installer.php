@@ -215,8 +215,8 @@ function web_probe(array $c): array {
 }
 /** Open recipients need a hosted site behind private HTTP access. The runtime applies the same rule per send from the configuration web PHP already reads. */
 function open_recipients_eligible(array $c): bool { return is_array($c['http_basic'] ?? null) && ($c['local_http'] ?? null)===false; }
-function prepare(array $c, string $status='installing'): array {
-    $j=['installation_id'=>$c['installation_id'],'config_sha256'=>$c['_config_hash'],'manifest_sha256'=>$c['manifest_sha256'],'installer_version'=>LATOC_INSTALLER_VERSION,'installer_code_sha256'=>installer_hash(),'status'=>$status,'completed'=>[]];
+function prepare(array $c): array {
+    $j=['installation_id'=>$c['installation_id'],'config_sha256'=>$c['_config_hash'],'manifest_sha256'=>$c['manifest_sha256'],'installer_version'=>LATOC_INSTALLER_VERSION,'installer_code_sha256'=>installer_hash(),'status'=>'installing','completed'=>[]];
     atomic_json($c['state'].'/installation.json',$j);
     ensure_prepared($c); return $j;
 }
@@ -333,13 +333,7 @@ function dump_hash(string $file): string {
     while(($line=fgets($in))!==false) { hash_update($hash,preg_match('/^  `[^`]+` /',$line)===1?preg_replace('/^(  `[^`]+` [a-z]+(?:\([^)]*\))?) CHARACTER SET (\w+) COLLATE (\2_\w+)/','$1 COLLATE $3',$line):$line); }
     fclose($in); return hash_final($hash);
 }
-/**
- * Restore a matched backup into an empty target. Normally that is a new, independent installation with
- * its own keys. With $same (the `recover` command) it is the SAME installation on empty storage, after
- * its server or files were lost: same ID and address, and the backup's own salts and invitation key, so
- * invitations and saved provider keys keep working. Everybody is signed out.
- */
-function restore(array $c, string $source, string $sha, bool $same=false): void {
+function restore(array $c, string $source, string $sha): void {
     require_ok(preflight($c)===null,'Restore target must be fresh and empty.'); $source=directory($source);
     require_ok(hash_equals($sha,hash_file('sha256',$source.'/manifest.json')),'Backup manifest pin mismatch.'); $m=read_json($source.'/manifest.json');
     require_ok(($m['format'] ?? null)===1 && ($m['installer_version'] ?? '')===LATOC_INSTALLER_VERSION && $m['prefix']===$c['database']['prefix'] && $m['receipt']['manifest_sha256']===$c['manifest_sha256'],'Backup version/package/prefix mismatch.');
@@ -347,21 +341,9 @@ function restore(array $c, string $source, string $sha, bool $same=false): void 
     $source_configuration=read_json($source.'/configuration.json');
     require_ok($source_configuration['administrator']['login']===$c['administrator']['login'],'Restore keeps the source administrator login; supply new target password/email explicitly.');
     require_ok(!in_array(read_json($c['mail_file'])['mode'] ?? '',['smtp','delegated'],true),'Real delivery must remain blocked during restore.');
-    if($same) {
-        require_ok($m['receipt']['installation_id']===$c['installation_id'] && $source_configuration['installation_id']===$c['installation_id'],'This backup belongs to another installation; use restore with a new installation ID.');
-        require_ok($m['url']===$c['url'],'Recovery keeps the installation\'s own address; use restore for another address.');
-    } else { require_ok($m['receipt']['installation_id']!==$c['installation_id'],'Scratch/recovery generation needs a new installation ID and independent target.'); }
-    $work=$c['state'].'/recovery-source';
-    if($same) {
-        // The matched keys go in first, so that prepare() finds them and generates none.
-        mkdir($work,0700); extract_archive($source.'/state.tar.gz',$work.'/state',$m['state_files']);
-        require_ok(is_file($work.'/state/salts.json'),'The backup holds no security keys; same-installation recovery is impossible. Use restore.');
-        foreach(['salts.json','invite-key.json'] as $file) { if(is_file($work.'/state/'.$file)) { put_known($c['state'].'/'.$file,file_get_contents($work.'/state/'.$file),0600); } }
-        $recorded=$m['receipt']['invite_key']['key_id'] ?? null;
-        require_ok($recorded===null || $recorded===installed_invite_key_id($c),'The backup\'s invitation key does not match its receipt.');
-    }
-    $j=prepare($c,'restoring'); if(!is_dir($work)) { mkdir($work,0700); }
-    extract_archive($source.'/wordpress.tar.gz',$work.'/wordpress',$m['wordpress_files']);extract_archive($source.'/photos.tar.gz',$work.'/photos',$m['photo_files']);if(!$same) { extract_archive($source.'/state.tar.gz',$work.'/state',$m['state_files']); }
+    require_ok($m['receipt']['installation_id']!==$c['installation_id'],'Scratch/recovery generation needs a new installation ID and independent target.');
+    $j=prepare($c); $j['status']='restoring'; atomic_json($c['state'].'/installation.json',$j); $work=$c['state'].'/recovery-source';mkdir($work,0700);
+    extract_archive($source.'/wordpress.tar.gz',$work.'/wordpress',$m['wordpress_files']);extract_archive($source.'/photos.tar.gz',$work.'/photos',$m['photo_files']);extract_archive($source.'/state.tar.gz',$work.'/state',$m['state_files']);
     foreach($m['wordpress_files'] as $name=>$hash) { if(!in_array($name,['wp-config.php','.latoc-owner.json','.htaccess'],true)) { put_known($c['root'].'/'.$name,file_get_contents($work.'/wordpress/'.$name)); } }
     put_known($c['root'].'/wp-config.php',configuration_php($c),0600);
     install_rewrites($c);
@@ -378,13 +360,9 @@ function restore(array $c, string $source, string $sha, bool $same=false): void 
         $statement=$db->prepare("UPDATE `{$prefix}options` SET option_value=? WHERE option_name IN ('home','siteurl')");$statement->bind_param('s',$c['url']);$statement->execute();$db->close();
         wp($c,['search-replace',$m['url'],$c['url'],'--all-tables-with-prefix','--precise','--skip-columns=guid','--report-changed-only']);
     }
-    wp($c,['eval-file',__DIR__.'/wordpress.php',$c['_file'],$same?'recover-bind':'restore-bind']);
+    wp($c,['eval-file',__DIR__.'/wordpress.php',$c['_file'],'restore-bind']);
     wp($c,['user','update',$c['administrator']['login'],'--user_email='.$c['administrator']['email'],'--prompt=user_pass'],$c['administrator']['password']."\n");
-    $j['restore']=['source_manifest_sha256'=>$sha,'raw_database_match'=>$raw_match,'database_match'=>true,'all_archive_files_match'=>true,'url_rebound'=>$m['url']!==$c['url'],'same_installation'=>$same,'independent_salts'=>!$same,'independent_invite_key'=>!$same,'administrator_credentials_rebound'=>true]; complete($c,$j);
-    // Saved provider keys are sealed to the database name as well as the salts (jlife-scripture credentials.php).
-    if($same && $source_configuration['database']['name']!==$c['database']['name']) { echo "NOTICE: the database name changed, so saved Scripture provider keys cannot be read; enter them again.\n"; }
-    echo $same ? "Same installation recovered with its own keys; everyone is signed out. Anything revoked, deleted or withdrawn after this backup is back: repeat it before you open the site. Never run the old copy again.\n"
-        : "Matched restore verified in new independent generation; prior installation untouched.\n";
+    $j['restore']=['source_manifest_sha256'=>$sha,'raw_database_match'=>$raw_match,'database_match'=>true,'all_archive_files_match'=>true,'url_rebound'=>$m['url']!==$c['url'],'independent_salts'=>true,'independent_invite_key'=>true,'administrator_credentials_rebound'=>true]; complete($c,$j); echo "Matched restore verified in new independent generation; prior installation untouched.\n";
 }
 
 // ---------------------------------------------------------------------------
@@ -719,11 +697,7 @@ if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
         elseif($command==='verify') { $j=preflight($c);require_ok($j && $j['status']==='complete','Complete installation required.');complete($c,$j);echo "Installation verified.\n"; }
         elseif($command==='backup') { backup($c,$options['name'] ?? ''); }
         elseif($command==='restore') { restore($c,$options['source'] ?? '',$options['sha256'] ?? ''); }
-        elseif($command==='recover') {
-            require_ok(($options['expect-installation'] ?? '')===$c['installation_id'] && ($options['expect-url'] ?? '')===$c['url'],'Name the installation to recover: --expect-installation and --expect-url must match the configuration.');
-            restore($c,$options['source'] ?? '',$options['sha256'] ?? '',true);
-        }
-        else { throw new RuntimeException('Use preflight, install, resume, verify, backup --name, restore --source --sha256, recover --source --sha256 --expect-installation --expect-url, stage, or upgrade.'); }
+        else { throw new RuntimeException('Use preflight, install, resume, verify, backup --name, restore --source --sha256, stage, or upgrade.'); }
     } catch(Throwable $error) { fwrite(STDERR,'Refused: '.$error->getMessage()."\n"); exit(1); }
     finally { if(is_resource($lock)){flock($lock,LOCK_UN);fclose($lock);} }
 }
