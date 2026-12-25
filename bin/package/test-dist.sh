@@ -147,6 +147,11 @@ installer verify --config="$CFG"
 [ "$(jq -r .content_version "$W/state/installation.json")" = "$(release .content_profile_version)" ] || fail "receipt content profile"
 [ "$(http_code /)" = 200 ] && [ "$(http_code /signin/)" = 200 ] || fail "site pages"
 pass "installed and verified from the ZIP"
+key_id() { jq -r '.invite_key | .status+" "+.key_id' "$W/state/installation.json"; }
+KEY_ID="$(key_id)"
+[[ "$KEY_ID" =~ ^ready\ [0-9a-f]{8}$ ]] && [ "$(stat -c %a "$W/state/invite-key.json")" = 600 ] || fail "invitation key not ready or not private"
+wp_cli jlife invite-key status | grep -qF "${KEY_ID#ready }" || fail "WordPress reports another invitation key"
+pass "the installation made its own invitation key; only its id is shown"
 
 # --- 5. The evaluation content profile ----------------------------------------
 primary="$(jq '.days | length' "$PKG"/bundle/*_primary.json)"
@@ -197,6 +202,7 @@ installer install --config="$CFG" | tee "$W/out.txt"
 grep -q 'Matching completed installation' "$W/out.txt" || fail "rerun did not recognise the completed installation"
 S2="$(snapshot)"
 [ "$S1" = "$S2" ] || { diff <(echo "$S1") <(echo "$S2") || true; fail "exact rerun changed the installation"; }
+[ "$KEY_ID" = "$(key_id)" ] || fail "exact rerun changed the invitation key"
 pass "exact rerun changed no code, content, accounts, photos, config or mail policy"
 
 # --- 8. Backup, and refusals against a live installation ----------------------
@@ -231,7 +237,9 @@ tail -n 1 "$W/out.txt" | jq -e --arg sha "$NEXT" '.result=="upgraded" and .appli
 [ "$D1" = "$(data)" ] && [ "$WPC1" = "$(wp_config)" ] || fail "the upgrade changed data or wp-config.php"
 [ -s "$W/backups/before-upgrade/manifest.json" ] && [ ! -e "$W/state/maintenance" ] && [ "$(http_code /)" = 200 ] || fail "upgrade backup or reopening"
 installer verify --config="$CFG"
-pass "upgraded from package files alone: verified backup first, data and wp-config.php unchanged"
+[ "$KEY_ID" = "$(key_id)" ] || fail "the upgrade changed the invitation key"
+! grep -qF -- "$(jq -r .key "$W/state/invite-key.json")" "$W/backups/before-upgrade/database.sql" "$W/state/installation.json" "$W/server.log" "$W/out.txt" || fail "the invitation key leaked into a database dump, receipt, log or output"
+pass "upgraded from package files alone: verified backup first, data, wp-config.php and invitation key unchanged"
 [ "$DECOYS_BEFORE" = "$(decoys)" ] || fail "a protected or unrelated target changed"
 pass "protected and unrelated targets untouched"
 echo "$PASSES distribution checks passed."

@@ -72,8 +72,33 @@ try {
         check((fileperms($dir.'/private-new/nested/photo')&0777)===0600,'private file remains0600');
         check(umask()===0077,'directory creation preserves caller umask');
     } finally { umask($mask); }
+    // The installer-owned invitation key (#341).
+    check(hash('sha256',configuration_php(['_file'=>'/private/installation.json','state'=>'/private/state']))==='b3c952756894e363ccee8608fe3be91e4f5ad38e09789b48d792915fb91e4028','wp-config.php bytes unchanged for existing installations');
+    mkdir($dir.'/keys');$k=['state'=>$dir.'/keys'];$key_file=$dir.'/keys/invite-key.json';$fake=base64_encode(str_repeat("\x01",32));
+    atomic_json($dir.'/keys/salts.json',['AUTH_KEY'=>'synthetic']);
+    check(installed_invite_key_id($k)===null,'an installation without a key is reported as such');
+    ensure_invite_key($k);$first=file_get_contents($key_file);
+    check(strlen(base64_decode(read_json($key_file)['key'],true))===32&&(fileperms($key_file)&0777)===0600,'generated key is 32 bytes, owner-only');
+    ensure_invite_key($k);check(file_get_contents($key_file)===$first&&read_json($dir.'/keys/salts.json')===['AUTH_KEY'=>'synthetic'],'an existing key and the salts are never replaced');
+    unlink($key_file);ensure_invite_key($k);check(file_get_contents($key_file)!==$first,'each generation is random');
+    unlink($key_file);atomic_json($dir.'/keys/salts.json',['AUTH_KEY'=>'synthetic','JLIFE_INVITE_KEY'=>$fake]);$id=installed_invite_key_id($k);ensure_invite_key($k);
+    check(read_json($key_file)['key']===$fake&&installed_invite_key_id($k)===$id&&read_json($dir.'/keys/salts.json')===['AUTH_KEY'=>'synthetic'],'a key kept in salts.json moves with the same id');
+    atomic_json($dir.'/keys/salts.json',['AUTH_KEY'=>'synthetic','JLIFE_INVITE_KEY'=>$fake]);ensure_invite_key($k);
+    check(read_json($dir.'/keys/salts.json')===['AUTH_KEY'=>'synthetic'],'an interrupted move finishes on rerun');
+    $other=base64_encode(str_repeat("\x02",32));atomic_json($dir.'/keys/salts.json',['JLIFE_INVITE_KEY'=>$other]);
+    refuses(static fn()=>ensure_invite_key($k),'two different keys refused');
+    check(read_json($key_file)['key']===$fake&&read_json($dir.'/keys/salts.json')['JLIFE_INVITE_KEY']===$other,'refusal leaves both keys in place');
+    foreach(['{broken','{"format":1}','{"key":["x"]}','{"key":"'.base64_encode('short').'"}'] as $i=>$bad) {
+        file_put_contents($key_file,$bad);atomic_json($dir.'/keys/salts.json',['AUTH_KEY'=>'synthetic']);
+        refuses(static fn()=>ensure_invite_key($k),'malformed key file refused '.$i);
+        check(file_get_contents($key_file)===$bad,'malformed key file kept for repair '.$i);
+    }
+    atomic_json($dir.'/state/invite-key.json',['format'=>1,'key'=>$fake]);
     define('ABSPATH',$dir.'/root/');define('WP_CLI',true);define('JLIFE_INSTALL_STATE',$dir.'/state');define('JLIFE_INSTALL_MAIL',$dir.'/mail.json');mkdir($dir.'/state/mail',0700);
     require __DIR__.'/runtime.php';
+    check(defined('JLIFE_INVITE_KEY')&&JLIFE_INVITE_KEY===$fake,'runtime supplies the key from private state');
+    file_put_contents($dir.'/state/invite-key.json','{broken');check(latoc_operator_invite_key()==='','runtime reads a broken key file as missing');
+    unlink($dir.'/state/invite-key.json');check(latoc_operator_invite_key()==='','runtime reports a missing key file as missing');
     $guard=$filters['pre_wp_mail'][0];$message=['to'=>['tester@example.test'],'subject'=>'synthetic','message'=>'synthetic','headers'=>[]];
     atomic_json($dir.'/mail.json',['site_url'=>'https://example.test','mode'=>'blocked']);check($guard(null,$message)===false,'blocked mode cannot dispatch');
     atomic_json($dir.'/mail.json',['site_url'=>'https://wrong.test','mode'=>'capture']);check($guard(null,$message)===false,'wrong site binding cannot dispatch');
