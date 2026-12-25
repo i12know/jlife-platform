@@ -33,6 +33,12 @@ on:
       # The builder runs this workflow's payload step and these tools.
       - .github/workflows/deploy-latoc-qa.yml
       - bin/latoc/**
+      # Files the package ships or its install test depends on.
+      - bin/deploy/latoc-landing*.php
+      - content/reading-plans/*.json
+      - plugins/jlife-scripture/**
+      - LICENSE
+      - THIRD_PARTY_NOTICES.md
 
 permissions:
   contents: read

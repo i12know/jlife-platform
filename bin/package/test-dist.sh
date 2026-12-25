@@ -5,7 +5,7 @@
 #
 # Uses nothing from a repository checkout: this file, the ZIP and the pinned
 # downloads it names. CI only: PHP 8.4 (mysqli, zip, gd, exif, fileinfo,
-# openssl), MySQL reachable as root/root on 127.0.0.1:3306, curl, jq, unzip.
+# openssl), MySQL reachable as root/root on 127.0.0.1:3306, curl, jq, zip, unzip.
 # Everything is synthetic (.test addresses, captured mail) in a new directory.
 set -euo pipefail
 umask 077
@@ -211,6 +211,27 @@ pass "backup complete and site reopened"
 refusals
 refuse "another installation's ID" "mismatch" '.installation_id="another-installation"'
 [ "$S1" = "$(snapshot)" ] || fail "a refusal changed the installation"
+
+# --- 9. Maintenance: upgrade with a later package's files -----------------------
+# A later ZIP's bundle/ holds everything `stage` needs. Stand-in for that ZIP: this
+# bundle with one more file in one plugin, under a synthetic commit.
+NEXT=2222222222222222222222222222222222222222
+mkdir -p "$W/next/inputs" "$W/next/jlife-studies"
+cp "$PKG"/bundle/* "$W/next/inputs/"
+printf '<?php // synthetic later version\n' > "$W/next/jlife-studies/ci-later.php"
+(cd "$W/next" && zip -qX "$W/next/inputs/jlife-studies.zip" jlife-studies/ci-later.php)
+installer stage --config="$CFG" --inputs="$W/next/inputs" --commit="$NEXT" --output="$W/next/bundle" --candidate="$W/private/candidate.json"
+data() { "$PHP" -r 'require $argv[1]; echo json_encode(data_fingerprint(load_configuration($argv[2])));' "$PKG/tools/installer.php" "$CFG"; }
+wp_config() { sha256sum "$W/root/wp-config.php" | awk '{print $1}'; }
+D1="$(data)"; WPC1="$(wp_config)"
+installer upgrade --config="$CFG" --candidate="$W/private/candidate.json" --expect-url="$URL" --expect-installation="$INSTALLATION_ID" \
+  --expect-php=8.4 --backup-name=before-upgrade --deploy-ref=package --deploy-sha="$NEXT" | tee "$W/out.txt"
+tail -n 1 "$W/out.txt" | jq -e --arg sha "$NEXT" '.result=="upgraded" and .application_commit==$sha' >/dev/null || fail "upgrade result"
+[ -f "$W/root/wp-content/plugins/jlife-studies/ci-later.php" ] || fail "the later plugin file is missing"
+[ "$D1" = "$(data)" ] && [ "$WPC1" = "$(wp_config)" ] || fail "the upgrade changed data or wp-config.php"
+[ -s "$W/backups/before-upgrade/manifest.json" ] && [ ! -e "$W/state/maintenance" ] && [ "$(http_code /)" = 200 ] || fail "upgrade backup or reopening"
+installer verify --config="$CFG"
+pass "upgraded from package files alone: verified backup first, data and wp-config.php unchanged"
 [ "$DECOYS_BEFORE" = "$(decoys)" ] || fail "a protected or unrelated target changed"
 pass "protected and unrelated targets untouched"
 echo "$PASSES distribution checks passed."
