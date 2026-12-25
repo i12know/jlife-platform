@@ -206,5 +206,28 @@
       "default_for": [],
       "note": "Bible Gateway links only. Hosted text needs Bible League's written permission (requested 2026-11-18)."
     }
+  ],
+  "optional_versions": [
+    {
+      "key": "kjv",
+      "language": "en",
+      "name": "King James Version",
+      "short_code": "KJV",
+      "source": "link",
+      "source_id": "KJV",
+      "display": "link",
+      "copyright": {
+        "text": "King James Version (KJV), on Bible Gateway",
+        "url": "https://www.biblegateway.com/versions/King-James-Version-KJV-Bible/"
+      },
+      "cache": {
+        "max_age_seconds": 0,
+        "max_consecutive_verses": null
+      },
+      "license_evidence": null,
+      "enabled": true,
+      "default_for": [],
+      "note": "Not offered anywhere unless the site option jlife_scripture_english_default is \"kjv\" (portable installations, #331; see jlife_scripture_with_english_default()). Bible Gateway links only: this project ships no KJV text. The KJV is public domain in the United States; in the United Kingdom printing it is under Crown letters patent."
+    }
   ]
 }

@@ -1,0 +1,16 @@
+{
+  "version": "latoc-evaluation-v1",
+  "title": "Life and Teaching of Christ (LATOC)",
+  "core_version": "7.1.5",
+  "approved_for_this_deployment": false,
+  "public_redistribution_approved": false,
+  "approved_for_private_evaluation": true,
+  "private_evaluation_terms": "Owner decision, 2026-12-24 (Pacific), for one evaluation by the one invited evaluator: install and evaluate the LATOC name, logo and icons, the EN/VI landing and help pages, and both reading plans from this package. No republishing or reuse elsewhere. These terms cover the content only and do not restrict anyone's GPL rights in the software.",
+  "rights_review": "PRIVATE EVALUATION ONLY, on the terms in private_evaluation_terms. PUBLIC REDISTRIBUTION NOT APPROVED (#331): OWNER TO CONFIRM it for the LATOC name, logo and icons; the EN/VI landing and help pages; and both reading plans. Devotionals and licensed Bible text are not included. The software license does not grant rights to any of this content.",
+  "seed_scripts": ["latoc-landing.php", "latoc-eval-defaults.php"],
+  "reading_plans": [
+    "2026-12-20_life-and-teachings-of-jesus_primary.json",
+    "2026-12-20_harmony-parallel_supplemental.json"
+  ],
+  "support_files": ["latoc-landing-content.php"]
+}

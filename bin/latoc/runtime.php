@@ -19,6 +19,19 @@ if ( ! defined( 'FLUENTMAIL_LOG_OFF' ) ) {
 	define( 'FLUENTMAIL_LOG_OFF', true );
 }
 
+/**
+ * This installation's own invitation key (docs/invite-key.md), from the installer-owned private
+ * state. Read here, not in the hash-pinned wp-config.php, so existing installations keep that file
+ * unchanged. '' when missing or malformed: J-Life then reports the key as missing; codes still work.
+ */
+function latoc_operator_invite_key() {
+	$stored = json_decode( (string) @file_get_contents( JLIFE_INSTALL_STATE . '/invite-key.json' ), true );
+	return is_array( $stored ) && is_string( $stored['key'] ?? null ) ? $stored['key'] : '';
+}
+if ( ! defined( 'JLIFE_INVITE_KEY' ) && '' !== latoc_operator_invite_key() ) {
+	define( 'JLIFE_INVITE_KEY', latoc_operator_invite_key() );
+}
+
 /** Read only this installation's separately managed private mail policy. */
 function latoc_operator_mail_policy() {
 	$policy = json_decode( (string) @file_get_contents( JLIFE_INSTALL_MAIL ), true );

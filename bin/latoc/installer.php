@@ -152,6 +152,8 @@ function preflight(array $c): ?array {
         require_ok($existing===[] || $existing===$approved,'Unknown nonempty document root refused before WordPress load.');
         require_ok(count(iterator_to_array(new FilesystemIterator($c['state'])))===0,'Unknown nonempty state directory refused.');
         require_ok(count(iterator_to_array(new FilesystemIterator($c['photos'])))===0,'Unknown nonempty photo directory refused.');
+        // WordPress guesses its first address from the running script's folder: from a parent of the root it adds the subfolder.
+        require_ok(!below($c['root'],dirname((string)realpath($c['wp_cli']))),'Keep wp-cli.phar in a folder of its own, not in one that contains the document root.');
         require_ok(table_count($c)===0,'Database is nonempty; existing single-site/network adoption refused.');
     }
     foreach(['root','state','photos','backups'] as $key) { require_ok(is_writable($c[$key]),'CLI cannot write configured directory: '.$key); }
@@ -204,8 +206,8 @@ function http_request(array $c, string $path): string {
 }
 function web_probe(array $c): array {
     $name='latoc-probe-'.bin2hex(random_bytes(16)).'.php'; $nonce=bin2hex(random_bytes(32));
-    $paths=var_export([$c['state'].'/mail',$c['photos'].'/site-1'],true); $config=var_export($c['_file'],true); $salts=var_export($c['state'].'/salts.json',true);
-    $code='<?php ini_set("display_errors","0");if(time()>'.(time()+60).'||!hash_equals('.var_export(hash('sha256',$nonce),true).',hash("sha256",$_GET["token"]??""))){http_response_code(404);exit;} $ok=is_readable('.$config.')&&is_readable('.$salts.'); foreach('.$paths.' as $dir){$f=$dir."/probe-".bin2hex(random_bytes(12));$h=@fopen($f,"x");if(!$h){$ok=false;continue;}fwrite($h,"synthetic");fclose($h);$ok=$ok&&file_get_contents($f)==="synthetic";unlink($f);} $ext=[];foreach(["mysqli","gd","exif","fileinfo","openssl"] as $e){$ext[$e]=extension_loaded($e);}header("Content-Type: application/json");echo json_encode(["php"=>PHP_VERSION,"storage"=>$ok,"extensions"=>$ext]);';
+    $paths=var_export([$c['state'].'/mail',$c['photos'].'/site-1'],true); $config=var_export($c['_file'],true); $salts=var_export($c['state'].'/salts.json',true); $invite=var_export($c['state'].'/invite-key.json',true);
+    $code='<?php ini_set("display_errors","0");if(time()>'.(time()+60).'||!hash_equals('.var_export(hash('sha256',$nonce),true).',hash("sha256",$_GET["token"]??""))){http_response_code(404);exit;} $ok=is_readable('.$config.')&&is_readable('.$salts.')&&is_readable('.$invite.'); foreach('.$paths.' as $dir){$f=$dir."/probe-".bin2hex(random_bytes(12));$h=@fopen($f,"x");if(!$h){$ok=false;continue;}fwrite($h,"synthetic");fclose($h);$ok=$ok&&file_get_contents($f)==="synthetic";unlink($f);} $ext=[];foreach(["mysqli","gd","exif","fileinfo","openssl"] as $e){$ext[$e]=extension_loaded($e);}header("Content-Type: application/json");echo json_encode(["php"=>PHP_VERSION,"storage"=>$ok,"extensions"=>$ext]);';
     put_known($c['root'].'/'.$name,$code);
     try { $result=json_decode(http_request($c,'/'.$name.'?token='.$nonce),true,512,JSON_THROW_ON_ERROR); }
     finally { unlink($c['root'].'/'.$name); }
@@ -222,6 +224,34 @@ function ensure_prepared(array $c): void {
     atomic_json($c['root'].'/.latoc-owner.json',['installation_id'=>$c['installation_id'],'state'=>$c['state']]);
     foreach([$c['state'].'/mail',$c['photos'].'/site-1'] as $dir) { if(!is_dir($dir)) { mkdir($dir,0700); } }
     if(!is_file($c['state'].'/salts.json')) { $salts=[]; foreach(['AUTH_KEY','SECURE_AUTH_KEY','LOGGED_IN_KEY','NONCE_KEY','AUTH_SALT','SECURE_AUTH_SALT','LOGGED_IN_SALT','NONCE_SALT'] as $key) { $salts[$key]=bin2hex(random_bytes(64)); } atomic_json($c['state'].'/salts.json',$salts); }
+    ensure_invite_key($c);
+}
+/** Short non-secret id of an invitation key: the same value as `wp jlife invite-key status` prints. */
+function invite_key_id(string $text): string {
+    $raw=base64_decode(trim($text),true);
+    require_ok(is_string($raw) && strlen($raw)===32,'The invitation key in private state is malformed; restore state/invite-key.json from a backup. It is never replaced automatically.');
+    return substr(hash('sha256','jlife-invite-key-id|'.$raw),0,8);
+}
+/** Id of this installation's own key, or null when it has none yet (installed before #341). */
+function installed_invite_key_id(array $c): ?string {
+    $file=$c['state'].'/invite-key.json';
+    if(is_file($file)) { try { $key=read_json($file)['key'] ?? ''; } catch(JsonException $e) { $key=''; } return invite_key_id(is_string($key)?$key:''); }
+    $salts=is_file($c['state'].'/salts.json')?read_json($c['state'].'/salts.json'):[];
+    return isset($salts['JLIFE_INVITE_KEY']) ? invite_key_id((string)$salts['JLIFE_INVITE_KEY']) : null;
+}
+/**
+ * Give this installation its own random invitation key (#341), once. An existing key is kept, never
+ * replaced. A key an operator placed in salts.json (the earlier workaround) moves here with the same
+ * value: written first, removed there second, so an interruption between the two is safe to repeat.
+ */
+function ensure_invite_key(array $c): void {
+    $file=$c['state'].'/invite-key.json'; $salts_file=$c['state'].'/salts.json'; $salts=read_json($salts_file);
+    $id=installed_invite_key_id($c); $workaround=$salts['JLIFE_INVITE_KEY'] ?? null;
+    if(!is_file($file)) { atomic_json($file,['format'=>1,'key'=>$id!==null?trim((string)$workaround):base64_encode(random_bytes(32))]); }
+    if($workaround!==null) {
+        require_ok(invite_key_id((string)$workaround)===installed_invite_key_id($c),'Private state holds two different invitation keys; decide which one is right and remove the other. Nothing was replaced.');
+        unset($salts['JLIFE_INVITE_KEY']); atomic_json($salts_file,$salts);
+    }
 }
 function phase(array $c, array &$j, string $name, callable $run): void {
     if(in_array($name,$j['completed'],true)) { return; }
@@ -229,11 +259,19 @@ function phase(array $c, array &$j, string $name, callable $run): void {
     $run(); $j['completed'][]=$name; unset($j['phase']); atomic_json($c['state'].'/installation.json',$j);
 }
 function verification(array $c): array {
+    require_ok(is_file($c['state'].'/invite-key.json'),'The invitation key file state/invite-key.json is missing; restore it from a backup. It is never replaced automatically (an installation made before #341 gets its key from an upgrade).');
     check_code($c,true); $web=web_probe($c); [, $wp]=wp($c,['eval-file',__DIR__.'/wordpress.php',$c['_file'],'verify']);
     require_ok(is_array(json_decode(http_request($c,'/wp-json/'),true)),'REST/rewrite verification failed.');
-    return ['status'=>'complete','open_recipients_eligible'=>open_recipients_eligible($c),'web'=>$web,'wordpress'=>json_decode($wp,true,512,JSON_THROW_ON_ERROR),'code_sha256'=>tree_hash(inventory($c['root'],['wp-content/uploads'])),'installer_code_sha256'=>installer_hash(),'application_commit'=>$c['_manifest']['application_commit'],'content_version'=>$c['_profile']['version'],'verified_at'=>gmdate('c')];
+    $wordpress=json_decode($wp,true,512,JSON_THROW_ON_ERROR); $invite_key=$wordpress['invite_key'] ?? []; unset($wordpress['invite_key']);
+    require_ok(($invite_key['status'] ?? '')==='ready' && ($invite_key['key_id'] ?? '')===installed_invite_key_id($c),'WordPress does not use this installation\'s own invitation key.');
+    return ['status'=>'complete','invite_key'=>$invite_key,'open_recipients_eligible'=>open_recipients_eligible($c),'web'=>$web,'wordpress'=>$wordpress,'code_sha256'=>tree_hash(inventory($c['root'],['wp-content/uploads'])),'installer_code_sha256'=>installer_hash(),'application_commit'=>$c['_manifest']['application_commit'],'content_version'=>$c['_profile']['version'],'verified_at'=>gmdate('c')];
 }
-function complete(array $c, array &$j): void { $j=array_merge($j,verification($c)); atomic_json($c['state'].'/installation.json',$j); }
+function complete(array $c, array &$j): void {
+    $before=$j['invite_key']['key_id'] ?? null; $j=array_merge($j,verification($c)); $id=$j['invite_key']['key_id'];
+    echo 'Invitation key: ready (key id '.$id.")\n";
+    if($before!==null && $before!==$id) { echo 'NOTICE: the invitation key changed since the last verification (was key id '.$before."). Unless you rotated it, restore the earlier state/invite-key.json.\n"; }
+    atomic_json($c['state'].'/installation.json',$j);
+}
 function installer_hash(): string { $files=[];foreach(['installer.php','wordpress.php','runtime.php'] as $name){$files[$name]=hash_file('sha256',__DIR__.'/'.$name);}return tree_hash($files); }
 function install(array $c, bool $resume): void {
     $j=preflight($c);
@@ -285,6 +323,16 @@ function extract_archive(string $archive, string $dest, array $expected): void {
     [, $names]=process_run(['tar','-tzf',$archive]); foreach(explode("\n",trim($names)) as $name) { require_ok(!str_starts_with($name,'/') && !str_contains($name,'..') && !str_contains($name,'\\'),'Unsafe backup archive member.'); }
     mkdir($dest,0700); process_run(['tar','-xzf',$archive,'--no-same-owner','-C',$dest]); require_ok(inventory($dest)===$expected,'Restored archive file hashes differ.');
 }
+/**
+ * Hash of a dump that ignores one thing: MySQL 8 adds a redundant character set to a column's collation
+ * once a table has been imported (`COLLATE utf8mb4_x` becomes `CHARACTER SET utf8mb4 COLLATE utf8mb4_x`,
+ * the same column). Only column definition lines are read this way; every row counts byte for byte.
+ */
+function dump_hash(string $file): string {
+    $in=fopen($file,'rb'); require_ok(is_resource($in),'Cannot read database dump.'); $hash=hash_init('sha256');
+    while(($line=fgets($in))!==false) { hash_update($hash,preg_match('/^  `[^`]+` /',$line)===1?preg_replace('/^(  `[^`]+` [a-z]+(?:\([^)]*\))?) CHARACTER SET (\w+) COLLATE (\2_\w+)/','$1 COLLATE $3',$line):$line); }
+    fclose($in); return hash_final($hash);
+}
 function restore(array $c, string $source, string $sha): void {
     require_ok(preflight($c)===null,'Restore target must be fresh and empty.'); $source=directory($source);
     require_ok(hash_equals($sha,hash_file('sha256',$source.'/manifest.json')),'Backup manifest pin mismatch.'); $m=read_json($source.'/manifest.json');
@@ -295,14 +343,16 @@ function restore(array $c, string $source, string $sha): void {
     require_ok(!in_array(read_json($c['mail_file'])['mode'] ?? '',['smtp','delegated'],true),'Real delivery must remain blocked during restore.');
     require_ok($m['receipt']['installation_id']!==$c['installation_id'],'Scratch/recovery generation needs a new installation ID and independent target.');
     $j=prepare($c); $j['status']='restoring'; atomic_json($c['state'].'/installation.json',$j); $work=$c['state'].'/recovery-source';mkdir($work,0700);
-    extract_archive($source.'/wordpress.tar.gz',$work.'/wordpress',$m['wordpress_files']);extract_archive($source.'/photos.tar.gz',$work.'/photos',$m['photo_files']);extract_archive($source.'/state.tar.gz',$work.'/state',$m['state_files']);
+    extract_archive($source.'/wordpress.tar.gz',$work.'/wordpress',$m['wordpress_files']);extract_archive($source.'/photos.tar.gz',$work.'/photos',$m['photo_files']);
+    // Never extract state.tar.gz here: it holds the source's salts and invitation key, and this target has its own. Its checksum was verified above.
     foreach($m['wordpress_files'] as $name=>$hash) { if(!in_array($name,['wp-config.php','.latoc-owner.json','.htaccess'],true)) { put_known($c['root'].'/'.$name,file_get_contents($work.'/wordpress/'.$name)); } }
     put_known($c['root'].'/wp-config.php',configuration_php($c),0600);
     install_rewrites($c);
     foreach($m['photo_files'] as $name=>$hash) { put_known($c['photos'].'/'.$name,file_get_contents($work.'/photos/'.$name),0600); }
     check_code($c,true); web_probe($c);
     wp($c,['db','import',$source.'/database.sql']); $test=$c['state'].'/restored-database.sql'; export_database($c,$test);
-    require_ok(hash_equals($m['files']['database.sql'],hash_file('sha256',$test)),'Raw restored database differs before URL/identity rebind; retain target for inspection.');
+    $raw_match=hash_equals($m['files']['database.sql'],hash_file('sha256',$test));
+    require_ok($raw_match || hash_equals(dump_hash($source.'/database.sql'),dump_hash($test)),'Raw restored database differs before URL/identity rebind; retain target for inspection.');
     if($m['url']!==$c['url']) {
         // Bind network routing before loading WordPress at the scratch hostname.
         $db=database($c); $prefix=$c['database']['prefix'];
@@ -313,7 +363,7 @@ function restore(array $c, string $source, string $sha): void {
     }
     wp($c,['eval-file',__DIR__.'/wordpress.php',$c['_file'],'restore-bind']);
     wp($c,['user','update',$c['administrator']['login'],'--user_email='.$c['administrator']['email'],'--prompt=user_pass'],$c['administrator']['password']."\n");
-    $j['restore']=['source_manifest_sha256'=>$sha,'raw_database_match'=>true,'all_archive_files_match'=>true,'url_rebound'=>$m['url']!==$c['url'],'independent_salts'=>true,'administrator_credentials_rebound'=>true]; complete($c,$j); echo "Matched restore verified in new independent generation; prior installation untouched.\n";
+    $j['restore']=['source_manifest_sha256'=>$sha,'raw_database_match'=>$raw_match,'database_match'=>true,'all_archive_files_match'=>true,'url_rebound'=>$m['url']!==$c['url'],'independent_salts'=>true,'independent_invite_key'=>true,'administrator_credentials_rebound'=>true]; complete($c,$j); echo "Matched restore verified in new independent generation; prior installation untouched.\n";
 }
 
 // ---------------------------------------------------------------------------
@@ -558,12 +608,14 @@ function upgrade(array $c, array $o): void {
         atomic_json($c['state'].'/installation.json',$j); unlink($candidate);
         echo json_encode(['result'=>'already-deployed','application_commit'=>$j['application_commit'],'ref'=>$o['deploy-ref'],'php'=>$j['web']['php'],'schema'=>installed_schema($c),'smoke_checks'=>count($passed)])."\n"; return;
     }
+    $invite_key_before=installed_invite_key_id($c);
+    require_ok(!isset($j['invite_key']) || $invite_key_before!==null,'The invitation key file state/invite-key.json is missing; restore it from a backup before upgrading. Nothing changed.');
     // 4. Verified matched backup while web requests are held. Stop on any failure.
     check_backup_space($c);
     $u=['status'=>'in-progress','completed'=>[],'started_at'=>gmdate('c'),'deploy'=>['ref'=>$o['deploy-ref'],'sha'=>$o['deploy-sha']],
         'from'=>['config_sha256'=>$c['_config_hash'],'manifest_sha256'=>$c['manifest_sha256'],'application_commit'=>$j['application_commit'] ?? null,'code_sha256'=>$j['code_sha256'],'installer_code_sha256'=>$j['installer_code_sha256'] ?? null],
         'to'=>['config_sha256'=>$n['_config_hash'],'manifest_sha256'=>$n['manifest_sha256'],'application_commit'=>$n['_manifest']['application_commit'],'installer_code_sha256'=>installer_hash()],
-        'schema_before'=>$have,'schema_target'=>$target];
+        'schema_before'=>$have,'schema_target'=>$target,'invite_key_before'=>$invite_key_before];
     put_known($c['state'].'/maintenance','Installer upgrade in progress',0600);
     try {
         test_interrupt($c,'backup');
@@ -595,6 +647,11 @@ function run_upgrade(array $c, array $n, array $j, string $candidate): void {
             write_atomic($mu.'/latoc-operator.php',(string)file_get_contents(__DIR__.'/runtime.php'),0644);
             check_code($c,true);
         });
+        // An installation made before #341 gets its key here; an existing key is kept.
+        $step('invite-key',static function() use($c,&$j): void {
+            ensure_invite_key($c); $id=installed_invite_key_id($c); $before=$j['upgrade']['invite_key_before'] ?? null;
+            require_ok($before===null || $before===$id,'The invitation key changed during the upgrade; investigate before reopening.');
+        });
         $step('schema',static function() use($c,&$j): void {
             [, $out]=wp($c,['eval-file',__DIR__.'/wordpress.php',$c['_file'],'schema']);
             $after=installed_schema($c);
@@ -611,7 +668,7 @@ function run_upgrade(array $c, array $n, array $j, string $candidate): void {
         unset($final['upgrade']); $final['upgrades'][]=$u;
         $final['deployment']=['ref'=>$u['deploy']['ref'],'sha'=>$u['deploy']['sha'],'deployed_at'=>$u['completed_at'],'backup'=>$u['backup']];
         atomic_json($journal,$final); unlink($candidate);
-        echo json_encode(['result'=>'upgraded','from_commit'=>$u['from']['application_commit'],'application_commit'=>$final['application_commit'],'ref'=>$u['deploy']['ref'],'backup'=>$u['backup'],'php'=>$final['web']['php'],'schema'=>$u['schema_after'],'smoke_checks'=>count($passed)])."\n";
+        echo json_encode(['result'=>'upgraded','from_commit'=>$u['from']['application_commit'],'application_commit'=>$final['application_commit'],'ref'=>$u['deploy']['ref'],'backup'=>$u['backup'],'php'=>$final['web']['php'],'invite_key'=>$final['invite_key'],'schema'=>$u['schema_after'],'smoke_checks'=>count($passed)])."\n";
     } catch(Throwable $e) {
         // Fail closed: hold web traffic and leave the journal "upgrading" for an explicit rerun or recovery handoff.
         if(!is_file($maintenance)) { @file_put_contents($maintenance,'Installer upgrade failed; recovery handoff required'); @chmod($maintenance,0600); }

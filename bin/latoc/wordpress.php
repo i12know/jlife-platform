@@ -32,7 +32,10 @@ if ( 'bind' === $task ) {
 	$fluent_active = in_array( 'fluent-smtp/fluent-smtp.php', (array) get_option( 'active_plugins', array() ), true )
 		|| array_key_exists( 'fluent-smtp/fluent-smtp.php', (array) get_site_option( 'active_sitewide_plugins', array() ) );
 	if ( ( 'delegated' === $mail_mode && ( ! $fluent_active || ! defined( 'FLUENTMAIL_LOG_OFF' ) || true !== FLUENTMAIL_LOG_OFF ) ) || ( 'smtp' === $mail_mode && $fluent_active ) ) { WP_CLI::error( 'Mail mode and FluentSMTP state disagree.' ); }
-	echo wp_json_encode( array( 'core' => get_bloginfo( 'version' ), 'php' => PHP_VERSION, 'schema' => get_option( 'jlife_challenges_db_version' ), 'sites' => 1, 'reminders' => 'off' ) );
+	// Invitation key (#341): the state and the short non-secret id only, never the key.
+	$invite_key = array( 'status' => jlife_challenges_invite_key_status(), 'key_id' => jlife_challenges_invite_key_id() );
+	if ( 'ready' !== $invite_key['status'] ) { WP_CLI::error( 'Invitation key is not ready: ' . $invite_key['status'] ); }
+	echo wp_json_encode( array( 'core' => get_bloginfo( 'version' ), 'php' => PHP_VERSION, 'schema' => get_option( 'jlife_challenges_db_version' ), 'sites' => 1, 'reminders' => 'off', 'invite_key' => $invite_key ) );
 } elseif ( 'schema' === $task ) {
 	// Explicit upgrade step (#337). Loading WordPress already ran each plugin's
 	// plugins_loaded upgrade; call them again (idempotent) and verify the

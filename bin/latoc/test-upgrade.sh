@@ -33,8 +33,9 @@ PASSES=0
 SERVER_PID=""
 
 SERVER2_PID=""
+SERVER3_PID=""
 FLUENTSMTP_SHA256=42ba4c0072420fcfe5e83fc2aa25ae866b387d69a623ce72bffaaa586c7f30b8
-cleanup() { [ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null || true; [ -n "$SERVER2_PID" ] && kill "$SERVER2_PID" 2>/dev/null || true; }
+cleanup() { [ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null || true; [ -n "$SERVER2_PID" ] && kill "$SERVER2_PID" 2>/dev/null || true; [ -n "$SERVER3_PID" ] && kill "$SERVER3_PID" 2>/dev/null || true; }
 trap cleanup EXIT
 fail() { echo "FAIL: $*" >&2; [ -f "$W/server.log" ] && tail -n 20 "$W/server.log" >&2; exit 1; }
 pass() { PASSES=$((PASSES + 1)); echo "PASS $*"; }
@@ -470,6 +471,86 @@ pass "without J-Life's FluentSMTP route in this tree, delegated mode refuses eve
 fi
 installer verify --config="$DCFG"
 pass "delegated installation verifies with FluentSMTP configured"
+
+# --- 9. An installation made before the invitation key (#341) --------------------
+# Genuine older tools and plugins from main, not the current ones with something removed.
+OLD_SHA=7b14bcb9546b7a8201d652e8d1b0869963b4d45c
+git -C "$REPO" cat-file -e "$OLD_SHA^{commit}" 2>/dev/null || git -C "$REPO" fetch -q --depth=1 origin "$OLD_SHA"
+K="$W/keyless"; KPORT=8097; KHOST=latoc-ci-keyless.test; KURL="http://$KHOST"; KDB=latoc_upgrade_ci_key
+mkdir -p "$K"/{old,root,state,photos,backups,private,releases}; chmod 755 "$K/root" "$K/releases"
+git -C "$REPO" archive "$OLD_SHA" bin/latoc plugins LICENSE THIRD_PARTY_NOTICES.md | tar -x -C "$K/old"
+mysql -uroot -proot -h127.0.0.1 -e "CREATE DATABASE $KDB; GRANT ALL ON $KDB.* TO '$DB_USER'@'%'" 2>/dev/null
+make_inputs "$K/inputs" "$K/old/plugins"
+cp "$W/polylang.3.9.2.zip" "$K/inputs/"
+"$PHP" -r 'require $argv[1]; atomic_json($argv[2]."/manifest.json",["commit"=>$argv[3],"files"=>inventory($argv[2],["manifest.json"])]);' "$K/old/bin/latoc/installer.php" "$K/inputs" "$OLD_SHA"
+"$PHP" "$K/old/bin/latoc/assemble.php" "$K/inputs" "$W/core" "$W/private/profile.json" "$K/releases/old" > "$K/assemble.txt"
+KID="$INSTALLATION_ID-key"; KCFG="$K/private/installation.json"
+jq --arg id "$KID" --arg url "$KURL" --arg probe "http://127.0.0.1:$KPORT" --arg k "$K" --arg db "$KDB" --arg sha "$(sed -n 's/.*SHA256: //p' "$K/assemble.txt")" '
+  .installation_id=$id | .url=$url | .probe_origin=$probe | .root=$k+"/root" | .state=$k+"/state" | .photos=$k+"/photos" | .backups=$k+"/backups"
+  | .bundle=$k+"/releases/old" | .manifest_sha256=$sha | .database.name=$db | .mail_file=$k+"/private/mail.json"' "$CFG" > "$KCFG"
+jq --arg url "$KURL" '.site_url=$url' "$W/private/mail.json" > "$K/private/mail.json"
+chmod 600 "$K/private/"*.json
+PHP_CLI_SERVER_WORKERS=4 "$PHP" -S "127.0.0.1:$KPORT" -t "$K/root" "$REPO/bin/cloud-dev-router.php" >"$K/server.log" 2>&1 &
+SERVER3_PID=$!
+kwp() { "$PHP" "$W/cli/wp-cli.phar" --path="$K/root" --url="$KURL" "$@"; }
+"$PHP" "$K/old/bin/latoc/installer.php" install --config="$KCFG" >/dev/null
+kwp eval-file "$TOOLS/test-upgrade-fixture.php" >/dev/null
+"$PHP" "$K/old/bin/latoc/installer.php" verify --config="$KCFG" >/dev/null
+[ ! -e "$K/state/invite-key.json" ] && ! kwp jlife invite-key status > "$W/out.txt" 2>&1 || fail "the older installation unexpectedly has a key"
+pass "installation made by the older installer has no invitation key"
+kstage() {
+  rm -rf "$K/inputs-$1"; make_inputs "$K/inputs-$1" "$2"
+  installer stage --config="$KCFG" --inputs="$K/inputs-$1" --commit="$1" --output="$K/releases/$1" --candidate="$K/private/candidate-$1.json"
+}
+kup() {
+  installer upgrade --config="$KCFG" --candidate="$K/private/candidate-$1.json" --deploy-sha="$1" --backup-name="$2" --deploy-ref=main \
+    --expect-url="$KURL" --expect-installation="$KID" --expect-php=8.4
+}
+kkeep() { # everything a key must not touch
+  sha256sum "$K/root/wp-config.php" "$K/state/salts.json"
+  "$PHP" "$TOOLS/test-upgrade-state.php" "$KCFG" | jq -c '[.data,.uploads,.photos,.mail]'
+  mysql -uroot -proot -h127.0.0.1 -N -B "$KDB" -e "SELECT id, invite_hash FROM latoc_jlife_groups ORDER BY id" 2>/dev/null
+}
+kid() { jq -r .invite_key.key_id "$K/state/installation.json"; }
+KEEP="$(kkeep)"
+kstage "$NEXT" "$W/src-next" >/dev/null
+LATOC_TEST_INTERRUPT=invite-key refuse "interrupted before the key is made" "Upgrade NOT complete" kup "$NEXT" key-next
+[ -f "$K/state/maintenance" ] && [ ! -e "$K/state/invite-key.json" ] || fail "interruption at invite-key"
+kup "$NEXT" key-next-retry | tee "$K/upgrade.txt"
+KEY_ID="$(kid)"
+[ "$(tail -n 1 "$K/upgrade.txt" | jq -r '.result+" "+.invite_key.status+" "+.invite_key.key_id')" = "upgraded ready $KEY_ID" ] || fail "upgrade result lacks the key state"
+[ "$(stat -c %a "$K/state/invite-key.json")" = 600 ] || fail "key file is not owner-only"
+[ "$KEEP" = "$(kkeep)" ] || { diff <(echo "$KEEP") <(kkeep) || true; fail "making the key changed something else"; }
+kwp jlife invite-key status | tee "$W/out.txt"
+grep -qF "$KEY_ID" "$W/out.txt" || fail "WordPress reports another key id"
+pass "upgrade gives the older installation its own key; wp-config.php, salts, data and invitation hashes unchanged"
+KEY_FILE="$(sha256sum "$K/state/invite-key.json")"
+kstage "$NEXT2" "$W/src-next2" >/dev/null
+kup "$NEXT2" key-next2 >> "$K/upgrade.txt"
+[ "$(kid)" = "$KEY_ID" ] && [ "$KEY_FILE" = "$(sha256sum "$K/state/invite-key.json")" ] || fail "a second upgrade changed the key"
+pass "a second upgrade keeps the key"
+# The earlier workaround kept the key in salts.json: it moves, with the same value.
+jq --slurpfile k "$K/state/invite-key.json" '.JLIFE_INVITE_KEY=$k[0].key' "$K/state/salts.json" > "$K/salts.tmp"
+chmod 600 "$K/salts.tmp"; mv "$K/salts.tmp" "$K/state/salts.json"; mv "$K/state/invite-key.json" "$K/private/key.keep"
+kstage "$NEXT3" "$W/src-next3" >/dev/null
+jq 'del(.invite_key)' "$K/state/installation.json" > "$K/j.tmp"; chmod 600 "$K/j.tmp"; mv "$K/j.tmp" "$K/state/installation.json"
+kup "$NEXT3" key-next3 >> "$K/upgrade.txt"
+[ "$(kid)" = "$KEY_ID" ] && [ "$KEEP" = "$(kkeep)" ] || fail "moving the key out of salts.json changed the key or something else"
+pass "a key kept in salts.json moves to its own file with the same id"
+# A lost or damaged key is reported, never replaced.
+mv "$K/state/invite-key.json" "$K/private/key.keep"
+refuse "verify with a missing key file" "It is never replaced automatically" installer verify --config="$KCFG"
+kstage "$NEXT" "$W/src-next" >/dev/null
+refuse "upgrade with a missing key file" "Nothing changed" kup "$NEXT" key-lost
+printf '{"format":1,"key":"broken"}\n' > "$K/state/invite-key.json"
+refuse "upgrade with a damaged key file" "malformed" kup "$NEXT" key-bad
+[ "$(cat "$K/state/invite-key.json")" = '{"format":1,"key":"broken"}' ] && [ ! -e "$K/state/maintenance" ] || fail "a damaged key file was touched"
+mv "$K/private/key.keep" "$K/state/invite-key.json"
+installer verify --config="$KCFG" >> "$K/upgrade.txt"
+pass "a missing or damaged key is refused, kept as it is, and works again once restored"
+KEY_TEXT="$(jq -r .key "$K/state/invite-key.json")"
+! grep -rqF -- "$KEY_TEXT" "$K/upgrade.txt" "$W/out.txt" "$K/server.log" "$K/state/installation.json" "$K/root" "$K"/backups/*/database.sql "$K"/backups/*/manifest.json || fail "the key appears in output, a log, a receipt, the site root or a database dump"
+pass "the key appears in no output, log, receipt, web file or database dump"
 
 [ "$PRODUCTION_BEFORE" = "$(find "$W/production-root" -type f -exec sha256sum {} + | sort)" ] || fail "decoy live root changed"
 [ "$(mysql -uroot -proot -h127.0.0.1 -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='latoc_production'" 2>/dev/null)" = 0 ] || fail "decoy live database changed"

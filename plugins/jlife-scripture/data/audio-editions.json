@@ -33,7 +33,7 @@
       "name_vi": "Kinh Thánh tiếng Việt bản cũ (UBS 1998), bản đọc kịch hóa do Hosanna thu âm năm 2007",
       "books": ["MAT", "MRK", "LUK", "JHN", "ACT"],
       "enabled": true,
-      "approval_evidence": "J-Life has Bible Brain API access. Bible Brain Support confirmed selected verse-range playback on 2026-12-09 (ticket #102844, reviewed by EVA). Evidence: https://github.com/i12know/jlife-platform/issues/289#issuecomment-7588087089. Support identified this streaming-only recording as Vietnamese Old Version (UBS 1998), dramatized, recorded by Hosanna in 2007. On 2026-12-10, native Vietnamese participant Dien confirmed that the audio matches the Kinh Thánh 1925 text used in LATOC, supporting the existing kt1925 pairing.",
+      "approval_evidence": "J-Life has Bible Brain API access. Bible Brain Support confirmed selected verse-range playback on 2026-12-09 (ticket #102844, reviewed by EVA). Evidence: https://github.com/i12know/jlife-platform/issues/289#issuecomment-7588087089. Support identified this streaming-only recording as Vietnamese Old Version (UBS 1998), dramatized, recorded by Hosanna in 2007. On 2026-12-10, a native Vietnamese participant confirmed that the audio matches the Kinh Thánh 1925 text used in LATOC, supporting the existing kt1925 pairing.",
       "approval_scope": "LATOC hosted QA and the proposed LATOC production beta, for signed-in listeners allowed by Scripture audio access. Streaming only with provider attribution and terms. Each other installation needs its own Bible Brain access."
     }
   ]

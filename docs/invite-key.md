@@ -9,8 +9,8 @@ invitations"). Owner decision 2026-12-04 (Option A on #330).
 **Never** put a real key in this repository, an issue or PR comment, a chat, a
 log, a screenshot or QA evidence. Generating and installing keys on staging and
 production is an owner step under the normal release gates; nothing in this
-document authorizes it by itself. Provisioning and checking the key in the portable
-installer and the deploy scripts is tracked in #341, a gate before production.
+document authorizes it by itself. Checking the key in the production deploy
+scripts is tracked in #341.
 
 ## What the key does, and what happens without it
 
@@ -24,6 +24,33 @@ installer and the deploy scripts is tracked in #341, a gate before production.
   the cipher) the plugin keeps the earlier behaviour: a code is shown once.
   This is reported, not silent: administrators see a red notice in wp-admin,
   and `wp jlife invite-key status` exits with an error.
+
+## Installations made with the portable installer
+
+The installer (`bin/latoc/installer.php`, #341) does the Provision steps itself:
+
+- A fresh install makes a random key in `<state>/invite-key.json` (mode 600,
+  outside the web root). An installation made before this existed gets one from
+  its next guarded `upgrade`. Don't edit the installer-owned `wp-config.php`;
+  its bytes are pinned and stay the same.
+- A rerun, resume or upgrade keeps the key. If the file is missing or damaged,
+  `verify` and `upgrade` refuse and say so; the installer never makes a
+  replacement by itself. A key an operator had put in `<state>/salts.json` moves
+  to its own file with the same value on upgrade.
+- `install`, `upgrade` and `verify` show only `ready` and the key id, and the
+  receipt (`<state>/installation.json`) records the same two values.
+- **The matched backup contains this key** (inside `state.tar.gz`, next to the
+  salts and the private configuration). Treat the whole backup as a secret, and
+  keep a separate copy of the key as in step 3 below.
+- `restore` builds an independent installation with new salts **and its own new
+  key**, so it does not preserve existing invitations: old codes stop working
+  and groups need new ones. The source's key and salts are never copied into it.
+- To rotate: save the old key's text to a private file, replace the `key` value
+  in `<state>/invite-key.json` with a newly generated one (mode 600, same owner),
+  run `reencrypt` as under Rotation, then `verify`. It prints a notice that the
+  key id changed; that is expected once.
+
+The rest of this page applies to installations set up by hand.
 
 ## Provision (once per installation)
 
@@ -63,10 +90,9 @@ installer and the deploy scripts is tracked in #341, a gate before production.
    A code is stored only when it matches the group's current hash; nothing
    rotates and only counts are printed and audited (`invite_backfill`).
 
-Installation tooling (the portable installer and the deploy workflow) should
-provision and validate this key as part of first install; until it does, the
-readiness check above is the gate. Tracked as an operational follow-up of
-#330.
+The portable installer provisions and validates this key (above). For an
+installation set up by hand or by another deploy workflow, the readiness check
+above is the gate (#341).
 
 ## Backup and restore
 

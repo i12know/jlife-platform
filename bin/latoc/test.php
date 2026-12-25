@@ -44,6 +44,12 @@ try {
     mkdir($dir.'/root');mkdir($dir.'/state');
     file_put_contents($dir.'/root/index.php','<?php throw new Exception("MUST NEVER EXECUTE");');
     refuses(static fn()=>preflight(['root'=>$dir.'/root','state'=>$dir.'/state','_apache_preamble'=>'']),'unknown nonempty root refused without WordPress/database load');
+    $column="CREATE TABLE `t` (\n  `a` varchar(9) %sCOLLATE utf8mb4_unicode_520_ci NOT NULL,\n  `b` longtext %sCOLLATE utf8mb4_bin\n);\nINSERT INTO `t` VALUES ('%s');\n";
+    $dump=static function(string $set,string $row) use($dir,$column): string { file_put_contents($dir.'/dump.sql',sprintf($column,$set,$set,$row));return dump_hash($dir.'/dump.sql'); };
+    $plain=$dump('','x');
+    check($dump('CHARACTER SET utf8mb4 ','x')===$plain,'a redundant character set is not a database difference');
+    check($dump('CHARACTER SET latin1 ','x')!==$plain,'another character set is a difference');
+    check($dump('','y')!==$plain&&$dump('','  `a` text CHARACTER SET utf8mb4 COLLATE utf8mb4_bin')!==$dump('','  `a` text COLLATE utf8mb4_bin'),'row data is compared byte for byte');
     mkdir($dir.'/switch');$switched=['_apache_preamble'=>"# rules\n# LATOC QA switch: ".$dir."/switch\nRewriteEngine On\n"];
     check(anonymous_status(['_apache_preamble'=>'AuthType Basic'])===401,'without the switch strangers must get the password prompt');
     check(anonymous_status($switched)===503,'switch with no file is closed');
@@ -72,8 +78,33 @@ try {
         check((fileperms($dir.'/private-new/nested/photo')&0777)===0600,'private file remains0600');
         check(umask()===0077,'directory creation preserves caller umask');
     } finally { umask($mask); }
+    // The installer-owned invitation key (#341).
+    check(hash('sha256',configuration_php(['_file'=>'/private/installation.json','state'=>'/private/state']))==='b3c952756894e363ccee8608fe3be91e4f5ad38e09789b48d792915fb91e4028','wp-config.php bytes unchanged for existing installations');
+    mkdir($dir.'/keys');$k=['state'=>$dir.'/keys'];$key_file=$dir.'/keys/invite-key.json';$fake=base64_encode(str_repeat("\x01",32));
+    atomic_json($dir.'/keys/salts.json',['AUTH_KEY'=>'synthetic']);
+    check(installed_invite_key_id($k)===null,'an installation without a key is reported as such');
+    ensure_invite_key($k);$first=file_get_contents($key_file);
+    check(strlen(base64_decode(read_json($key_file)['key'],true))===32&&(fileperms($key_file)&0777)===0600,'generated key is 32 bytes, owner-only');
+    ensure_invite_key($k);check(file_get_contents($key_file)===$first&&read_json($dir.'/keys/salts.json')===['AUTH_KEY'=>'synthetic'],'an existing key and the salts are never replaced');
+    unlink($key_file);ensure_invite_key($k);check(file_get_contents($key_file)!==$first,'each generation is random');
+    unlink($key_file);atomic_json($dir.'/keys/salts.json',['AUTH_KEY'=>'synthetic','JLIFE_INVITE_KEY'=>$fake]);$id=installed_invite_key_id($k);ensure_invite_key($k);
+    check(read_json($key_file)['key']===$fake&&installed_invite_key_id($k)===$id&&read_json($dir.'/keys/salts.json')===['AUTH_KEY'=>'synthetic'],'a key kept in salts.json moves with the same id');
+    atomic_json($dir.'/keys/salts.json',['AUTH_KEY'=>'synthetic','JLIFE_INVITE_KEY'=>$fake]);ensure_invite_key($k);
+    check(read_json($dir.'/keys/salts.json')===['AUTH_KEY'=>'synthetic'],'an interrupted move finishes on rerun');
+    $other=base64_encode(str_repeat("\x02",32));atomic_json($dir.'/keys/salts.json',['JLIFE_INVITE_KEY'=>$other]);
+    refuses(static fn()=>ensure_invite_key($k),'two different keys refused');
+    check(read_json($key_file)['key']===$fake&&read_json($dir.'/keys/salts.json')['JLIFE_INVITE_KEY']===$other,'refusal leaves both keys in place');
+    foreach(['{broken','{"format":1}','{"key":["x"]}','{"key":"'.base64_encode('short').'"}'] as $i=>$bad) {
+        file_put_contents($key_file,$bad);atomic_json($dir.'/keys/salts.json',['AUTH_KEY'=>'synthetic']);
+        refuses(static fn()=>ensure_invite_key($k),'malformed key file refused '.$i);
+        check(file_get_contents($key_file)===$bad,'malformed key file kept for repair '.$i);
+    }
+    atomic_json($dir.'/state/invite-key.json',['format'=>1,'key'=>$fake]);
     define('ABSPATH',$dir.'/root/');define('WP_CLI',true);define('JLIFE_INSTALL_STATE',$dir.'/state');define('JLIFE_INSTALL_MAIL',$dir.'/mail.json');mkdir($dir.'/state/mail',0700);
     require __DIR__.'/runtime.php';
+    check(defined('JLIFE_INVITE_KEY')&&JLIFE_INVITE_KEY===$fake,'runtime supplies the key from private state');
+    file_put_contents($dir.'/state/invite-key.json','{broken');check(latoc_operator_invite_key()==='','runtime reads a broken key file as missing');
+    unlink($dir.'/state/invite-key.json');check(latoc_operator_invite_key()==='','runtime reports a missing key file as missing');
     $guard=$filters['pre_wp_mail'][0];$message=['to'=>['tester@example.test'],'subject'=>'synthetic','message'=>'synthetic','headers'=>[]];
     atomic_json($dir.'/mail.json',['site_url'=>'https://example.test','mode'=>'blocked']);check($guard(null,$message)===false,'blocked mode cannot dispatch');
     atomic_json($dir.'/mail.json',['site_url'=>'https://wrong.test','mode'=>'capture']);check($guard(null,$message)===false,'wrong site binding cannot dispatch');

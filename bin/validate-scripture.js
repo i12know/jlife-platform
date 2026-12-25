@@ -85,6 +85,13 @@ function validateRegistry() {
     check(`registry: ${lang} has a label and an embed flag`, nonEmpty(l.label) && typeof l.embed === 'boolean');
   }
 
+  // Optional versions (#331): links only, off unless a site option names one, never in the main list.
+  for (const v of reg.optional_versions || []) {
+    const p = versionProblems(v);
+    check(`registry: optional version ${v.key || '?'} is a well-formed link, a default nowhere by itself`,
+      p.length === 0 && v.source === 'link' && v.enabled && v.default_for.length === 0 && !byKey.has(v.key), p.join(', '));
+  }
+
   // Allowlist rules from #139.
   for (const code of ['ERV', 'BPT']) {
     const v = versions.find((x) => x.short_code === code);

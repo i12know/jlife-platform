@@ -127,6 +127,46 @@ class Test_Registry extends Jlife_Scripture_TestCase {
 	}
 
 	/**
+	 * KJV is not part of any site's list unless the option asks for it (#331).
+	 */
+	public function test_optional_kjv_changes_nothing_without_the_option() {
+		$file = jlife_scripture_registry_file();
+		$this->assertSame( $file, jlife_scripture_with_english_default( $file ) );
+		$this->assertNull( jlife_scripture_get_version( 'kjv' ) );
+		$before = jlife_scripture_registry();
+		update_option( 'jlife_scripture_english_default', 'nlt' );
+		$this->assertSame( $before, jlife_scripture_registry(), 'only an optional version can be named' );
+		$user = $this->participant( 'en_US' );
+		$this->assertWPError( jlife_scripture_set_user_choice( $user, array( 'primary' => 'kjv' ) ) );
+	}
+
+	/**
+	 * With the option: KJV links are the English default and fallback, with no
+	 * load error; Vietnamese is unchanged; API.Bible versions need a key.
+	 */
+	public function test_optional_kjv_is_the_english_default() {
+		$vi = jlife_scripture_reader_choice( 'vi' );
+		update_option( 'jlife_scripture_english_default', 'kjv' );
+		$choice = jlife_scripture_reader_choice( 'en' );
+		$this->assertSame( 'kjv', $choice['version']['key'] );
+		$this->assertFalse( $choice['native'] );
+		$this->assertSame( 'KJV', $choice['fallback']['source_id'] );
+		$this->assertSame( $vi, jlife_scripture_reader_choice( 'vi' ) );
+
+		$html = jlife_scripture_render_day( $this->day( 'John 1:1-18' ), $this->participant( 'en_US' ) );
+		$this->assertStringContainsString( 'version=KJV', $html );
+		$this->assertStringNotContainsString( 'version=ERV', $html );
+		$this->assertStringNotContainsString( 'could not be loaded', $html );
+		$this->assertStringNotContainsString( 'jls-text', $html );
+
+		$this->assertSame( array( 'erv', 'kjv' ), array_keys( jlife_scripture_selectable_versions()['en'] ), 'no API.Bible key: its versions are not offered' );
+		add_filter( 'jlife_scripture_audio_host_secrets', static fn() => array( str_repeat( 'a', 40 ), str_repeat( 'b', 40 ) ) );
+		$this->assertTrue( jlife_scripture_credential_store( 'apibible', 'EXAMPLE-NOT-A-REAL-KEY' ) );
+		$this->assertSame( array( 'nlt', 'nkjv', 'csb', 'erv', 'kjv' ), array_keys( jlife_scripture_selectable_versions()['en'] ) );
+		$this->assertSame( 'kjv', jlife_scripture_default_version( 'en' )['key'], 'a key does not move the default' );
+	}
+
+	/**
 	 * Moving the English and Vietnamese defaults to ERV/BPT (once Bible League
 	 * licenses them) is a registry edit only.
 	 */
