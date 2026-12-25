@@ -97,7 +97,7 @@ function jlife_scripture_with_english_default( $doc ) {
 	$key = (string) get_option( 'jlife_scripture_english_default', '' );
 	$add = null;
 	foreach ( '' === $key ? array() : (array) ( $doc['optional_versions'] ?? array() ) as $v ) {
-		if ( $key === ( $v['key'] ?? '' ) && 'en' === ( $v['language'] ?? '' ) && 'link' === ( $v['source'] ?? '' ) ) {
+		if ( ( $v['key'] ?? '' ) === $key && 'en' === ( $v['language'] ?? '' ) && 'link' === ( $v['source'] ?? '' ) ) {
 			$add = $v;
 		}
 	}
