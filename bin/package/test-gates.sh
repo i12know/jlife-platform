@@ -55,6 +55,28 @@ refused "approval from another commit" "needs the same commit" \
   bash "$W/repo/bin/package/latoc-dist.sh" --app="$TOOLING" --output="$W/dist"
 [ -z "$(find "$W/dist" -type f)" ] || fail "a refused release build left a file"
 
+# --- Private evaluation build: its own approval, never a way to a public one ------
+evaluation() { env -u GITHUB_ACTIONS bash "$W/repo/bin/package/latoc-dist.sh" --output="$W/dist" --evaluation "$@"; }
+profile() { jq "$1" "$TOOLING/profiles/latoc-evaluation.json" > "$W/repo/profiles/latoc-evaluation.json"; }
+commit() { git -C "$W/repo" -c user.name=CI -c user.email=ci@example.test -c commit.gpgsign=false commit -qam "Synthetic change"; }
+approve='.approved_for_private_evaluation=true | .private_evaluation_terms="Synthetic terms." | .approved_for_this_deployment=false | .public_redistribution_approved=false'
+profile "$approve | .approved_for_private_evaluation=false"; commit
+refused "evaluation without its approval" "not approved for private evaluation" evaluation
+profile "$approve | del(.private_evaluation_terms)"; commit
+refused "evaluation approval without terms" "not approved for private evaluation" evaluation
+profile "$approve"
+refused "evaluation with an uncommitted approval" "uncommitted changes" evaluation
+commit
+refused "evaluation of another commit" "needs the same commit" evaluation --app="$TOOLING"
+refused "evaluation combined with a test build" "cannot be combined" evaluation --unapproved-test
+refused "evaluation build on GitHub" "never on GitHub" env GITHUB_ACTIONS=true bash "$W/repo/bin/package/latoc-dist.sh" --output="$W/dist" --evaluation
+refused "public build with only the evaluation approval" "not approved for public redistribution" bash "$W/repo/bin/package/latoc-dist.sh" --output="$W/dist"
+# With everything in order it gets past the rights gate, to the next check.
+refused "approved evaluation with a tampered core" "archive differs from the pinned SHA256" evaluation --core-archive="$W/tampered.tar.gz"
+[ -z "$(find "$W/dist" -type f)" ] || fail "a refused evaluation build left a file"
+! grep -qE -- '--evaluation|-EVALUATION' "$TOOLING/.github/workflows/package-latoc.yml" || fail "the GitHub workflow must not know about evaluation builds"
+echo "PASS the GitHub workflow has no evaluation build"
+
 # --- Release source --------------------------------------------------------------
 G="$W/git"
 git init -q "$G"

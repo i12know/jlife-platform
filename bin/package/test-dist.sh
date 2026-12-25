@@ -52,7 +52,11 @@ jq . "$PKG/RELEASE.json"
 [ "$(release .polylang.sha256)" = "$(sha256sum "$PKG/bundle/polylang.$(release .polylang.version).zip" | awk '{print $1}')" ] || fail "RELEASE.json Polylang hash"
 [ "$(release .installer.code_sha256)" = "$("$PHP" -r 'require $argv[1]; echo installer_hash();' "$PKG/tools/installer.php")" ] || fail "RELEASE.json installer hash"
 for f in OPERATOR-GUIDE EVALUATOR-ACCEPTANCE CONTENT-NOTICE README-FIRST; do [ -s "$PKG/$f.md" ] || fail "$f.md is missing"; done
-if [[ "$ZIP" != *UNAPPROVED-TEST* ]]; then ! grep -q 'OWNER TO CONFIRM' "$PKG/CONTENT-NOTICE.md" || fail "a shareable package still has open rights placeholders"; fi
+case "$(basename "$ZIP")" in *-UNAPPROVED-TEST.zip) KIND=unapproved-test ;; *-EVALUATION.zip) KIND=evaluation ;; *) KIND=public ;; esac
+[ "$(release .build_kind)" = "$KIND" ] || fail "RELEASE.json build kind differs from the file name"
+[ "$(release .public_redistribution_approved)" = "$([ "$KIND" = public ] && echo true || echo false)" ] || fail "RELEASE.json public redistribution"
+[ "$(jq -r .public_redistribution_approved "$PKG/bundle/profile.json")" = "$(release .public_redistribution_approved)" ] || fail "the content profile and RELEASE.json disagree about public redistribution"
+if [ "$KIND" = public ]; then ! grep -q 'OWNER TO CONFIRM' "$PKG/CONTENT-NOTICE.md" || fail "a public package still has open rights placeholders"; fi
 pass "RELEASE.json matches the shipped files; guide and notices included"
 
 # --- 2. Fetch the pinned WordPress and WP-CLI --------------------------------
