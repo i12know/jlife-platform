@@ -2,19 +2,24 @@
 
 The software in this package is licensed under GPL-2.0-or-later (`LICENSE`).
 Third-party software keeps its own licenses (`THIRD_PARTY_NOTICES.md`). **Neither
-license covers the content listed here.** Permission to run a LATOC site is not
-permission to republish, translate, sell or reuse its content somewhere else.
+license covers the content listed here.** The limits below are about this content
+only. They take away none of your GPL rights in the software.
 
-If the ZIP's name contains `UNAPPROVED-TEST`, nobody has approved sharing this
-content. Delete the file unless you are testing the package for the project.
+What applies depends on the name of the ZIP:
 
-| Content | Rights holder | What you may do |
-|---|---|---|
-| LATOC name, logo emblem and home-screen icons | [OWNER TO CONFIRM] | Not covered by the software license. Terms for other churches: [OWNER TO CONFIRM] |
-| English and Vietnamese landing copy and help pages | [OWNER TO CONFIRM] | Not covered by the software license. Terms: [OWNER TO CONFIRM] |
-| Reading plans: dates, Bible references and short event labels, including the optional parallel plan | See `rights_note` and `source_attribution` in each plan file | References and facts, no Bible text. Public redistribution of the plans in this package: [OWNER TO CONFIRM] |
-| Kinh Thánh 1925 text | Public domain, according to eBible.org (`vie1934`) | Free to use |
-| King James Version | No text is included; pages link to Bible Gateway | Bible Gateway's own terms apply there |
+- **`EVALUATION`**: a private copy for the invited evaluator. You may install it
+  and evaluate the content in it, for this one evaluation. You may not republish
+  the content or reuse it elsewhere. Public redistribution is not approved.
+- **`UNAPPROVED-TEST`**: nobody has approved sharing it. Stop and delete it,
+  unless you are testing the package for the project.
+
+| Content | Rights holder | Private evaluation | Anything more |
+|---|---|---|---|
+| LATOC name, logo and icons. The icons were made with OpenAI's image generator, by the owner's recollection; this has not been independently verified. | [OWNER TO CONFIRM] | Approved for the invited evaluator | Not approved. Terms: [OWNER TO CONFIRM] |
+| English and Vietnamese landing and help pages | [OWNER TO CONFIRM] | Approved for the invited evaluator | Not approved. Terms: [OWNER TO CONFIRM] |
+| Both reading plans: dates, Bible references and short labels, no Bible text | [OWNER TO CONFIRM]; sources are named in `source_attribution` in each plan file | Approved for the invited evaluator | Not approved. Terms: [OWNER TO CONFIRM] |
+| Kinh Thánh 1925 text | Public domain, according to eBible.org (`vie1934`) | Free to use | Free to use |
+| King James Version | No text is included; pages link to Bible Gateway | Bible Gateway's own terms apply there | The same |
 
 **Not included:** devotionals, NLT, NKJV, CSB, ERV or BPT Bible text, audio
 recordings, and any participant's data. A provider key you add later is your own

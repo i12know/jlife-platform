@@ -143,6 +143,11 @@ manual repair, never automatic table deletion. An interrupted restore is also
 retained; retry into a new empty destination. This is recovery without a
 destructive reset, not a promise to repair arbitrary corrupt databases.
 
+The portable ZIP (`bin/package/latoc-dist.sh`) comes in three kinds. A public
+release needs the public approvals; `--evaluation` makes one private copy for the
+invited evaluator, by hand, with its own approval in the content profile; and
+`--unapproved-test` is never shared. None contains FluentSMTP.
+
 Each installation also gets its own random invitation key in
 `state/invite-key.json` (#341). `verify` refuses a missing or damaged key and
 never replaces it; an installation made before this gets one from its next

@@ -1,9 +1,11 @@
 # LATOC portable distribution
 
-Approved versions are published only on this project's GitHub Releases page. If
-the file name contains `UNAPPROVED-TEST`, it is an automated test build whose
-content is not cleared for sharing: do not install it outside a disposable test,
-and do not share it.
+Look at the file name of the ZIP:
+
+- **`EVALUATION`**: a private copy for the invited evaluator. Go ahead. Please
+  don't republish or reuse its content; see `CONTENT-NOTICE.md`.
+- **`UNAPPROVED-TEST`**: an automated test build whose content is not cleared for
+  sharing. **Stop:** don't install it outside a disposable test, and don't share it.
 
 This installs one fresh, dedicated WordPress site. It does not convert, adopt or
 upgrade an existing site. **Follow `OPERATOR-GUIDE.md`**; read its list of what
@@ -11,7 +13,8 @@ this version does not do before you put real people on the site.
 
 ## Check what you received
 
-1. Compare the ZIP's SHA256 with the value on its GitHub release page.
+1. Compare the ZIP's SHA256 with the value the person who sent it gave you
+   separately, not with one that came along with the ZIP.
 2. Unzip, enter the folder and run `sha256sum -c SHA256SUMS`.
 3. `RELEASE.json` lists the versions and pinned checksums.
 
@@ -40,6 +43,6 @@ this version does not do before you put real people on the site.
 ## Licensing
 
 First-party software is GPL-2.0-or-later (`LICENSE`); see
-`THIRD_PARTY_NOTICES.md`, and `CONTENT-NOTICE.md` for everything else. The software license does not cover ministry content,
-Scripture, reading-plan editorial content, logos or images in this package.
+`THIRD_PARTY_NOTICES.md`, and `CONTENT-NOTICE.md` for everything else. The
+software license does not cover ministry content, Scripture, reading-plan editorial content, logos or images in this package.
 Devotionals and licensed Bible text are not included.

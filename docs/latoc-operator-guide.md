@@ -6,8 +6,9 @@ server and should be comfortable with PHP, MySQL and a web server. The design
 behind each rule is in the project's `docs/portable-latoc-installer.md`.
 
 **This is an evaluation version.** Read "What this version does not do" before
-you put real people on it. A ZIP whose name contains `UNAPPROVED-TEST` is an
-automated test build: its content is not cleared for sharing or real use.
+you put real people on it. A ZIP named `EVALUATION` is a private copy for the
+invited evaluator: use it for the evaluation only (`CONTENT-NOTICE.md`). If the
+name contains `UNAPPROVED-TEST`, stop: its content is not cleared for you.
 
 ## What this version does not do
 
@@ -20,20 +21,26 @@ automated test build: its content is not cleared for sharing or real use.
   restore, or any change to `state/salts.json`, the page says the saved key
   cannot be read; enter it again. Everybody is also signed out, and existing
   invitations stop working. There is no supported command to change the salts.
-- **No in-place recovery.** There is no command yet that puts an old backup back
-  into the same installation.
+- **No same-site recovery.** No command puts an old backup back into the same
+  installation.
+- **Mail starts blocked.** Nobody can sign in with a code until you set it up.
 - **No scheduled jobs.** Daily reminder emails are forced off, and WordPress's
   automatic updates and web cron are disabled. You update by installing a newer ZIP.
 - **It stays private-looking on purpose.** Every page tells search engines not
   to index it and browsers not to store it.
-- **FluentSMTP is included but cannot send in this version.** See "Email".
+- **FluentSMTP is not included.** Mail goes through your own SMTP account. Using
+  FluentSMTP later needs a fresh installation, because an upgrade refuses to add it.
+
+**Not tested by the project yet:** sending real mail, real Scripture provider
+keys, cPanel hosting, MariaDB, and a person joining through a real invitation.
+The project tested with stand-ins, on Ubuntu with PHP 8.4 and MySQL 8.
 
 ## What you need
 
 - A Linux server or hosting account where you can run PHP 8.4 on the command
   line and in the web server **as the same user**, with `mysqli`, `fileinfo`,
   `exif`, `gd`, `openssl`, `zip` and `sodium`.
-- MySQL 8 or a compatible MariaDB, the `mysql` and `mysqldump` clients, `tar`, `gzip`.
+- MySQL 8 (MariaDB may work but is untested), the `mysql` and `mysqldump` clients, `tar`, `gzip`.
 - Apache with `mod_rewrite` and `AllowOverride All` for the site, or another
   server set up to send unknown paths to `index.php`.
 - A domain or subdomain used for nothing else, with a working HTTPS certificate.
@@ -43,10 +50,14 @@ automated test build: its content is not cleared for sharing or real use.
 ## 1. Check the package
 
 ```sh
-sha256sum -c latoc-portable-VERSION.zip.sha256     # compare with the release page too
+sha256sum latoc-portable-VERSION.zip
 unzip latoc-portable-VERSION.zip && cd latoc-portable-VERSION
 sha256sum -c --quiet SHA256SUMS && echo OK
 ```
+
+`VERSION` stands for the rest of your file's name, such as `0.1.0-EVALUATION`. The
+first line must show exactly the checksum that the person who sent you the ZIP
+gave you separately. If it doesn't, stop and ask them.
 
 Read `CONTENT-NOTICE.md` and `THIRD_PARTY_NOTICES.md`. Keep the unpacked folder:
 the installer checks its own files and `bundle/` every time it runs.
@@ -170,9 +181,7 @@ only while the whole site is behind a web-server password (`http_basic`). Ports
 465 (`ssl`) and 587 (`tls`) are supported; there is no fallback to the server's
 own mail.
 
-FluentSMTP is installed but switched off, so that a later version can use it
-without a new installation. In this version `delegated` mode sends nothing.
-Leave the plugin inactive: `verify` refuses `smtp` mode while it is active.
+Don't use the mode `delegated`: it needs FluentSMTP, which is not in this package.
 
 ## Bibles
 
@@ -206,7 +215,7 @@ join must be in `approved_recipients`. `wpl jlife test-campaign remove --dry-run
   server. Old backups are never deleted for you, so watch the disk space.
 - **Monthly:** `verify`. It should name the same key id as before.
 - **Security fixes** in WordPress or a plugin arrive only through a new LATOC
-  ZIP. Watch the project's releases page.
+  ZIP. Ask the person who sent you this one; nothing tells you by itself.
 
 ### Install a newer version
 
@@ -250,7 +259,7 @@ Practise this once before real people depend on the site.
 | `Unexpected/modified installed code` | A file in the site folder changed after installation, for example a host panel rewrote `.htaccess` or someone added a plugin. Find out what changed; put the original back. Don't edit the receipt. |
 | `Web PHP`/probe errors or 404 on every page but the front | The site uses another PHP version, or `AllowOverride`/`mod_rewrite` is off. |
 | `invitation key ... missing` or `malformed` | Put `state/invite-key.json` back from a backup or your password manager. |
-| `Mail mode and FluentSMTP state disagree` | Deactivate FluentSMTP. |
+| `Mail mode and FluentSMTP state disagree` | `mode` in `mail.json` must be `blocked` or `smtp`. |
 | "Site closed" after a crash during `backup` | Check that no backup is running, look at the unfinished folder, then delete `state/maintenance`. |
 
 When you ask for help, send the `Refused:` line and the versions from
