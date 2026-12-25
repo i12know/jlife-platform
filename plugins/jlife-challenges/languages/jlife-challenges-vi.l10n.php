@@ -255,6 +255,7 @@ return array(
 		'Write my reflection' => 'Viết suy ngẫm của tôi',
 		'Reflection questions' => 'Câu hỏi suy ngẫm',
 		'Read the rest on the site.' => 'Đọc phần còn lại trên trang web.',
+		'Scripture quotations are from the William Cadman translation (New Testament 1923, Old Testament 1925), public domain. Text: eBible.org.' => 'Các câu Kinh Thánh trích từ bản dịch William Cadman (Tân Ước 1923, Cựu Ước 1925), thuộc phạm vi công cộng. Văn bản: eBible.org.',
 		// Reminders admin page (#131).
 		'Daily reading reminders' => 'Nhắc đọc Kinh Thánh mỗi ngày',
 		'Reminders' => 'Nhắc nhở',
