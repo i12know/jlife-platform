@@ -344,7 +344,7 @@ function jlife_challenges_invite_reveal_html( $group_name, $code, $group_id = 0,
 		. '<p>' . ( $kept
 			? esc_html( $kept_text )
 			: esc_html__( 'This is the only time we show the invitation code. Send it only to people you want in your group. If you lose it, you can reset it from My Group: the old code then stops working.', 'jlife-challenges' ) ) . '</p></section>'
-		. '<script src="' . esc_url( $base . 'invite.js?v=4' ) . '"></script>'; // phpcs:ignore WordPress.WP.EnqueuedResources.NonEnqueuedScript -- standalone page without wp_footer.
+		. '<script src="' . esc_url( $base . 'invite.js?v=5' ) . '"></script>'; // phpcs:ignore WordPress.WP.EnqueuedResources.NonEnqueuedScript -- standalone page without wp_footer.
 }
 
 /**
@@ -428,7 +428,8 @@ function jlife_challenges_group_invite_html( $view ) {
 	/* translators: %s: group name. */
 	$heading = '<h2>' . esc_html( sprintf( __( 'Invite people to %s', 'jlife-challenges' ), (string) $view['group_name'] ) ) . '</h2>';
 	if ( ! $starter ) {
-		return $open . $heading . '<p>' . esc_html__( 'We can\'t share an invitation for this group right now. The group starter or an organizer can help.', 'jlife-challenges' ) . '</p></div>';
+		return $open . $heading . '<p>' . esc_html__( 'We can\'t share an invitation for this group right now. The group starter or an organizer can help.', 'jlife-challenges' ) . '</p>'
+			. jlife_challenges_invite_ask_html() . '</div>';
 	}
 	$texts = array(
 		'legacy'      => __( 'We can\'t show this group\'s current invitation code again, but it still works. To get a link you can share any time, make a new one; the old code then stops working.', 'jlife-challenges' ),
@@ -441,6 +442,26 @@ function jlife_challenges_group_invite_html( $view ) {
 	$base  = add_query_arg( 'g', $gid, home_url( '/group/' ) );
 	return $open . $heading . '<p>' . esc_html( $texts[ $r['state'] ] ) . '</p>'
 		. '<a class="jl-button" href="' . esc_url( add_query_arg( 'confirm', 'reset', $base ) ) . '">' . esc_html__( 'Make a new invitation code', 'jlife-challenges' ) . '</a></div>';
+}
+
+/**
+ * For a member who cannot get the group's invitation (#443): a ready-made note
+ * to copy and send to the group's starter or an organizer, so the person who
+ * tapped the invite icon has a next step instead of a dead end. The note holds
+ * nothing about the group (no name, code or link); nothing is sent from here.
+ * assets/invite.js shows the button and copies the note; without JavaScript the
+ * button stays hidden and the text above it still says who can help.
+ *
+ * @return string Escaped HTML, including the copy script.
+ */
+function jlife_challenges_invite_ask_html() {
+	$base = plugins_url( 'assets/', dirname( __DIR__ ) . '/jlife-challenges.php' );
+	// The same fixed note for every group: the name is never in it, so nothing a name holds can be copied.
+	$note = __( 'Could you send me the invitation link for our group? I would like to invite someone.', 'jlife-challenges' );
+	return '<p>' . esc_html__( 'You can send them this message:', 'jlife-challenges' ) . '</p><p class="jl-ask-note" id="jl-ask-note" style="word-break:break-word">' . esc_html( $note ) . '</p>'
+		. '<button type="button" class="jl-button" data-copy="' . esc_attr( $note ) . '" data-select="jl-ask-note" data-fail="' . esc_attr__( 'Copying did not work. The message is selected: copy it, then paste it in a message to the group starter or an organizer.', 'jlife-challenges' ) . '" data-done="' . esc_attr__( 'Copied. Paste it in a message to the group starter or an organizer.', 'jlife-challenges' ) . '" hidden>' . esc_html__( 'Copy a message asking for the invitation', 'jlife-challenges' ) . '</button>'
+		. '<p class="jl-saved" id="jl-copied" aria-live="polite"></p>'
+		. '<script src="' . esc_url( $base . 'invite.js?v=5' ) . '"></script>'; // phpcs:ignore WordPress.WP.EnqueuedResources.NonEnqueuedScript -- standalone page without wp_footer.
 }
 
 /**

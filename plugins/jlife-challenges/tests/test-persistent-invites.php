@@ -490,11 +490,15 @@ class Test_Persistent_Invites extends Jlife_Challenges_TestCase {
 			$this->assertStringContainsString( 'The group starter or an organizer can help.', $page, $state );
 			$this->assertStringContainsString( 'href="#jl-invite-group-' . $r['id'] . '"', $page, $state );
 			$this->assertStringContainsString( 'id="jl-invite-group-' . $r['id'] . '"', $page, $state );
-			foreach ( array( $r['invite_code'], 'confirm=reset', 'Make a new', '/join/?code=', 'data-copy=', 'data-share-url=' ) as $absent ) {
+			foreach ( array( $r['invite_code'], 'confirm=reset', 'Make a new', '/join/?code=', 'data-share-url=' ) as $absent ) {
 				$this->assertStringNotContainsString( $absent, $page, $state . ': ' . $absent );
 			}
+			// #443: a next step, not a dead end: a note to copy for the starter, holding only the group's name.
+			$this->assertMatchesRegularExpression( '#<button[^>]*data-copy="Could you send me the invitation link for our group\? I would like to invite someone\."[^>]*hidden>Copy a message asking for the invitation</button>#', $page, $state );
+			$this->assertStringContainsString( 'invite.js?v=5', $page, $state );
 			$starter = jlife_challenges_group_body( jlife_challenges_group_view( $u, $r['id'] ) );
 			$this->assertStringContainsString( 'confirm=reset', $starter, $state );
+			$this->assertStringNotContainsString( 'Copy a message asking', $starter, $state );
 			$this->assertStringNotContainsString( 'organizer can help', $starter, $state );
 			$this->assertSame( $before, $this->group( $r['id'] ), $state . ': viewing changed nothing' );
 			$this->set_group( $r['id'], $good );
@@ -1106,5 +1110,28 @@ class Test_Persistent_Invites extends Jlife_Challenges_TestCase {
 		$this->assertSame( 0, $again['reencrypted'] );
 		$this->assertSame( 3, $again['current'] );
 		$this->assertStringNotContainsString( $r['invite_code'], wp_json_encode( $this->audits( 'invite_reencrypted' ) ) );
+	}
+
+	/**
+	 * #443: the note a member copies when there is no invitation is the same for every group, so a group
+	 * name that holds a link, address or code (or an encoded or fullwidth form of one) can never be in it.
+	 */
+	public function test_copied_note_never_contains_the_group_name() {
+		$names = array( '/join/?code=ABCD2345', 'ABCD2345', 'https://example.test/x', '&#47;join&#47;?code=ABCD2345', 'name＠example．test', 'Nhóm Gia Đình' );
+		foreach ( $names as $name ) {
+			$u = $this->adult();
+			$r = jlife_challenges_start_group( $u, $name );
+			$this->assertIsArray( $r, $name );
+			$m = $this->adult();
+			$this->assertIsInt( jlife_challenges_join_with_code( $m, $r['invite_code'], 'adult' ), $name );
+			$this->set_group( $r['id'], array( 'invite_secret' => null ) ); // Hash only: no code to show.
+			$page = jlife_challenges_group_body( jlife_challenges_group_view( $m, $r['id'] ) );
+			$this->assertSame( 1, preg_match( '#data-copy="([^"]*)"#', $page, $copy ), $name );
+			$this->assertSame( 1, preg_match( '#<p class="jl-ask-note"[^>]*>([^<]*)</p>#', $page, $shown ), $name );
+			foreach ( array( $copy[1], $shown[1] ) as $note ) {
+				$this->assertSame( 'Could you send me the invitation link for our group? I would like to invite someone.', html_entity_decode( $note ), $name );
+				$this->assertStringNotContainsString( $r['invite_code'], $note, $name );
+			}
+		}
 	}
 }
