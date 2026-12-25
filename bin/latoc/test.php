@@ -44,6 +44,12 @@ try {
     mkdir($dir.'/root');mkdir($dir.'/state');
     file_put_contents($dir.'/root/index.php','<?php throw new Exception("MUST NEVER EXECUTE");');
     refuses(static fn()=>preflight(['root'=>$dir.'/root','state'=>$dir.'/state','_apache_preamble'=>'']),'unknown nonempty root refused without WordPress/database load');
+    $column="CREATE TABLE `t` (\n  `a` varchar(9) %sCOLLATE utf8mb4_unicode_520_ci NOT NULL,\n  `b` longtext %sCOLLATE utf8mb4_bin\n);\nINSERT INTO `t` VALUES ('%s');\n";
+    $dump=static function(string $set,string $row) use($dir,$column): string { file_put_contents($dir.'/dump.sql',sprintf($column,$set,$set,$row));return dump_hash($dir.'/dump.sql'); };
+    $plain=$dump('','x');
+    check($dump('CHARACTER SET utf8mb4 ','x')===$plain,'a redundant character set is not a database difference');
+    check($dump('CHARACTER SET latin1 ','x')!==$plain,'another character set is a difference');
+    check($dump('','y')!==$plain&&$dump('','  `a` text CHARACTER SET utf8mb4 COLLATE utf8mb4_bin')!==$dump('','  `a` text COLLATE utf8mb4_bin'),'row data is compared byte for byte');
     mkdir($dir.'/switch');$switched=['_apache_preamble'=>"# rules\n# LATOC QA switch: ".$dir."/switch\nRewriteEngine On\n"];
     check(anonymous_status(['_apache_preamble'=>'AuthType Basic'])===401,'without the switch strangers must get the password prompt');
     check(anonymous_status($switched)===503,'switch with no file is closed');

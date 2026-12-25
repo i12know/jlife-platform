@@ -152,6 +152,8 @@ function preflight(array $c): ?array {
         require_ok($existing===[] || $existing===$approved,'Unknown nonempty document root refused before WordPress load.');
         require_ok(count(iterator_to_array(new FilesystemIterator($c['state'])))===0,'Unknown nonempty state directory refused.');
         require_ok(count(iterator_to_array(new FilesystemIterator($c['photos'])))===0,'Unknown nonempty photo directory refused.');
+        // WordPress guesses its first address from the running script's folder: from a parent of the root it adds the subfolder.
+        require_ok(!below($c['root'],dirname((string)realpath($c['wp_cli']))),'Keep wp-cli.phar in a folder of its own, not in one that contains the document root.');
         require_ok(table_count($c)===0,'Database is nonempty; existing single-site/network adoption refused.');
     }
     foreach(['root','state','photos','backups'] as $key) { require_ok(is_writable($c[$key]),'CLI cannot write configured directory: '.$key); }
@@ -321,6 +323,16 @@ function extract_archive(string $archive, string $dest, array $expected): void {
     [, $names]=process_run(['tar','-tzf',$archive]); foreach(explode("\n",trim($names)) as $name) { require_ok(!str_starts_with($name,'/') && !str_contains($name,'..') && !str_contains($name,'\\'),'Unsafe backup archive member.'); }
     mkdir($dest,0700); process_run(['tar','-xzf',$archive,'--no-same-owner','-C',$dest]); require_ok(inventory($dest)===$expected,'Restored archive file hashes differ.');
 }
+/**
+ * Hash of a dump that ignores one thing: MySQL 8 adds a redundant character set to a column's collation
+ * once a table has been imported (`COLLATE utf8mb4_x` becomes `CHARACTER SET utf8mb4 COLLATE utf8mb4_x`,
+ * the same column). Only column definition lines are read this way; every row counts byte for byte.
+ */
+function dump_hash(string $file): string {
+    $in=fopen($file,'rb'); require_ok(is_resource($in),'Cannot read database dump.'); $hash=hash_init('sha256');
+    while(($line=fgets($in))!==false) { hash_update($hash,preg_match('/^  `[^`]+` /',$line)===1?preg_replace('/^(  `[^`]+` [a-z]+(?:\([^)]*\))?) CHARACTER SET (\w+) COLLATE (\2_\w+)/','$1 COLLATE $3',$line):$line); }
+    fclose($in); return hash_final($hash);
+}
 function restore(array $c, string $source, string $sha): void {
     require_ok(preflight($c)===null,'Restore target must be fresh and empty.'); $source=directory($source);
     require_ok(hash_equals($sha,hash_file('sha256',$source.'/manifest.json')),'Backup manifest pin mismatch.'); $m=read_json($source.'/manifest.json');
@@ -338,7 +350,8 @@ function restore(array $c, string $source, string $sha): void {
     foreach($m['photo_files'] as $name=>$hash) { put_known($c['photos'].'/'.$name,file_get_contents($work.'/photos/'.$name),0600); }
     check_code($c,true); web_probe($c);
     wp($c,['db','import',$source.'/database.sql']); $test=$c['state'].'/restored-database.sql'; export_database($c,$test);
-    require_ok(hash_equals($m['files']['database.sql'],hash_file('sha256',$test)),'Raw restored database differs before URL/identity rebind; retain target for inspection.');
+    $raw_match=hash_equals($m['files']['database.sql'],hash_file('sha256',$test));
+    require_ok($raw_match || hash_equals(dump_hash($source.'/database.sql'),dump_hash($test)),'Raw restored database differs before URL/identity rebind; retain target for inspection.');
     if($m['url']!==$c['url']) {
         // Bind network routing before loading WordPress at the scratch hostname.
         $db=database($c); $prefix=$c['database']['prefix'];
@@ -349,7 +362,7 @@ function restore(array $c, string $source, string $sha): void {
     }
     wp($c,['eval-file',__DIR__.'/wordpress.php',$c['_file'],'restore-bind']);
     wp($c,['user','update',$c['administrator']['login'],'--user_email='.$c['administrator']['email'],'--prompt=user_pass'],$c['administrator']['password']."\n");
-    $j['restore']=['source_manifest_sha256'=>$sha,'raw_database_match'=>true,'all_archive_files_match'=>true,'url_rebound'=>$m['url']!==$c['url'],'independent_salts'=>true,'independent_invite_key'=>true,'administrator_credentials_rebound'=>true]; complete($c,$j); echo "Matched restore verified in new independent generation; prior installation untouched.\n";
+    $j['restore']=['source_manifest_sha256'=>$sha,'raw_database_match'=>$raw_match,'database_match'=>true,'all_archive_files_match'=>true,'url_rebound'=>$m['url']!==$c['url'],'independent_salts'=>true,'independent_invite_key'=>true,'administrator_credentials_rebound'=>true]; complete($c,$j); echo "Matched restore verified in new independent generation; prior installation untouched.\n";
 }
 
 // ---------------------------------------------------------------------------
