@@ -92,6 +92,7 @@ class Test_Reminder_Sends extends Jlife_Challenges_TestCase {
 			remove_filter( 'determine_locale', $this->force, 99 );
 			unload_textdomain( 'jlife-challenges', true );
 		}
+		remove_all_filters( 'jlife_challenges_reminder_include_devotional_body' );
 		delete_option( 'jlife_reminders_mode' );
 		delete_option( 'jlife_reminders_lock' );
 		parent::tear_down();
@@ -958,5 +959,508 @@ class Test_Reminder_Sends extends Jlife_Challenges_TestCase {
 		$this->assertCount( 0, $this->rows() );
 		$this->assertNull( jlife_challenges_reminder_preview( $this->campaign_row(), 3, 'vi' ), 'no reading for that day' );
 		$this->assertNull( jlife_challenges_reminder_preview( $this->campaign_row(), 500, 'vi' ), 'outside the campaign' );
+	}
+
+	/**
+	 * The urls in a message body, decoded.
+	 *
+	 * @param string $message Message.
+	 * @return string[]
+	 */
+	private function urls_in( $message ) {
+		preg_match_all( '#https?://[^\s"<>\']+#', html_entity_decode( $message ), $found );
+		return array_values( array_unique( $found[0] ) );
+	}
+
+	/**
+	 * Run the scheduler on day 1 and return the one captured message.
+	 *
+	 * @param string $name Participant key.
+	 * @return array|null
+	 */
+	private function mail_for( $name ) {
+		$this->set_now( '2026-12-20 14:00:00' );
+		$this->tick();
+		foreach ( $this->sent as $m ) {
+			if ( ( is_array( $m['to'] ) ? $m['to'][0] : $m['to'] ) === $this->email( $name ) ) {
+				return $m;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * #444: the released devotional and its questions ride in the one daily email, with the
+	 * "Write my reflection" button to Today, the fixed credit and the unsubscribe link.
+	 */
+	public function test_devotional_questions_button_and_credit_in_the_one_email() {
+		add_filter( 'jlife_challenges_reminder_include_devotional_body', '__return_true' );
+		$this->use_catalogs();
+		$this->make_devotional( 'publish', $this->marked_content( array( 'What did Nicodemus need to hear?', 'Write a few sentences.' ) ) . '<p>Second paragraph.</p>' );
+		$this->opt_in( array( 'a' ) );
+		$this->assertIsInt( jlife_challenges_save_draft( $this->u['a'], $this->campaign, 'd001', $this->soap( 'PRIVATE-SOAP-MARKER' ) ) );
+		$m = $this->mail_for( 'a' );
+		$this->assertNotNull( $m );
+		$this->assertCount( 1, $this->sent, 'one email, not a second campaign' );
+		$this->assertStringContainsString( 'Devotional d001 en', $m['message'] );
+		$this->assertStringContainsString( 'Lead-in.', $m['message'] );
+		$this->assertStringContainsString( 'Second paragraph.', $m['message'] );
+		$this->assertStringContainsString( 'What did Nicodemus need to hear?', $m['message'] );
+		$this->assertStringNotContainsString( 'Write a few sentences.', $m['message'], 'only the questions, as Today shows them' );
+		$this->assertSame( 1, substr_count( $m['message'], 'Reflection questions' ), 'the marked section is not repeated' );
+		$this->assertMatchesRegularExpression( '#<a href="' . preg_quote( home_url( '/today/' ), '#' ) . '"[^>]*>Write my reflection</a>#', $m['message'] );
+		$this->assertStringContainsString( "Bumble's gleaning", html_entity_decode( $m['message'], ENT_QUOTES ) );
+		$this->assertStringNotContainsString( 'SonLife', $m['message'], 'no author or source claim beyond the credit' );
+		$this->assertStringContainsString( 'Stop these emails', $m['message'] );
+		$this->assertStringNotContainsString( 'Open today', $m['message'] );
+		$this->assertStringNotContainsString( 'PRIVATE-SOAP-MARKER', $m['message'] . $m['subject'] );
+		$this->assertSame( array( home_url( '/today/' ), jlife_challenges_unsubscribe_url( $this->u['a'], $this->campaign ) ), $this->urls_in( $m['message'] ), 'only Today and the unsubscribe link, no day or user in the Today link' );
+		$this->assertStringContainsString( 'List-Unsubscribe: <', implode( "\n", (array) $m['headers'] ) );
+
+		$text = jlife_challenges_reminder_preview( $this->campaign_row(), 1, 'en_US' )['text'];
+		$this->assertStringContainsString( 'Lead-in.', $text );
+		$this->assertStringContainsString( '- What did Nicodemus need to hear?', $text );
+		$this->assertStringContainsString( 'Write my reflection: ' . home_url( '/today/' ), $text );
+		$this->assertStringNotContainsString( '<', $text );
+	}
+
+	/**
+	 * #444: Vietnamese recipients get the Vietnamese devotional and labels; a language with no
+	 * devotional gets the reminder as it was, never the other language's text.
+	 */
+	public function test_devotional_follows_the_recipients_language() {
+		add_filter( 'jlife_challenges_reminder_include_devotional_body', '__return_true' );
+		$this->use_catalogs();
+		$this->make_devotional( 'publish', $this->marked_content( array( 'Bạn học được gì?' ), 'Câu hỏi' ) . '<p>Nội dung tiếng Việt.</p>', 'd001', 'vi' );
+		$this->opt_in( array( 'a' ), 'vi' );
+		$this->opt_in( array( 'b' ), 'en_US' );
+		$this->set_now( '2026-12-20 14:00:00' );
+		$this->tick();
+		$by = array();
+		foreach ( $this->sent as $m ) {
+			$by[ $m['to'] ] = $m['message'];
+		}
+		$vi = $by[ $this->email( 'a' ) ];
+		$this->assertStringContainsString( 'Nội dung tiếng Việt.', $vi );
+		$this->assertStringContainsString( 'Bạn học được gì?', $vi );
+		$this->assertStringContainsString( 'Viết suy ngẫm của tôi', $vi );
+		$this->assertStringContainsString( 'Câu hỏi suy ngẫm', $vi );
+		$this->assertStringContainsString( "Bumble's gleaning", html_entity_decode( $vi, ENT_QUOTES ), 'the credit is verbatim in Vietnamese too' );
+		$this->assertStringNotContainsString( 'Write my reflection', $vi );
+		$this->assertStringNotContainsString( 'SonLife', $vi );
+		$en = $by[ $this->email( 'b' ) ];
+		$this->assertStringContainsString( 'Open today&#039;s reading', $en, 'no English devotional: the legacy reminder' );
+		$this->assertStringNotContainsString( 'Nội dung', $en );
+		$this->assertStringNotContainsString( 'Write my reflection', $en );
+	}
+
+	/**
+	 * #444: a draft, a day that has not opened, a trashed post or no post at all leaves the reminder unchanged.
+	 */
+	public function test_missing_or_unreleased_devotional_falls_back_to_the_plain_reminder() {
+		$plain = jlife_challenges_reminder_preview( $this->campaign_row(), 1, 'en_US' );
+		$this->assertStringContainsString( 'Open today&#039;s reading', $plain['html'] );
+		$this->assertStringNotContainsString( 'Write my reflection', $plain['html'] . $plain['text'] );
+
+		$this->make_devotional( 'draft', '<p>Draft body</p>', 'd001', 'en' );
+		$this->make_devotional( 'publish', '<p>Day two body</p>', 'd002', 'en' );
+		$this->set_now( '2026-12-20 14:00:00' ); // Day 1 only.
+		$p = jlife_challenges_reminder_preview( $this->campaign_row(), 1, 'en_US' );
+		$this->assertSame( $plain['html'], $p['html'], 'a draft is not shown' );
+		$this->assertSame( $plain['text'], $p['text'] );
+		$two = jlife_challenges_reminder_preview( $this->campaign_row(), 2, 'en_US' );
+		$this->assertStringNotContainsString( 'Day two body', $two['html'] . $two['text'], 'a day that has not opened is not shown' );
+		$this->assertStringContainsString( 'Open today&#039;s reading', $two['html'] );
+
+		$this->set_now( '2026-12-21 14:00:00' ); // Day 2 has opened.
+		add_filter( 'jlife_challenges_reminder_include_devotional_body', '__return_true' );
+		$two = jlife_challenges_reminder_preview( $this->campaign_row(), 2, 'en_US' );
+		$this->assertStringContainsString( 'Day two body', $two['html'] );
+		$this->assertStringContainsString( 'Write my reflection', $two['text'] );
+	}
+
+	/**
+	 * #444: consent and unsubscribe are untouched: no opt-in or an unsubscribe means no email, devotional or not.
+	 */
+	public function test_devotional_changes_nothing_about_consent_or_unsubscribe() {
+		add_filter( 'jlife_challenges_reminder_include_devotional_body', '__return_true' );
+		$this->make_devotional( 'publish', '<p>Body text.</p>' );
+		$this->opt_in( array( 'a', 'b' ) );
+		jlife_challenges_unsubscribe( $this->u['b'], $this->campaign );
+		$this->set_now( '2026-12-20 14:00:00' );
+		$this->tick();
+		$this->assertSame( array( $this->email( 'a' ) ), $this->recipients_mailed(), 'c never asked, b unsubscribed' );
+		$this->assertStringContainsString( 'Body text.', $this->sent[0]['message'] );
+	}
+
+	/**
+	 * #444: ticks and retries still make one row and one accepted send per person per day, with the devotional each try.
+	 */
+	public function test_devotional_email_is_deduplicated_and_retried_like_any_reminder() {
+		add_filter( 'jlife_challenges_reminder_include_devotional_body', '__return_true' );
+		$this->make_devotional( 'publish', '<p>Retry body.</p>' );
+		$this->opt_in( array( 'a' ) );
+		$this->mail_result = false;
+		$this->set_now( '2026-12-20 14:00:00' );
+		$this->tick();
+		$this->assertSame( 'queued', $this->row_of( 'a' )['status'] );
+		$this->mail_result = true;
+		$this->set_now( '2026-12-20 14:11:00' );
+		$this->tick();
+		$this->tick();
+		$this->set_now( '2026-12-20 15:30:00' );
+		$this->tick();
+		$this->assertSame( 'accepted', $this->row_of( 'a' )['status'] );
+		$this->assertCount( 1, $this->rows() );
+		$this->assertCount( 2, $this->sent, 'the failed try and the accepted one' );
+		foreach ( $this->sent as $m ) {
+			$this->assertStringContainsString( 'Retry body.', $m['message'] );
+		}
+	}
+
+	/**
+	 * #444: opened late, the same Today link stays plain: it carries no day, so Today's own gates decide what shows.
+	 */
+	public function test_late_open_link_is_the_plain_today_link() {
+		add_filter( 'jlife_challenges_reminder_include_devotional_body', '__return_true' );
+		$this->make_devotional( 'publish', '<p>Body.</p>' );
+		$this->opt_in( array( 'a' ) );
+		$m = $this->mail_for( 'a' );
+		$this->assertStringContainsString( 'Day 1', $m['message'], 'the email says which day it is for' );
+		$this->assertContains( home_url( '/today/' ), $this->urls_in( $m['message'] ) );
+		foreach ( $this->urls_in( $m['message'] ) as $url ) {
+			$this->assertDoesNotMatchRegularExpression( '#d001|[?&](day|d|g|token|key)=#', jlife_challenges_unsubscribe_url( $this->u['a'], $this->campaign ) === $url ? '' : $url );
+		}
+	}
+
+	/**
+	 * #444: a very long devotional is cut at a paragraph and stays small; hostile markup cannot add scripts, images or links.
+	 */
+	public function test_long_devotional_is_bounded_and_markup_is_safe() {
+		add_filter( 'jlife_challenges_reminder_include_devotional_body', '__return_true' );
+		$long = '<p>Opening <script>alert(1)</script><img src="https://evil.test/x.png" onerror="y()"><a href="https://evil.test/p">link</a> text.</p>';
+		for ( $i = 1; $i <= 60; $i++ ) {
+			$long .= '<p>Paragraph ' . $i . ' ' . str_repeat( 'word ', 200 ) . '</p>';
+		}
+		$this->make_devotional( 'publish', $long . $this->marked_content( array( 'Final question?' ) ) );
+		$this->opt_in( array( 'a' ) );
+		$m = $this->mail_for( 'a' );
+		$this->assertLessThan( 40000, strlen( $m['message'] ), 'well under the size mail apps clip at' );
+		$this->assertStringContainsString( 'Read the rest on the site.', $m['message'] );
+		$this->assertStringNotContainsString( 'Paragraph 60 ', $m['message'] );
+		$this->assertStringContainsString( 'Final question?', $m['message'], 'the questions are always kept' );
+		$this->assertStringContainsString( 'Write my reflection', $m['message'] );
+		$this->assertStringNotContainsString( '<script', $m['message'] );
+		$this->assertStringNotContainsString( '<img', $m['message'] );
+		$this->assertStringNotContainsString( 'evil.test', $m['message'] );
+		$this->assertSame( array( home_url( '/today/' ), jlife_challenges_unsubscribe_url( $this->u['a'], $this->campaign ) ), $this->urls_in( $m['message'] ) );
+	}
+
+	/**
+	 * #444 review: by default the devotional body (which may hold Scripture quotations) is not mailed;
+	 * the reading's references, the questions, the button and the credit are.
+	 */
+	public function test_body_is_left_out_by_default() {
+		$this->make_devotional( 'publish', $this->marked_content( array( 'What stands out to you?' ) ) . '<p>BODY-WITH-A-VERSE "For God so loved the world".</p>' );
+		$this->opt_in( array( 'a' ) );
+		$m = $this->mail_for( 'a' );
+		$this->assertNotNull( $m );
+		foreach ( array( $m['message'], jlife_challenges_reminder_preview( $this->campaign_row(), 1, 'en_US' )['text'] ) as $out ) {
+			$this->assertStringNotContainsString( 'BODY-WITH-A-VERSE', $out );
+			$this->assertStringNotContainsString( 'For God so loved', $out );
+			$this->assertStringNotContainsString( 'Devotional d001 en', $out, 'no body, so no title either' );
+			$this->assertStringContainsString( 'John 3:1-21', $out, 'the reading references stay' );
+			$this->assertStringContainsString( 'What stands out to you?', $out );
+			$this->assertStringContainsString( 'Write my reflection', $out );
+			$this->assertStringContainsString( "Bumble's gleaning", html_entity_decode( $out, ENT_QUOTES ) );
+		}
+		$this->assertFalse( jlife_challenges_reminder_devotional_body_allowed() );
+		add_filter( 'jlife_challenges_reminder_include_devotional_body', '__return_true' );
+		$this->assertStringContainsString( 'BODY-WITH-A-VERSE', jlife_challenges_reminder_preview( $this->campaign_row(), 1, 'en_US' )['text'] );
+		remove_all_filters( 'jlife_challenges_reminder_include_devotional_body' );
+		add_filter( 'jlife_challenges_reminder_include_devotional_body', static fn() => 'yes' );
+		$this->assertFalse( jlife_challenges_reminder_devotional_body_allowed() );
+		$this->assertStringNotContainsString( 'BODY-WITH-A-VERSE', jlife_challenges_reminder_preview( $this->campaign_row(), 1, 'en_US' )['text'] );
+	}
+
+	/**
+	 * #444 review: a password-protected devotional is not public, with the gate on or off.
+	 */
+	public function test_password_protected_devotional_is_never_used() {
+		$id = $this->make_devotional( 'publish', $this->marked_content( array( 'Secret question?' ) ) . '<p>Secret body.</p>' );
+		wp_update_post(
+			array(
+				'ID'            => $id,
+				'post_password' => 'pw',
+			)
+		);
+		$plain = jlife_challenges_reminder_preview( $this->campaign_row(), 1, 'en_US' );
+		foreach ( array( false, true ) as $on ) {
+			remove_all_filters( 'jlife_challenges_reminder_include_devotional_body' );
+			if ( $on ) {
+				add_filter( 'jlife_challenges_reminder_include_devotional_body', '__return_true' );
+			}
+			$out = jlife_challenges_reminder_preview( $this->campaign_row(), 1, 'en_US' );
+			$this->assertStringNotContainsString( 'Secret', $out['html'] . $out['text'] );
+			$this->assertStringNotContainsString( 'Write my reflection', $out['html'] . $out['text'] );
+			$this->assertSame( $plain['html'], $out['html'] );
+		}
+	}
+
+	/**
+	 * #444 review: questions come from the saved markup only; a dynamic block cannot inject text into them.
+	 */
+	public function test_dynamic_block_cannot_inject_questions() {
+		register_block_type(
+			'jltest/dynamic',
+			array(
+				'render_callback' => static fn() => '<section class="jl-reflection-questions" aria-labelledby="x"><h3 id="x">Q</h3><p>INJECTED-DYNAMIC-QUESTION?</p></section>',
+			)
+		);
+		$this->make_devotional( 'publish', '<!-- wp:jltest/dynamic /-->' );
+		$this->assertStringContainsString( 'INJECTED-DYNAMIC-QUESTION?', do_blocks( '<!-- wp:jltest/dynamic /-->' ), 'the block renders on the web' );
+		add_filter( 'jlife_challenges_reminder_include_devotional_body', '__return_true' );
+		$out = jlife_challenges_reminder_preview( $this->campaign_row(), 1, 'en_US' );
+		unregister_block_type( 'jltest/dynamic' );
+		$this->assertStringNotContainsString( 'INJECTED', $out['html'] . $out['text'] );
+		$this->assertStringContainsString( 'Open today&#039;s reading', $out['html'], 'nothing static to carry: the plain reminder' );
+	}
+
+	/**
+	 * #444 review: the whole message is budgeted: questions are capped in number and length, and the
+	 * assembled HTML and text stay small even in Vietnamese (three bytes a character).
+	 */
+	public function test_questions_and_whole_message_are_budgeted() {
+		$questions = array();
+		for ( $i = 1; $i <= 20; $i++ ) {
+			$questions[] = 'Question ' . $i . ' ' . str_repeat( 'Câu hỏi dài ', 400 ) . '?';
+		}
+		$body = '';
+		for ( $i = 1; $i <= 80; $i++ ) {
+			$body .= '<p>' . str_repeat( 'Đoạn văn ', 30 ) . $i . '</p>';
+		}
+		$this->make_devotional( 'publish', $body . $this->marked_content( $questions ) );
+		add_filter( 'jlife_challenges_reminder_include_devotional_body', '__return_true' );
+		$out = jlife_challenges_reminder_preview( $this->campaign_row(), 1, 'en_US' );
+		$this->assertLessThanOrEqual( JLIFE_CHALLENGES_REMINDER_DEVOTIONAL_MAX_HTML, strlen( $out['html'] ) );
+		$this->assertLessThanOrEqual( JLIFE_CHALLENGES_REMINDER_DEVOTIONAL_MAX_TEXT, strlen( $out['text'] ) );
+		$this->assertSame( JLIFE_CHALLENGES_REMINDER_DEVOTIONAL_MAX_QUESTIONS, preg_match_all( '/<li style="margin-bottom:6px">/', $out['html'] ) );
+		$this->assertStringContainsString( 'Question 8 ', $out['html'] );
+		$this->assertStringNotContainsString( 'Question 9 ', $out['html'] );
+		$this->assertStringNotContainsString( str_repeat( 'Câu hỏi dài ', 100 ), $out['html'], 'one question is cut' );
+		$this->assertStringContainsString( '…', $out['text'] );
+		$this->assertStringContainsString( 'Read the rest on the site.', $out['html'] );
+		$this->assertStringContainsString( 'Write my reflection', $out['html'], 'the button always survives the cut' );
+		$this->assertTrue( mb_check_encoding( $out['html'] . $out['text'], 'UTF-8' ) );
+	}
+
+	/**
+	 * #444 review: through the real mailer, the multipart message has a plain-text part with the
+	 * questions and the Today link, and no markup.
+	 */
+	public function test_real_mailer_text_part_carries_the_devotional_parts() {
+		remove_filter( 'pre_wp_mail', array( $this, 'capture_mail' ), 5 );
+		reset_phpmailer_instance();
+		add_filter( 'wp_mail_from', static fn() => 'reminders@example.test' );
+		$smtp = static function ( $mailer ) {
+			$mailer->Mailer = 'smtp'; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- PHPMailer's property; the test mailer never connects.
+		};
+		add_action( 'phpmailer_init', $smtp );
+		$this->make_devotional( 'publish', $this->marked_content( array( 'What did you notice?' ) ) . '<p>Mailer body.</p>' );
+		add_filter( 'jlife_challenges_reminder_include_devotional_body', '__return_true' );
+		$this->opt_in( array( 'a' ) );
+		$this->set_now( '2026-12-20 14:00:00' );
+		$this->tick();
+		$sent = tests_retrieve_phpmailer_instance()->get_sent();
+		$this->assertNotFalse( $sent, 'the mailer got a message' );
+		$this->assertStringContainsString( 'multipart/alternative', $sent->header );
+		$this->assertSame( 1, preg_match( '#boundary="?([^"\s;]+)"?#', $sent->header, $bm ), 'a boundary' );
+		$plain = '';
+		foreach ( explode( '--' . $bm[1], $sent->body ) as $part ) {
+			if ( false !== strpos( $part, 'Content-Type: text/plain' ) ) {
+				$pieces = preg_split( '/\r?\n\r?\n/', $part, 2 );
+				$plain  = quoted_printable_decode( (string) ( $pieces[1] ?? '' ) );
+			}
+		}
+		$this->assertNotSame( '', $plain, 'a text part' );
+		$this->assertStringContainsString( '- What did you notice?', $plain );
+		$this->assertStringContainsString( 'Mailer body.', $plain );
+		$this->assertStringContainsString( 'Write my reflection: ' . home_url( '/today/' ), $plain );
+		$this->assertStringContainsString( "Bumble's gleaning", $plain );
+		$this->assertDoesNotMatchRegularExpression( '#<(p|a|li|ul|h3)\b#', $plain, 'no markup in the text part' );
+		$this->assertStringContainsString( 'Content-Type: text/html', $sent->body );
+		$this->assertSame( 'accepted', $this->row_of( 'a' )['status'] );
+		remove_action( 'phpmailer_init', $smtp );
+		reset_phpmailer_instance();
+	}
+
+	/**
+	 * #444 review: with no recognisable question, no line of the questions section is mailed, whatever the
+	 * gate says: a section holding only a quoted verse sends the plain reminder (and no verse).
+	 */
+	public function test_questions_section_without_a_question_sends_no_lines() {
+		$this->make_devotional( 'publish', $this->marked_content( array( 'For God so loved the world, that he gave his only Son.', 'John 3:16' ) ) );
+		foreach ( array( false, true ) as $on ) {
+			remove_all_filters( 'jlife_challenges_reminder_include_devotional_body' );
+			if ( $on ) {
+				add_filter( 'jlife_challenges_reminder_include_devotional_body', '__return_true' );
+			}
+			$out = jlife_challenges_reminder_preview( $this->campaign_row(), 1, 'en_US' );
+			$this->assertStringNotContainsString( 'For God so loved', $out['html'] . $out['text'] );
+			$this->assertStringNotContainsString( 'Reflection questions', $out['html'] . $out['text'] );
+			$this->assertStringContainsString( 'John 3:1-21', $out['text'], 'the reading references stay' );
+			$this->assertStringContainsString( home_url( '/today/' ), $out['text'], 'and the button or link to Today' );
+		}
+		// The import record is judged the same way.
+		$id = $this->make_devotional( 'publish', '<p>Plain.</p>', 'd002', 'en', "In the beginning was the Word.\nJohn 1:1" );
+		$this->assertIsInt( $id );
+		$this->set_now( '2026-12-21 14:00:00' );
+		remove_all_filters( 'jlife_challenges_reminder_include_devotional_body' );
+		$two = jlife_challenges_reminder_preview( $this->campaign_row(), 2, 'en_US' );
+		$this->assertStringNotContainsString( 'In the beginning', $two['html'] . $two['text'] );
+	}
+
+	/**
+	 * #444 review: the limits apply to the whole assembled message, also for one huge block, in the
+	 * final HTML and text parts (greeting, reading and footer included).
+	 */
+	public function test_one_huge_block_cannot_exceed_the_whole_message_budget() {
+		add_filter( 'jlife_challenges_reminder_include_devotional_body', '__return_true' );
+		$cases = array(
+			'paragraph'  => '<p>' . str_repeat( 'Đoạn văn rất dài. ', 6000 ) . '</p>',
+			'list'       => '<ul><li>' . str_repeat( 'Mục dài ', 5000 ) . '</li></ul>',
+			'one-word'   => '<p>' . str_repeat( 'Ư', 30000 ) . '</p>',
+			'questioned' => '<p>' . str_repeat( 'a ', 20000 ) . '</p>' . $this->marked_content( array_fill( 0, 8, str_repeat( 'Câu hỏi? ', 40 ) . '?' ) ),
+		);
+		foreach ( $cases as $name => $content ) {
+			$id = $this->make_devotional( 'publish', $content, 'd00' . ( 3 + array_search( $name, array_keys( $cases ), true ) ), 'en' );
+			$this->assertIsInt( $id );
+		}
+		$this->set_now( '2026-12-25 14:00:00' ); // Day 6: all four days have opened.
+		$i = 3;
+		foreach ( array_keys( $cases ) as $name ) {
+			$this->make_reading_day( $i );
+			$out = jlife_challenges_reminder_preview( $this->campaign_row(), $i, 'en_US' );
+			$this->assertNotNull( $out, $name );
+			$this->assertLessThanOrEqual( JLIFE_CHALLENGES_REMINDER_DEVOTIONAL_MAX_HTML, strlen( $out['html'] ), $name . ' html' );
+			$this->assertLessThanOrEqual( JLIFE_CHALLENGES_REMINDER_DEVOTIONAL_MAX_TEXT, strlen( $out['text'] ), $name . ' text' );
+			$this->assertStringContainsString( 'Write my reflection', $out['html'], $name );
+			$this->assertStringContainsString( 'Stop these emails', $out['html'], $name . ': the footer is inside the budget' );
+			$this->assertStringContainsString( 'Stop these emails', $out['text'], $name );
+			$this->assertTrue( mb_check_encoding( $out['html'] . $out['text'], 'UTF-8' ), $name );
+			$this->assertStringContainsString( 'Read the rest on the site.', $out['text'], $name );
+			++$i;
+		}
+	}
+
+	/**
+	 * Convert a fixture Markdown file the way the importer does, and make it a Ready devotional.
+	 *
+	 * @param string $file  Fixture file name.
+	 * @param string $day   Day ID.
+	 * @param string $lang  en or vi.
+	 * @param string $extra Markdown to add after the first heading's paragraph (for example a quote).
+	 * @return int Post ID.
+	 */
+	private function devotional_from_fixture( $file, $day, $lang, $extra = '' ) {
+		$markdown = (string) file_get_contents( __DIR__ . '/fixtures/devotionals/' . $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- a local fixture.
+		if ( '' !== $extra ) {
+			$markdown = (string) preg_replace( '/\n\n/', "\n\n" . $extra . "\n\n", $markdown, 1 );
+		}
+		$converted = jlife_challenges_devotional_convert( $markdown );
+		$id        = $this->make_devotional( 'publish', $converted['html'], $day, $lang, implode( "\n", $converted['questions'] ) );
+		wp_update_post(
+			array(
+				'ID'         => $id,
+				'post_title' => $converted['title'],
+			)
+		);
+		return $id;
+	}
+
+	/**
+	 * Owner decision on #450: the credit is "Bumble's gleaning", verbatim, in English and Vietnamese,
+	 * and the real D001 devotionals (gate on) carry their authored text and questions, not their Markdown links or images.
+	 */
+	public function test_d001_fixtures_in_english_and_vietnamese_with_the_gate_on() {
+		$this->use_catalogs();
+		add_filter( 'jlife_challenges_reminder_include_devotional_body', '__return_true' );
+		$this->devotional_from_fixture( 'D001-EN_Before-Bethlehem.md', 'd001', 'en' );
+		$this->devotional_from_fixture( 'D001-VI_Truoc-Bethlehem.md', 'd001', 'vi' );
+		$en = jlife_challenges_reminder_preview( $this->campaign_row(), 1, 'en_US' );
+		$vi = jlife_challenges_reminder_preview( $this->campaign_row(), 1, 'vi' );
+		$this->assertStringContainsString( 'Luke wrote so that you may', $en['text'] );
+		$this->assertStringContainsString( '- Where have you seen God keep a promise this week?', $en['text'] );
+		$this->assertStringContainsString( '- First point', $en['text'] );
+		$this->assertStringContainsString( 'Lu-ca viết để bạn biết chắc chắn', $vi['text'] );
+		$this->assertStringContainsString( '- Tuần này bạn đã thấy Chúa giữ lời hứa ở đâu?', $vi['text'] );
+		$this->assertStringContainsString( 'Viết suy ngẫm của tôi', $vi['html'] );
+		$this->assertStringNotContainsString( 'Luke wrote', $vi['text'], 'no English in the Vietnamese email' );
+		foreach ( array( $en, $vi ) as $out ) {
+			$this->assertStringContainsString( "Bumble's gleaning", $out['text'] );
+			$this->assertStringContainsString( "Bumble's gleaning", html_entity_decode( $out['html'], ENT_QUOTES ) );
+			$this->assertStringNotContainsString( 'SonLife', $out['html'] . $out['text'] );
+			$this->assertStringNotContainsString( 'example.test/map', $out['html'], 'no image' );
+			$this->assertStringNotContainsString( 'example.test/plan', $out['html'], 'no link from the body' );
+		}
+	}
+
+	/**
+	 * Owner decision on #450: quoted Scripture never goes into the email, in the body or the questions, however it is marked.
+	 */
+	public function test_quoted_scripture_is_excluded_from_the_email() {
+		add_filter( 'jlife_challenges_reminder_include_devotional_body', '__return_true' );
+		// Markdown quote through the real importer, in the body and inside the questions section.
+		$this->devotional_from_fixture( 'D001-EN_Before-Bethlehem.md', 'd001', 'en', '> VERSE-ONE: it seemed good to me also, to write an orderly account.' );
+		$out = jlife_challenges_reminder_preview( $this->campaign_row(), 1, 'en_US' );
+		$this->assertStringNotContainsString( 'VERSE-ONE', $out['html'] . $out['text'] );
+		$this->assertStringContainsString( 'Luke wrote so that you may', $out['text'], 'the authored text stays' );
+
+		$markings = array(
+			'blockquote'   => '<blockquote><p>VERSE-X</p></blockquote>',
+			'wp:quote'     => '<!-- wp:quote --><blockquote class="wp-block-quote"><!-- wp:paragraph --><p>VERSE-X</p><!-- /wp:paragraph --></blockquote><!-- /wp:quote -->',
+			'wp:pullquote' => '<!-- wp:pullquote --><figure class="wp-block-pullquote"><blockquote><p>VERSE-X</p></blockquote></figure><!-- /wp:pullquote -->',
+			'wp:verse'     => '<!-- wp:verse --><pre class="wp-block-verse">VERSE-X</pre><!-- /wp:verse -->',
+			'q and cite'   => '<p>Text <q>VERSE-X</q> <cite>VERSE-X</cite> after.</p>',
+			'class marked' => '<div class="scripture-passage"><p>VERSE-X</p></div>',
+			'block class'  => '<!-- wp:paragraph {"className":"is-bible-verse"} --><p class="is-bible-verse">VERSE-X</p><!-- /wp:paragraph -->',
+			'nested'       => '<!-- wp:group --><div class="wp-block-group"><!-- wp:paragraph --><p>Kept inner.</p><!-- /wp:paragraph --><!-- wp:quote --><blockquote class="wp-block-quote"><p>VERSE-X</p></blockquote><!-- /wp:quote --></div><!-- /wp:group -->',
+			'quote in ask' => $this->marked_content( array( 'A question?' ) ) . '<blockquote><p>VERSE-X?</p></blockquote>',
+		);
+		foreach ( $markings as $name => $markup ) {
+			$post = get_posts(
+				array(
+					'post_type'   => JLIFE_DEVOTIONAL_CPT,
+					'post_status' => 'any',
+					'numberposts' => -1,
+				)
+			);
+			foreach ( $post as $p ) {
+				wp_delete_post( $p->ID, true );
+			}
+			$this->make_devotional( 'publish', '<p>Authored sentence.</p>' . $markup . '<p>Closing sentence.</p>' );
+			$out = jlife_challenges_reminder_preview( $this->campaign_row(), 1, 'en_US' );
+			$this->assertStringNotContainsString( 'VERSE-X', $out['html'] . $out['text'], $name );
+			$this->assertStringContainsString( 'Authored sentence.', $out['text'], $name );
+			$this->assertStringContainsString( 'Closing sentence.', $out['text'], $name );
+		}
+		$this->assertStringContainsString( 'Kept inner.', $out['text'] . jlife_challenges_reminder_without_quotes( $markings['nested'] ), 'a group keeps its other inner blocks' );
+		$this->assertStringNotContainsString( 'VERSE-X', jlife_challenges_reminder_without_quotes( $markings['wp:quote'] . $markings['q and cite'] ) );
+	}
+
+	/**
+	 * Owner decision on #450 (3): an unwritten, draft, unreleased or untranslated day keeps the plain reminder, with nothing made up.
+	 */
+	public function test_no_synthetic_substitute_for_a_missing_untranslated_or_unreleased_day() {
+		add_filter( 'jlife_challenges_reminder_include_devotional_body', '__return_true' );
+		$plain_vi = jlife_challenges_reminder_preview( $this->campaign_row(), 1, 'vi' );
+		$this->devotional_from_fixture( 'D001-EN_Before-Bethlehem.md', 'd001', 'en' ); // No Vietnamese D001.
+		$this->devotional_from_fixture( 'D001-VI_Truoc-Bethlehem.md', 'd002', 'vi' ); // Day 2 has not opened.
+		$vi = jlife_challenges_reminder_preview( $this->campaign_row(), 1, 'vi' );
+		$this->assertSame( $plain_vi['html'], $vi['html'], 'untranslated: the plain reminder, not the English devotional' );
+		$this->assertSame( $plain_vi['text'], $vi['text'] );
+		$two = jlife_challenges_reminder_preview( $this->campaign_row(), 2, 'vi' );
+		$this->assertStringNotContainsString( 'Lu-ca viết', $two['text'], 'unreleased: nothing' );
+		$this->assertStringNotContainsString( "Bumble's gleaning", $two['html'] . $two['text'] );
 	}
 }
