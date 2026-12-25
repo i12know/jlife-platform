@@ -95,7 +95,11 @@ function jlife_challenges_reminder_quote_notices() {
  * @return string
  */
 function jlife_challenges_reminder_quote_version( $post_id ) {
-	$version = strtoupper( trim( (string) get_post_meta( (int) $post_id, '_jlife_dev_scripture_version', true ) ) );
+	$meta = get_post_meta( (int) $post_id, '_jlife_dev_scripture_version', true );
+	if ( ! is_string( $meta ) ) { // An array or object value is never a version.
+		return '';
+	}
+	$version = strtoupper( trim( $meta ) );
 	return array_key_exists( $version, jlife_challenges_reminder_quote_notices() ) ? $version : '';
 }
 
@@ -283,7 +287,7 @@ function jlife_challenges_reminder_devotional( $campaign, $index, $lang ) {
 			$parts = (array) preg_split( '/(?<=<\/p>|<\/ul>|<\/ol>|<\/blockquote>)/i', $html, -1, PREG_SPLIT_NO_EMPTY );
 		}
 		foreach ( $parts as $part ) {
-			$part = force_balance_tags( $part );
+			$part = force_balance_tags( $part ); // Runs on every gate-on body, allowlisted or not; for plain paragraphs and lists it changes nothing.
 			$text = jlife_challenges_reminder_html_to_text( $part );
 			if ( '' === $text ) {
 				continue;

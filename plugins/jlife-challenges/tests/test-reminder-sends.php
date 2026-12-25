@@ -1546,6 +1546,19 @@ class Test_Reminder_Sends extends Jlife_Challenges_TestCase {
 	}
 
 	/**
+	 * Quote allowlist: a non-string version meta (array) is no version and raises no warning.
+	 */
+	public function test_non_string_version_meta_is_ignored() {
+		add_filter( 'jlife_challenges_reminder_include_devotional_body', '__return_true' );
+		$id = $this->make_devotional( 'publish', '<p>Authored.</p><blockquote><p>QUOTE-X</p></blockquote>' );
+		update_post_meta( $id, '_jlife_dev_scripture_version', array( 'NLT' ) );
+		$this->assertSame( '', jlife_challenges_reminder_quote_version( $id ) );
+		$out = jlife_challenges_reminder_preview( $this->campaign_row(), 1, 'en_US' );
+		$this->assertStringNotContainsString( 'QUOTE-X', $out['html'] . $out['text'] );
+		$this->assertStringContainsString( 'Authored.', $out['text'] );
+	}
+
+	/**
 	 * Quote allowlist: with the body gate off nothing changes, whatever the version meta says.
 	 */
 	public function test_gate_off_output_is_unchanged_by_the_version() {

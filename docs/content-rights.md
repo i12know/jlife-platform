@@ -45,9 +45,10 @@ Publishers cap quoted verses per work (500 verses for NLT and NKJV, 1,000 for CS
 
 | Reference | Verses | Version | Where used | Notice carried |
 |---|---|---|---|---|
-| Matthew 4:4 | 1 | TBD (set by the HP step-1 audit) | Reminder-email devotional quotation (#444) | Not yet: the version's notice goes with it once known |
+| Matthew 4:4 | 1 | NLT | d010 EN reminder devotional (#444) | NLT notice |
+| Matthew 4:4 | 1 | KT1925 | d010 VI reminder devotional (#444) | KT1925 credit |
 
-**Total counted: 1 verse of the 500-verse aggregate cap.** Public-domain KT1925 quotations do not count against any publisher cap but are still listed.
+**Totals:** NLT 1 verse (counts toward the 500-verse aggregate cap); KT1925 1 verse (listed; public domain, no publisher cap). Per the HP step-1 audit plan, the d010 EN quotation is to be replaced with the NLT wording of Matthew 4:4 and the d010 VI one aligned to KT1925 before the gate goes on.
 
 ## 1b. Software license boundary and embedded content (#278, 2026-11-28)
 
