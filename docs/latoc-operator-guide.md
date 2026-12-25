@@ -40,7 +40,8 @@ The project tested with stand-ins, on Ubuntu with PHP 8.4 and MySQL 8.
 - A Linux server or hosting account where you can run PHP 8.4 on the command
   line and in the web server **as the same user**, with `mysqli`, `fileinfo`,
   `exif`, `gd`, `openssl`, `zip` and `sodium`.
-- MySQL 8 (MariaDB may work but is untested), the `mysql` and `mysqldump` clients, `tar`, `gzip`.
+- MySQL 8 (MariaDB may work but is untested), the `mysql` and `mysqldump` clients, and
+  `tar`, `gzip`, `curl`, `unzip` and `jq`.
 - Apache with `mod_rewrite` and `AllowOverride All` for the site, or another
   server set up to send unknown paths to `index.php`.
 - A domain or subdomain used for nothing else, with a working HTTPS certificate.
