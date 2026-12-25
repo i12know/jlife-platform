@@ -21,6 +21,14 @@ These are copied into the repository and shipped inside the plugin bundle built 
 | Home-screen launcher icons | `plugins/jlife-challenges/assets/launcher/` | n/a | **Open** | Not verified | Made from the owner's LATOC logo emblem (#251). A brand asset: not licensed under the software license. Rights holder wording: **[OWNER TO CONFIRM]**. |
 | FluentSMTP (WPManageNinja) | LATOC installer bundle, `wp-content/plugins/fluent-smtp/` | 2.5.0 | GPL-2.0-or-later | Plugin header (`License: GPL2`) and `readme.txt` (`GPLv2 or later`) checked, 2026-12-11 | Not vendored in this repository. Included in an installer bundle only when the operator supplies `fluent-smtp.2.5.0.zip`, which must match the SHA-256 pinned in `bin/latoc/installer.php` (from `downloads.wordpress.org`); activated only for the delegated mail mode (#412). Compatible with GPL-2.0-or-later. |
 
+**Portable LATOC distribution only** (#331; `bin/package/latoc-dist.sh`). Not in this repository or the plugin bundle:
+
+| Component | Where | Version | License | Verified | Notes |
+|---|---|---|---|---|---|
+| Polylang (WP SYNTEX) | Unmodified upstream ZIP inside the distribution's `bundle/` | 3.9.2, pinned by SHA-256 | GPL-3.0-or-later | Plugin header, readme and license file in the pinned ZIP (independent review on PR 362, 2026-12-08) | A separate plugin that keeps its own license files. The full distribution notices come with the operator guide, before any release. |
+
+WordPress and WP-CLI are not in the ZIP; the operator downloads them.
+
 No JavaScript or CSS libraries are bundled: the files in `plugins/*/assets/` are first-party.
 
 **Open (packaging):** the plugin bundle excludes `vendor/` and `composer.*` but does not include the root `LICENSE` or this file. Parsedown's own `LICENSE.txt` does ship. A follow-up should add `LICENSE` and `THIRD_PARTY_NOTICES.md` to the bundle. This PR does not touch the workflow.
