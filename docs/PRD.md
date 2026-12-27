@@ -144,6 +144,18 @@ Needs:
 - Lightweight before complex: validate with pilots before building full platform features.
 - Local church friendly: strengthen church relationships rather than creating a detached para-church silo.
 
+### 6.1 AI and Ministry Principles
+
+Owner-approved placement: [#454](https://github.com/i12know/jlife-platform/issues/454#issuecomment-8133714747) (2026-12-28). J-Life is a tool to support disciple-making ministries, not an autonomous ministry or a source of spiritual authority. Where AI is used in development, content preparation or product features, the following principles guide its use:
+
+1. **Scripture over generation.** Treat Scripture as authoritative. Retrieve and display quotations from authorized, translation-specific sources; never silently generate, blend or paraphrase them as if they were exact quotations. Honor source permissions and distinguish Scripture from commentary.
+2. **Discernment over convenience.** AI assists study, preparation and implementation; its interpretations remain subject to Scripture, context, responsible hermeneutics and human theological review. Do not treat a fluent answer as an oracle.
+3. **Transparency over apparent authority.** Distinguish verified Scripture, human-authored or human-reviewed ministry content, and AI-generated assistance. Do not present AI output as God's voice, a pastor's judgment, or an undisclosed substitute for human care.
+4. **Formation over information.** Help people read, pray, reflect, obey, share and participate in mission; do not optimize merely for instant answers or accumulated knowledge.
+5. **Relationship over automation.** Strengthen local church relationships, trusted leaders, group conversation and accountable disciple-making. AI may assist ministers, but must not replace their pastoral responsibility. When sensitive situations arise, provide a human path rather than automated pastoral advice.
+
+These principles apply across deployments. They do not authorize AI coaching or automated pastoral advice (see section 7.2), new access to private reflections, or new collection of sensitive pastoral-care records. Specific pastoral oversight controls and implementation requirements will be reviewed separately under [#454](https://github.com/i12know/jlife-platform/issues/454).
+
 ## 7. MVP Scope
 
 The MVP should validate whether Vietnamese partners actually need a custom system and what group workflows matter most.
