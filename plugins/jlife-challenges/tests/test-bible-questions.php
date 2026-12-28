@@ -47,6 +47,7 @@ class Test_Bible_Questions extends Jlife_Challenges_TestCase {
 	public function set_up() {
 		parent::set_up();
 		update_option( 'jlife_questions_enabled', '1' );
+		$this->record_pastor();
 		$this->u['editor']  = self::factory()->user->create( array( 'role' => 'editor' ) );
 		$this->u['author']  = self::factory()->user->create( array( 'role' => 'author' ) );
 		$this->u['starter'] = self::factory()->user->create( array( 'role' => 'subscriber' ) );
@@ -754,9 +755,350 @@ class Test_Bible_Questions extends Jlife_Challenges_TestCase {
 			'Submit Question to Pastors',
 			'Bible Questions',
 			'Under 18',
+			'Pastor on Record',
 		) as $english ) {
 			$this->assertArrayHasKey( $english, $catalog['messages'], $english );
 		}
 		$this->assertStringNotContainsString( 'contact church leadership', implode( ' ', array_keys( $catalog['messages'] ) ) );
+	}
+
+	/**
+	 * Valid raw fields for a save, all synthetic.
+	 *
+	 * @param array $over Overrides.
+	 * @return array
+	 */
+	private function pastor_fields( array $over = array() ) {
+		return $over + array(
+			'name'     => 'Pastor SAVEMARK',
+			'email'    => 'savemark@example.test',
+			'ministry' => 'SAVEMINISTRY Test Church',
+		);
+	}
+
+	/**
+	 * The admin screen as the administrator sees it.
+	 *
+	 * @return string
+	 */
+	private function admin_html() {
+		wp_set_current_user( $this->u['organizer'] );
+		return jlife_questions_admin_html( jlife_questions_admin_view( $this->u['organizer'], array() ) );
+	}
+
+	/**
+	 * Every participant surface that could offer the question screen.
+	 *
+	 * @return string
+	 */
+	private function participant_html() {
+		wp_set_current_user( $this->u['a'] );
+		$view = jlife_challenges_day_view( $this->u['a'], 'd001' );
+		return jlife_challenges_today_body( $view )
+			. jlife_challenges_soap_body( $view )
+			. jlife_challenges_marathon_body( jlife_challenges_marathon_view( $this->u['a'] ), $this->u['a'], $this->campaign )
+			. jlife_questions_form_html( $view );
+	}
+
+	/**
+	 * An administrator saves and updates the record; the WordPress administrator's own settings are untouched.
+	 */
+	public function test_an_administrator_saves_and_updates_the_pastor_record() {
+		delete_option( JLIFE_QUESTIONS_PASTOR );
+		$admin_email = get_option( 'admin_email' );
+		$account     = get_userdata( $this->u['organizer'] );
+		$this->assertStringContainsString( 'Pastor on record: required', $this->admin_html() );
+		$this->assertSame( 'pastor_saved', $this->apply( 'pastor', $this->pastor_fields() )['code'] );
+		$this->assertTrue( jlife_questions_open() );
+		$html = $this->admin_html();
+		$this->assertStringContainsString( 'Pastor on record: configured', $html );
+		$this->assertStringContainsString( 'value="savemark@example.test"', $html );
+		$this->assertLessThan( strpos( $html, 'Readers can ask' ), strpos( $html, 'Pastor on Record' ), 'directly above the switch' );
+		$this->assertSame( 'pastor_saved', $this->apply( 'pastor', $this->pastor_fields( array( 'name' => '  Second <b>Pastor</b> ' ) ) )['code'] );
+		$this->assertSame( 'Second Pastor', jlife_questions_pastor()['name'] );
+		$this->assertSame( $admin_email, get_option( 'admin_email' ) );
+		$this->assertSame( $account->user_email, get_userdata( $this->u['organizer'] )->user_email );
+		$this->assertSame( $account->roles, get_userdata( $this->u['organizer'] )->roles );
+		$this->assertSame( array(), $this->mails );
+		// The same person can be recorded on purpose.
+		$this->assertSame( 'pastor_saved', $this->apply( 'pastor', $this->pastor_fields( array( 'email' => $account->user_email ) ) )['code'] );
+	}
+
+	/**
+	 * Nothing is prefilled from the administrator's account or WordPress settings.
+	 */
+	public function test_the_empty_form_prefills_nothing() {
+		delete_option( JLIFE_QUESTIONS_PASTOR );
+		$html    = $this->admin_html();
+		$account = get_userdata( $this->u['organizer'] );
+		$this->assertStringNotContainsString( $account->user_email, $html );
+		$this->assertStringNotContainsString( (string) get_option( 'admin_email' ), $html );
+		$this->assertSame( 3, substr_count( $html, 'autocomplete="off" required value=""' ) );
+	}
+
+	/**
+	 * Saving needs the reviewer permission, POST and its own nonce.
+	 */
+	public function test_saving_the_record_needs_permission_post_and_its_nonce() {
+		$before = get_option( JLIFE_QUESTIONS_PASTOR );
+		foreach ( array( 'a', 'b', 'starter', 'minor', 'editor', 'author', 'outsider' ) as $who ) {
+			$this->assertSame( 'forbidden', $this->apply( 'pastor', $this->pastor_fields(), $who )['code'], $who );
+		}
+		$this->assertSame( 'bad_method', $this->apply( 'pastor', $this->pastor_fields(), 'organizer', 'GET' )['code'] );
+		$this->assertSame( 'bad_nonce', $this->apply( 'pastor', $this->pastor_fields( array( 'nonce' => '' ) ) )['code'] );
+		wp_set_current_user( $this->u['organizer'] );
+		$other = wp_create_nonce( jlife_questions_nonce_action( 'enable', 0 ) );
+		$this->assertSame( 'bad_nonce', $this->apply( 'pastor', $this->pastor_fields( array( 'nonce' => $other ) ) )['code'] );
+		$this->assertSame( $before, get_option( JLIFE_QUESTIONS_PASTOR ) );
+		wp_set_current_user( $this->u['editor'] );
+		$this->assertTrue( is_wp_error( jlife_questions_admin_view( $this->u['editor'], array() ) ), 'no one else reads the record' );
+	}
+
+	/**
+	 * A missing, blank, malformed or oversized value is refused and the earlier record kept.
+	 */
+	public function test_an_invalid_record_is_refused() {
+		$before = get_option( JLIFE_QUESTIONS_PASTOR );
+		$bad    = array(
+			array( 'name' => '' ),
+			array( 'name' => "  \n " ),
+			array( 'name' => '<b></b>' ),
+			array( 'name' => array( 'x' ) ),
+			array( 'email' => '' ),
+			array( 'email' => 'not-an-address' ),
+			array( 'email' => 'two@example.test, three@example.test' ),
+			array( 'ministry' => '' ),
+			array( 'ministry' => str_repeat( 'm', 151 ) ),
+		);
+		foreach ( $bad as $over ) {
+			$this->assertSame( 'pastor_invalid', $this->apply( 'pastor', $this->pastor_fields( $over ) )['code'], (string) wp_json_encode( $over ) );
+		}
+		$this->assertSame( $before, get_option( JLIFE_QUESTIONS_PASTOR ) );
+		$this->assertSame( array(), $this->audits( 'questions_pastor' ) );
+		$this->assertStringContainsString( 'Nothing was saved', jlife_questions_admin_message( 'pastor_invalid' ) );
+	}
+
+	/**
+	 * The real POST handler reads the three fields and redirects with a result code only.
+	 */
+	public function test_the_post_handler_saves_and_puts_no_value_in_the_address() {
+		delete_option( JLIFE_QUESTIONS_PASTOR );
+		wp_set_current_user( $this->u['organizer'] );
+		$_SERVER['REQUEST_METHOD'] = 'POST';
+		$_POST                     = array(
+			'jl_op'              => 'pastor',
+			'jl_id'              => '0',
+			'jl_nonce'           => wp_create_nonce( jlife_questions_nonce_action( 'pastor', 0 ) ),
+			'jl_pastor_name'     => 'Pastor SAVEMARK',
+			'jl_pastor_email'    => 'savemark@example.test',
+			'jl_pastor_ministry' => 'SAVEMINISTRY Test Church',
+		);
+		$to                        = $this->redirect_of( 'jlife_questions_admin_post' );
+		$this->assertStringContainsString( 'jl_result=pastor_saved', $to );
+		$this->assertStringNotContainsString( 'SAVEM', strtoupper( $to ) );
+		$this->assertSame( 'savemark@example.test', jlife_questions_pastor()['email'] );
+	}
+
+	/**
+	 * Run a handler up to its redirect.
+	 *
+	 * @param callable $handler Handler.
+	 * @return string The address it redirects to.
+	 */
+	private function redirect_of( callable $handler ) {
+		$stop = static function ( $location ) {
+			throw new RuntimeException( esc_url_raw( $location ) );
+		};
+		add_filter( 'wp_redirect', $stop );
+		try {
+			$handler();
+		} catch ( RuntimeException $e ) {
+			return $e->getMessage();
+		} finally {
+			remove_filter( 'wp_redirect', $stop );
+		}
+		return '';
+	}
+
+	/**
+	 * Without a record the switch cannot be turned on; it can always be turned off. Default stays off.
+	 */
+	public function test_the_switch_cannot_be_turned_on_without_a_record() {
+		delete_option( JLIFE_QUESTIONS_PASTOR );
+		delete_option( 'jlife_questions_enabled' );
+		$this->assertFalse( jlife_questions_enabled() );
+		$this->assertSame( 'pastor_required', $this->apply( 'enable', array( 'enabled' => '1' ) )['code'] );
+		$this->assertFalse( jlife_questions_enabled() );
+		$this->assertSame( array(), $this->audits( 'questions_switch' ) );
+		$this->apply( 'pastor', $this->pastor_fields() );
+		$this->assertFalse( jlife_questions_enabled(), 'saving the record does not switch the feature on' );
+		$this->assertFalse( jlife_questions_open() );
+		$this->assertSame( 'enabled', $this->apply( 'enable', array( 'enabled' => '1' ) )['code'] );
+		$this->assertTrue( jlife_questions_open() );
+		delete_option( JLIFE_QUESTIONS_PASTOR );
+		$this->assertSame( 'disabled', $this->apply( 'enable', array( 'enabled' => '0' ) )['code'] );
+	}
+
+	/**
+	 * A site upgraded with the switch already on and no record: closed everywhere, a forged post stores nothing, the queue stays.
+	 */
+	public function test_an_already_enabled_site_without_a_record_is_closed() {
+		$id = $this->ask( 'a' );
+		delete_option( JLIFE_QUESTIONS_PASTOR );
+		$this->assertTrue( jlife_questions_enabled(), 'the switch itself is not changed' );
+		$this->assertFalse( jlife_questions_open() );
+		$this->assertSame( 'jlife_questions_off', $this->ask( 'b' )->get_error_code() );
+		wp_set_current_user( $this->u['b'] );
+		$forged = jlife_questions_process_request(
+			$this->u['b'],
+			jlife_challenges_day_view( $this->u['b'], 'd001' ),
+			array(
+				'_jlife_ask'  => wp_create_nonce( 'jlife_ask_d001' ),
+				'jl_question' => 'A forged question sent without a link',
+			)
+		);
+		$this->assertSame( 'error', $forged['result'] );
+		$this->assertCount( 1, $this->rows() );
+		$this->assertStringNotContainsString( '/ask/?day=', jlife_challenges_today_body( jlife_challenges_day_view( $this->u['a'], 'd001' ) ) );
+		$this->assertStringNotContainsString( '/ask/?day=', jlife_challenges_soap_body( jlife_challenges_day_view( $this->u['a'], 'd001' ) ) );
+		$this->assertSame( '', jlife_questions_marathon_link_html() );
+
+		// Direct /ask/, both reading and posting.
+		foreach ( array( 'GET', 'POST' ) as $method ) {
+			$_SERVER['REQUEST_METHOD'] = $method;
+			$_POST                     = array( 'jl_question' => 'A direct post to the question screen' );
+			$this->assertSame( home_url( '/today/' ), $this->redirect_of( 'jlife_questions_screen_ask' ), $method );
+		}
+		$this->assertCount( 1, $this->rows() );
+
+		// The queue and the reviewer are unaffected.
+		$this->assertCount( 1, jlife_questions_list( $this->u['organizer'] ) );
+		$this->assertSame(
+			'saved',
+			$this->apply(
+				'status',
+				array(
+					'id'     => $id,
+					'status' => 'addressed',
+				)
+			)['code']
+		);
+		$this->assertSame( 'exported', $this->apply( 'export', array( 'ids' => array( $id ) ) )['code'] );
+		$html = $this->admin_html();
+		$this->assertStringContainsString( 'switched on but closed to readers', $html );
+		$this->assertStringContainsString( 'Aname Private', $html );
+	}
+
+	/**
+	 * The dashboard warning: reviewers only, only while the switch is on without a record.
+	 */
+	public function test_the_admin_notice() {
+		$notice = function ( $who ) {
+			wp_set_current_user( $this->u[ $who ] );
+			ob_start();
+			jlife_questions_admin_notice();
+			return (string) ob_get_clean();
+		};
+		$this->assertSame( '', $notice( 'organizer' ), 'complete record' );
+		delete_option( JLIFE_QUESTIONS_PASTOR );
+		$this->assertStringContainsString( 'closed to readers', $notice( 'organizer' ) );
+		$this->assertSame( '', $notice( 'editor' ) );
+		$this->assertSame( '', $notice( 'a' ) );
+		update_option( 'jlife_questions_enabled', '0' );
+		$this->assertSame( '', $notice( 'organizer' ) );
+	}
+
+	/**
+	 * A record that loses a value closes intake.
+	 */
+	public function test_an_incomplete_stored_record_closes_intake() {
+		$good = get_option( JLIFE_QUESTIONS_PASTOR );
+		foreach ( array( array( 'name' => '' ), array( 'email' => 'broken' ), array( 'ministry' => '   ' ) ) as $damage ) {
+			update_option( JLIFE_QUESTIONS_PASTOR, $damage + $good );
+			$this->assertFalse( jlife_questions_open(), (string) wp_json_encode( $damage ) );
+		}
+		update_option( JLIFE_QUESTIONS_PASTOR, 'not a record' );
+		$this->assertFalse( jlife_questions_open() );
+		update_option( JLIFE_QUESTIONS_PASTOR, $good );
+		$this->assertTrue( jlife_questions_open() );
+	}
+
+	/**
+	 * The documented step before an upgrade stores three values only; the first read binds them to this site.
+	 */
+	public function test_a_record_staged_before_the_upgrade_keeps_intake_open() {
+		update_option( JLIFE_QUESTIONS_PASTOR, $this->pastor_fields(), false );
+		$this->assertTrue( jlife_questions_open() );
+		$this->assertSame( jlife_questions_site_key(), get_option( JLIFE_QUESTIONS_PASTOR )['site'] );
+		$this->assertIsInt( $this->ask( 'a' ) );
+	}
+
+	/**
+	 * A database restored or copied to another address does not bring the designation with it.
+	 */
+	public function test_a_record_does_not_follow_the_database_to_another_address() {
+		$move = static fn() => 'https://another-ministry.example.test';
+		add_filter( 'option_home', $move, 99 );
+		$this->assertSame( array(), jlife_questions_pastor() );
+		$this->assertFalse( jlife_questions_open() );
+		$html = $this->admin_html();
+		$this->assertStringNotContainsString( 'PASTORMARK', strtoupper( $html ) );
+		$this->assertSame( 'pastor_saved', $this->apply( 'pastor', $this->pastor_fields() )['code'] );
+		$this->assertTrue( jlife_questions_open() );
+		remove_filter( 'option_home', $move, 99 );
+		$this->assertFalse( jlife_questions_open(), 'and the record saved there does not apply here' );
+	}
+
+	/**
+	 * A change of scheme alone is the same site.
+	 */
+	public function test_the_site_key_ignores_the_scheme() {
+		$key = jlife_questions_site_key();
+		$tls = static fn( $home ) => preg_replace( '#^http:#', 'https:', (string) $home ) . '/';
+		add_filter( 'option_home', $tls, 99 );
+		$this->assertSame( $key, jlife_questions_site_key() );
+		remove_filter( 'option_home', $tls, 99 );
+	}
+
+	/**
+	 * On a network each site has its own record.
+	 */
+	public function test_another_site_on_the_network_has_no_record() {
+		if ( ! is_multisite() ) {
+			$this->markTestSkipped( 'Needs WP_MULTISITE=1.' );
+		}
+		$other = self::factory()->blog->create();
+		switch_to_blog( $other );
+		$record  = get_option( JLIFE_QUESTIONS_PASTOR );
+		$enabled = jlife_questions_enabled();
+		$ready   = array() !== jlife_questions_pastor();
+		restore_current_blog();
+		$this->assertFalse( $record );
+		$this->assertFalse( $enabled );
+		$this->assertFalse( $ready );
+		$this->assertTrue( jlife_questions_open() );
+	}
+
+	/**
+	 * The values appear on no participant page, export, audit row, log or email.
+	 */
+	public function test_contact_values_never_leave_the_admin_screen() {
+		delete_option( JLIFE_QUESTIONS_PASTOR );
+		$this->apply( 'pastor', $this->pastor_fields() );
+		$id     = $this->ask( 'a' );
+		$export = $this->apply( 'export', array( 'ids' => array( $id ) ) )['text'];
+		global $wpdb;
+		$audit = (string) wp_json_encode( $wpdb->get_results( 'SELECT * FROM ' . jlife_challenges_table( 'audit_log' ), ARRAY_A ) );
+		$this->assertCount( 1, $this->audits( 'questions_pastor' ) );
+		$pages  = $this->participant_html() . jlife_questions_receipt_html();
+		$rows   = (string) wp_json_encode( $this->rows() );
+		$logged = (string) file_get_contents( (string) ini_get( 'error_log' ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- the capture file.
+		$this->assertStringContainsString( '/ask/', $pages );
+		foreach ( array( $pages, $export, $audit, $rows, $logged ) as $text ) {
+			$this->assertStringNotContainsString( 'SAVEMARK', $text );
+			$this->assertStringNotContainsString( 'savemark@', $text );
+			$this->assertStringNotContainsString( 'SAVEMINISTRY', $text );
+		}
+		$this->assertSame( array(), $this->mails );
 	}
 }

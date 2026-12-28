@@ -7,6 +7,7 @@
  *   by status, day and text. Open one question for the full text, status, a
  *   private note and (archived only) permanent delete.
  * - Copy selected questions without names for the after-worship Q&A.
+ * - The Pastor on Record (#459), required before readers can ask.
  * - The on/off switch for readers, default off.
  * - Writes go through admin-post.php: POST only, nonce per operation and
  *   question, then jlife_questions_apply(). Nothing here prints an email address.
@@ -20,6 +21,7 @@ const JLIFE_QUESTIONS_PAGE   = 'jlife-questions';
 const JLIFE_QUESTIONS_ACTION = 'jlife_questions';
 
 add_action( 'admin_menu', 'jlife_questions_admin_menu' );
+add_action( 'admin_notices', 'jlife_questions_admin_notice' );
 add_action( 'admin_post_' . JLIFE_QUESTIONS_ACTION, 'jlife_questions_admin_post' );
 
 /**
@@ -44,7 +46,7 @@ function jlife_questions_admin_menu() {
  *
  * @param int   $actor Viewer.
  * @param array $args  status, day_key, s, q (a question to open).
- * @return array|WP_Error { enabled, rows, filters, detail }
+ * @return array|WP_Error { enabled, pastor, rows, filters, detail }
  */
 function jlife_questions_admin_view( $actor, $args ) {
 	if ( ! jlife_questions_can_review( $actor ) ) {
@@ -63,6 +65,7 @@ function jlife_questions_admin_view( $actor, $args ) {
 	}
 	return array(
 		'enabled' => jlife_questions_enabled(),
+		'pastor'  => jlife_questions_pastor(),
 		'rows'    => $detail ? array() : jlife_questions_list( $actor, $filters ),
 		'filters' => $filters,
 		'detail'  => $detail,
@@ -132,11 +135,57 @@ function jlife_questions_admin_asker( $row ) {
 function jlife_questions_admin_html( array $view ) {
 	$html = '<div class="wrap"><h1>' . esc_html__( 'Bible Questions', 'jlife-challenges' ) . '</h1>'
 		. '<p>' . esc_html__( 'Questions readers sent privately to the pastors. Only site administrators can see this screen. Readers are not anonymous to you, so treat who asked as private.', 'jlife-challenges' ) . '</p>'
+		. jlife_questions_admin_pastor( $view )
 		. jlife_questions_admin_switch( $view );
 	if ( ! empty( $view['detail'] ) ) {
 		return $html . jlife_questions_admin_detail( $view['detail'] ) . '</div>';
 	}
 	return $html . jlife_questions_admin_list( $view ) . '</div>';
+}
+
+/**
+ * The Pastor on Record section, above the switch. Fields hold only what was
+ * saved here: never the administrator's own name or email.
+ *
+ * @param array $view View.
+ * @return string Escaped HTML.
+ */
+function jlife_questions_admin_pastor( array $view ) {
+	$record = (array) ( $view['pastor'] ?? array() );
+	$fields = array(
+		'name'     => array( 'text', __( "Pastor's name", 'jlife-challenges' ) ),
+		'email'    => array( 'email', __( "Pastor's email", 'jlife-challenges' ) ),
+		'ministry' => array( 'text', __( 'Name of ministry or church', 'jlife-challenges' ) ),
+	);
+	$rows   = '';
+	foreach ( $fields as $key => $field ) {
+		$rows .= '<tr><th scope="row"><label for="jl-pastor-' . esc_attr( $key ) . '">' . esc_html( $field[1] ) . '</label></th>'
+			. '<td><input type="' . esc_attr( $field[0] ) . '" id="jl-pastor-' . esc_attr( $key ) . '" name="jl_pastor_' . esc_attr( $key ) . '" class="regular-text" maxlength="' . (int) JLIFE_QUESTIONS_PASTOR_MAX . '" autocomplete="off" required value="' . esc_attr( (string) ( $record[ $key ] ?? '' ) ) . '"></td></tr>';
+	}
+	$status = $record ? __( 'Pastor on record: configured', 'jlife-challenges' ) : __( 'Pastor on record: required', 'jlife-challenges' );
+	return '<h2>' . esc_html__( 'Pastor on Record', 'jlife-challenges' ) . '</h2>'
+		. '<p><strong>' . esc_html( $status ) . '</strong></p>'
+		. jlife_questions_admin_form(
+			'pastor',
+			0,
+			'<table class="form-table" role="presentation"><tbody>' . $rows . '</tbody></table>'
+			. '<p style="max-width:48rem">' . esc_html__( 'By saving, you confirm that the named pastor and ministry have agreed to be responsible for reviewing questions, and that the ministry has arranged a real way to review them. This is an administrative record. It does not verify ordination or prove consent, and it does not promise an individual or urgent response.', 'jlife-challenges' ) . '</p>'
+			. '<p style="max-width:48rem">' . esc_html__( 'Saving creates no account, gives no access and sends no email. If this pastor cannot see this screen, arrange a private way for them to review the questions.', 'jlife-challenges' ) . '</p>'
+			. '<p><button type="submit" class="button button-primary">' . esc_html__( 'Save Pastor on Record', 'jlife-challenges' ) . '</button></p>'
+		);
+}
+
+/**
+ * Tell a reviewer elsewhere in the dashboard that readers cannot ask although
+ * the switch is on. No contact details.
+ */
+function jlife_questions_admin_notice() {
+	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- display only.
+	$page = isset( $_GET['page'] ) ? sanitize_key( wp_unslash( $_GET['page'] ) ) : '';
+	if ( JLIFE_QUESTIONS_PAGE === $page || ! jlife_questions_can_review( get_current_user_id() ) || ! jlife_questions_enabled() || jlife_questions_pastor() ) {
+		return;
+	}
+	echo '<div class="notice notice-warning"><p>' . esc_html__( 'Ask the Pastors is switched on but closed to readers, because the Pastor on Record is missing or incomplete.', 'jlife-challenges' ) . ' <a href="' . esc_url( jlife_questions_admin_url() ) . '">' . esc_html__( 'Add the Pastor on Record', 'jlife-challenges' ) . '</a></p></div>';
 }
 
 /**
@@ -146,9 +195,13 @@ function jlife_questions_admin_html( array $view ) {
  * @return string Escaped HTML.
  */
 function jlife_questions_admin_switch( array $view ) {
-	$on = ! empty( $view['enabled'] );
+	$on   = ! empty( $view['enabled'] );
+	$text = $on ? __( 'On: readers see "Ask the Pastors" on Today and My Marathon.', 'jlife-challenges' ) : __( 'Off: readers do not see "Ask the Pastors".', 'jlife-challenges' );
+	if ( empty( $view['pastor'] ) ) {
+		$text = $on ? __( 'Ask the Pastors is switched on but closed to readers, because the Pastor on Record is missing or incomplete.', 'jlife-challenges' ) : __( 'Off. Save the Pastor on Record before turning this on.', 'jlife-challenges' );
+	}
 	return '<h2>' . esc_html__( 'Readers can ask', 'jlife-challenges' ) . '</h2>'
-		. '<p>' . esc_html( $on ? __( 'On: readers see "Ask the Pastors" on Today and My Marathon.', 'jlife-challenges' ) : __( 'Off: readers do not see "Ask the Pastors".', 'jlife-challenges' ) ) . '</p>'
+		. '<p>' . esc_html( $text ) . '</p>'
 		. jlife_questions_admin_form(
 			'enable',
 			0,
@@ -247,15 +300,18 @@ function jlife_questions_admin_detail( array $row ) {
  */
 function jlife_questions_admin_message( $code ) {
 	$map = array(
-		'saved'        => __( 'Saved.', 'jlife-challenges' ),
-		'deleted'      => __( 'Question deleted.', 'jlife-challenges' ),
-		'enabled'      => __( 'Readers can now ask questions.', 'jlife-challenges' ),
-		'disabled'     => __( 'Readers can no longer ask questions.', 'jlife-challenges' ),
-		'not_archived' => __( 'Only archived questions can be deleted. Archive it first.', 'jlife-challenges' ),
-		'no_selection' => __( 'Select at least one question first.', 'jlife-challenges' ),
-		'bad_note'     => __( 'That note is too long.', 'jlife-challenges' ),
-		'bad_status'   => __( 'That is not a status.', 'jlife-challenges' ),
-		'not_found'    => __( 'That question was not found.', 'jlife-challenges' ),
+		'pastor_saved'    => __( 'Pastor on Record saved.', 'jlife-challenges' ),
+		'pastor_invalid'  => __( "Nothing was saved. Enter the pastor's name, a valid email address and the name of the ministry or church.", 'jlife-challenges' ),
+		'pastor_required' => __( 'Save the Pastor on Record before turning this on.', 'jlife-challenges' ),
+		'saved'           => __( 'Saved.', 'jlife-challenges' ),
+		'deleted'         => __( 'Question deleted.', 'jlife-challenges' ),
+		'enabled'         => __( 'Readers can now ask questions.', 'jlife-challenges' ),
+		'disabled'        => __( 'Readers can no longer ask questions.', 'jlife-challenges' ),
+		'not_archived'    => __( 'Only archived questions can be deleted. Archive it first.', 'jlife-challenges' ),
+		'no_selection'    => __( 'Select at least one question first.', 'jlife-challenges' ),
+		'bad_note'        => __( 'That note is too long.', 'jlife-challenges' ),
+		'bad_status'      => __( 'That is not a status.', 'jlife-challenges' ),
+		'not_found'       => __( 'That question was not found.', 'jlife-challenges' ),
 	);
 	return $map[ $code ] ?? '';
 }
@@ -299,9 +355,13 @@ function jlife_questions_admin_post() {
 	$op     = isset( $_POST['jl_op'] ) ? sanitize_key( wp_unslash( $_POST['jl_op'] ) ) : '';
 	$id     = isset( $_POST['jl_id'] ) ? absint( $_POST['jl_id'] ) : 0;
 	$format = isset( $_POST['jl_format'] ) ? sanitize_key( wp_unslash( $_POST['jl_format'] ) ) : '';
+	$pastor = array();
+	foreach ( array( 'name', 'email', 'ministry' ) as $key ) {
+		$pastor[ $key ] = isset( $_POST[ 'jl_pastor_' . $key ] ) && is_string( $_POST[ 'jl_pastor_' . $key ] ) ? wp_unslash( $_POST[ 'jl_pastor_' . $key ] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- cleaned and validated by jlife_questions_pastor_clean().
+	}
 	$result = jlife_questions_apply(
 		$method,
-		array(
+		$pastor + array(
 			'op'      => $op,
 			'id'      => $id,
 			'nonce'   => isset( $_POST['jl_nonce'] ) ? sanitize_text_field( wp_unslash( $_POST['jl_nonce'] ) ) : '',

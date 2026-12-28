@@ -99,6 +99,22 @@ abstract class Jlife_Challenges_TestCase extends WP_UnitTestCase {
 	}
 
 	/**
+	 * A synthetic Pastor on Record (#459), so Ask the Pastors can open.
+	 */
+	protected function record_pastor() {
+		update_option(
+			JLIFE_QUESTIONS_PASTOR,
+			array(
+				'name'     => 'Pastor PASTORMARK',
+				'email'    => 'pastormark@example.test',
+				'ministry' => 'MINISTRYMARK Test Fellowship',
+				'site'     => jlife_questions_site_key(),
+			),
+			false
+		);
+	}
+
+	/**
 	 * Clock filter callback.
 	 *
 	 * @return DateTimeImmutable|null
