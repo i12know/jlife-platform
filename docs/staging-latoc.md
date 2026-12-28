@@ -34,6 +34,8 @@ Status: development/pilot staging for the 104-Day SOAP Bible Marathon ([#49](htt
 
 **Logs are public** because the repository is public. The workflow never prints secrets, and GitHub masks secret values. Don't add debugging that echoes settings.
 
+**Ask the Pastors (#459):** if a site already has it turned on, store the Pastor on Record **before** dispatching the deploy that first includes #459, or intake closes until it is saved. Follow [Pastor on Record](portable-latoc-installer.md#a-site-that-already-has-ask-the-pastors-on).
+
 ## Closed production release window
 
 HP Claude A applies this LATOC-only Apache restriction during an authorized release. The deployment workflow checks the restriction and leaves reopening to the operator.
