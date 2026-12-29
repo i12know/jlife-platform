@@ -808,8 +808,8 @@ class Test_Bible_Questions extends Jlife_Challenges_TestCase {
 		$admin_email = get_option( 'admin_email' );
 		$account     = get_userdata( $this->u['organizer'] );
 		$this->assertStringContainsString( 'Pastor on record: required', $this->admin_html() );
-		$this->assertSame( 'pastor_saved', $this->apply( 'pastor', $this->pastor_fields() )['code'] );
-		$this->assertTrue( jlife_questions_open() );
+		$this->assertSame( 'pastor_saved_off', $this->apply( 'pastor', $this->pastor_fields() )['code'] );
+		$this->assertFalse( jlife_questions_open() );
 		$html = $this->admin_html();
 		$this->assertStringContainsString( 'Pastor on record: configured', $html );
 		$this->assertStringContainsString( 'value="savemark@example.test"', $html );
@@ -894,7 +894,7 @@ class Test_Bible_Questions extends Jlife_Challenges_TestCase {
 			'jl_pastor_ministry' => 'SAVEMINISTRY Test Church',
 		);
 		$to                        = $this->redirect_of( 'jlife_questions_admin_post' );
-		$this->assertStringContainsString( 'jl_result=pastor_saved', $to );
+		$this->assertStringContainsString( 'jl_result=pastor_saved_off', $to );
 		$this->assertStringNotContainsString( 'SAVEM', strtoupper( $to ) );
 		$this->assertSame( 'savemark@example.test', jlife_questions_pastor()['email'] );
 	}
@@ -985,7 +985,7 @@ class Test_Bible_Questions extends Jlife_Challenges_TestCase {
 		);
 		$this->assertSame( 'exported', $this->apply( 'export', array( 'ids' => array( $id ) ) )['code'] );
 		$html = $this->admin_html();
-		$this->assertStringContainsString( 'switched on but closed to readers', $html );
+		$this->assertStringContainsString( 'Save it, then choose Turn on.', $html );
 		$this->assertStringContainsString( 'Aname Private', $html );
 	}
 
@@ -1001,7 +1001,7 @@ class Test_Bible_Questions extends Jlife_Challenges_TestCase {
 		};
 		$this->assertSame( '', $notice( 'organizer' ), 'complete record' );
 		delete_option( JLIFE_QUESTIONS_PASTOR );
-		$this->assertStringContainsString( 'closed to readers', $notice( 'organizer' ) );
+		$this->assertStringContainsString( 'Save it, then choose Turn on.', $notice( 'organizer' ) );
 		$this->assertSame( '', $notice( 'editor' ) );
 		$this->assertSame( '', $notice( 'a' ) );
 		update_option( 'jlife_questions_enabled', '0' );
@@ -1024,40 +1024,195 @@ class Test_Bible_Questions extends Jlife_Challenges_TestCase {
 	}
 
 	/**
-	 * The documented step before an upgrade stores three values only; the first read binds them to this site.
+	 * The stored option exactly as it is in the database, or null.
+	 *
+	 * @return string|null
 	 */
-	public function test_a_record_staged_before_the_upgrade_keeps_intake_open() {
-		update_option( JLIFE_QUESTIONS_PASTOR, $this->pastor_fields(), false );
-		$this->assertTrue( jlife_questions_open() );
-		$this->assertSame( jlife_questions_site_key(), get_option( JLIFE_QUESTIONS_PASTOR )['site'] );
-		$this->assertIsInt( $this->ask( 'a' ) );
+	private function stored_raw() {
+		global $wpdb;
+		return $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", JLIFE_QUESTIONS_PASTOR ) );
 	}
 
 	/**
-	 * A database restored or copied to another address does not bring the designation with it.
+	 * Count writes to the record while a callback runs.
+	 *
+	 * @param callable $run What to run.
+	 * @return int
 	 */
-	public function test_a_record_does_not_follow_the_database_to_another_address() {
-		$move = static fn() => 'https://another-ministry.example.test';
-		add_filter( 'option_home', $move, 99 );
+	private function writes_during( callable $run ) {
+		$writes = 0;
+		$count  = static function ( $option ) use ( &$writes ) {
+			$writes += JLIFE_QUESTIONS_PASTOR === $option ? 1 : 0;
+		};
+		foreach ( array( 'add_option', 'update_option', 'delete_option' ) as $hook ) {
+			add_action( $hook, $count );
+		}
+		$run();
+		foreach ( array( 'add_option', 'update_option', 'delete_option' ) as $hook ) {
+			remove_action( $hook, $count );
+		}
+		return $writes;
+	}
+
+	/**
+	 * Everything a reader and a reviewer do without saving.
+	 */
+	private function read_every_way() {
+		jlife_questions_pastor();
+		jlife_questions_open();
+		$this->participant_html();
+		$this->ask( 'a' );
+		$this->admin_html();
+		ob_start();
+		jlife_questions_admin_notice();
+		ob_end_clean();
+	}
+
+	/**
+	 * From a closed site with the switch on: save keeps it closed and turns the switch off; Turn on opens it.
+	 */
+	private function assert_save_then_turn_on_opens() {
+		$this->assertTrue( jlife_questions_enabled() );
+		$this->assertFalse( jlife_questions_open() );
+		$this->assertSame( 'jlife_questions_off', $this->ask( 'b' )->get_error_code() );
+		$switches = count( $this->audits( 'questions_switch' ) );
+		$this->assertSame( 'pastor_saved_off', $this->apply( 'pastor', $this->pastor_fields() )['code'] );
+		$this->assertSame( jlife_questions_site_key(), get_option( JLIFE_QUESTIONS_PASTOR )['site'] );
+		$this->assertFalse( jlife_questions_enabled() );
+		$this->assertFalse( jlife_questions_open() );
+		$audits = $this->audits( 'questions_switch' );
+		$this->assertCount( $switches + 1, $audits );
+		$this->assertSame( '{"on":0}', end( $audits )['detail'] );
+		$this->assertSame( 'jlife_questions_off', $this->ask( 'b' )->get_error_code() );
+		$this->assertSame( 'enabled', $this->apply( 'enable', array( 'enabled' => '1' ) )['code'] );
+		$this->assertTrue( jlife_questions_open() );
+	}
+
+	/**
+	 * A record with no site key is not adopted: closed, and reading leaves it byte for byte.
+	 */
+	public function test_an_unbound_record_is_never_adopted_by_reading() {
+		update_option( JLIFE_QUESTIONS_PASTOR, $this->pastor_fields(), false );
+		$before = $this->stored_raw();
+		$this->assertSame( 0, $this->writes_during( array( $this, 'read_every_way' ) ) );
 		$this->assertSame( array(), jlife_questions_pastor() );
 		$this->assertFalse( jlife_questions_open() );
-		$html = $this->admin_html();
-		$this->assertStringNotContainsString( 'PASTORMARK', strtoupper( $html ) );
-		$this->assertSame( 'pastor_saved', $this->apply( 'pastor', $this->pastor_fields() )['code'] );
-		$this->assertTrue( jlife_questions_open() );
+		$this->assertSame( array(), $this->rows() );
+		$this->assertSame( $before, $this->stored_raw() );
+		update_option( JLIFE_QUESTIONS_PASTOR, $this->pastor_fields( array( 'site' => '' ) ), false );
+		$this->assertFalse( jlife_questions_open(), 'an empty site key' );
+	}
+
+	/**
+	 * An unbound record with the switch on needs a save, then Turn on.
+	 */
+	public function test_saving_over_an_unbound_record_needs_turn_on() {
+		update_option( JLIFE_QUESTIONS_PASTOR, $this->pastor_fields(), false );
+		$this->assert_save_then_turn_on_opens();
+	}
+
+	/**
+	 * So does a switched-on site with no record at all.
+	 */
+	public function test_saving_with_no_record_and_the_switch_on_needs_turn_on() {
+		delete_option( JLIFE_QUESTIONS_PASTOR );
+		$this->assert_save_then_turn_on_opens();
+	}
+
+	/**
+	 * A copied site: the record names another address. Closed, not rewritten, and saving does not open it.
+	 */
+	public function test_a_copy_at_another_address_stays_closed_until_turned_on() {
+		$before = $this->stored_raw();
+		$move   = static fn() => 'https://another-ministry.example.test';
+		add_filter( 'option_home', $move, 99 );
+		$this->assertSame( 0, $this->writes_during( array( $this, 'read_every_way' ) ) );
+		$this->assertSame( $before, $this->stored_raw() );
+		$this->assertStringNotContainsString( 'PASTORMARK', strtoupper( $this->admin_html() ) );
+		$this->assert_save_then_turn_on_opens();
 		remove_filter( 'option_home', $move, 99 );
 		$this->assertFalse( jlife_questions_open(), 'and the record saved there does not apply here' );
 	}
 
 	/**
-	 * A change of scheme alone is the same site.
+	 * A restore to the same address brings the same option values and stays open.
 	 */
-	public function test_the_site_key_ignores_the_scheme() {
-		$key = jlife_questions_site_key();
-		$tls = static fn( $home ) => preg_replace( '#^http:#', 'https:', (string) $home ) . '/';
-		add_filter( 'option_home', $tls, 99 );
-		$this->assertSame( $key, jlife_questions_site_key() );
-		remove_filter( 'option_home', $tls, 99 );
+	public function test_a_restore_to_the_same_address_stays_open() {
+		$record = get_option( JLIFE_QUESTIONS_PASTOR );
+		delete_option( JLIFE_QUESTIONS_PASTOR );
+		update_option( JLIFE_QUESTIONS_PASTOR, $record, false );
+		$this->assertTrue( jlife_questions_open() );
+		$this->assertIsInt( $this->ask( 'a' ) );
+	}
+
+	/**
+	 * A new domain, including adding www, closes intake until a save and Turn on.
+	 */
+	public function test_a_domain_change_needs_save_then_turn_on() {
+		foreach ( array( 'https://www.' . wp_parse_url( home_url(), PHP_URL_HOST ), 'https://new-domain.example.test' ) as $address ) {
+			$this->record_pastor();
+			update_option( 'jlife_questions_enabled', '1' );
+			$move = static fn() => $address;
+			add_filter( 'option_home', $move, 99 );
+			$this->assert_save_then_turn_on_opens();
+			remove_filter( 'option_home', $move, 99 );
+		}
+	}
+
+	/**
+	 * A same-site upgrade with a pre-seeded bound record and the switch on is open at once, with no write.
+	 */
+	public function test_a_preseeded_upgrade_is_open_at_once() {
+		update_option( JLIFE_QUESTIONS_PASTOR, $this->pastor_fields( array( 'site' => jlife_questions_site_key() ) ), false );
+		$this->assertSame(
+			0,
+			$this->writes_during(
+				function () {
+					$this->assertTrue( jlife_questions_open() );
+					$this->assertIsInt( $this->ask( 'a' ) );
+					$this->assertStringContainsString( '/ask/', $this->participant_html() );
+				}
+			)
+		);
+		$this->assertTrue( jlife_questions_enabled() );
+	}
+
+	/**
+	 * A fresh install: no record, off. Saving does not turn it on.
+	 */
+	public function test_a_fresh_install_needs_save_then_turn_on() {
+		delete_option( JLIFE_QUESTIONS_PASTOR );
+		delete_option( 'jlife_questions_enabled' );
+		$this->assertFalse( jlife_questions_open() );
+		$this->assertSame( 'pastor_saved', $this->apply( 'pastor', $this->pastor_fields() )['code'] );
+		$this->assertFalse( jlife_questions_enabled() );
+		$this->assertSame( array(), $this->audits( 'questions_switch' ) );
+		$this->assertSame( 'enabled', $this->apply( 'enable', array( 'enabled' => '1' ) )['code'] );
+		$this->assertTrue( jlife_questions_open() );
+	}
+
+	/**
+	 * Updating a valid record on an open site leaves it open.
+	 */
+	public function test_updating_a_valid_record_stays_open() {
+		$this->assertTrue( jlife_questions_open() );
+		$this->assertSame( 'pastor_saved', $this->apply( 'pastor', $this->pastor_fields() )['code'] );
+		$this->assertTrue( jlife_questions_open() );
+		$this->assertSame( array(), $this->audits( 'questions_switch' ) );
+	}
+
+	/**
+	 * The documented pre-seed computes this formula itself, so it is pinned: sha256 of the lower-cased address without scheme or trailing slash.
+	 */
+	public function test_the_site_key_formula_is_pinned() {
+		$fixed = static fn() => 'https://Example.test/Study/';
+		add_filter( 'option_home', $fixed, 99 );
+		$this->assertSame( '0171ae8f0f6d6d15f29b12c72dfdd6af0456159d4e9a403745997fef050f6a32', jlife_questions_site_key() );
+		remove_filter( 'option_home', $fixed, 99 );
+		$plain = static fn() => 'http://example.test/study';
+		add_filter( 'option_home', $plain, 99 );
+		$this->assertSame( '0171ae8f0f6d6d15f29b12c72dfdd6af0456159d4e9a403745997fef050f6a32', jlife_questions_site_key(), 'the scheme alone does not matter' );
+		remove_filter( 'option_home', $plain, 99 );
 	}
 
 	/**
@@ -1085,6 +1240,7 @@ class Test_Bible_Questions extends Jlife_Challenges_TestCase {
 	public function test_contact_values_never_leave_the_admin_screen() {
 		delete_option( JLIFE_QUESTIONS_PASTOR );
 		$this->apply( 'pastor', $this->pastor_fields() );
+		$this->apply( 'enable', array( 'enabled' => '1' ) );
 		$id     = $this->ask( 'a' );
 		$export = $this->apply( 'export', array( 'ids' => array( $id ) ) )['text'];
 		global $wpdb;

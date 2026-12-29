@@ -85,8 +85,8 @@ function jlife_questions_site_key() {
  * This site's Pastor on Record. Holds contact details: for the admin screen and
  * the readiness check only.
  *
- * A record stored without a site key (the documented step before an upgrade)
- * is bound to this site on first read.
+ * Reading never writes. A record counts only when it was stored for this site's
+ * address: one with no site key, or another address's, is ignored as it is.
  *
  * @return array{name:string,email:string,ministry:string}|array{} Empty when none is complete for this site.
  */
@@ -96,11 +96,7 @@ function jlife_questions_pastor() {
 	if ( null === $record ) {
 		return array();
 	}
-	if ( empty( $stored['site'] ) ) {
-		update_option( JLIFE_QUESTIONS_PASTOR, $record + array( 'site' => jlife_questions_site_key() ), false );
-		return $record;
-	}
-	return jlife_questions_site_key() === $stored['site'] ? $record : array();
+	return jlife_questions_site_key() === ( $stored['site'] ?? '' ) ? $record : array();
 }
 
 /**
@@ -342,7 +338,7 @@ function jlife_questions_export_text( array $rows ) {
  *
  * @param string $method 'GET' or 'POST' (only POST changes anything).
  * @param array  $fields Request fields.
- * @return array { code, id, text } where code is forbidden|bad_method|bad_op|bad_nonce|bad_status|bad_note|not_found|not_archived|no_selection|bad_value|pastor_invalid|pastor_required or saved|deleted|exported|enabled|disabled|pastor_saved.
+ * @return array { code, id, text } where code is forbidden|bad_method|bad_op|bad_nonce|bad_status|bad_note|not_found|not_archived|no_selection|bad_value|pastor_invalid|pastor_required or saved|deleted|exported|enabled|disabled|pastor_saved|pastor_saved_off.
  */
 function jlife_questions_apply( $method, array $fields ) {
 	$actor  = get_current_user_id();
@@ -385,9 +381,15 @@ function jlife_questions_apply( $method, array $fields ) {
 		if ( null === $record ) {
 			return $result( 'pastor_invalid' ); // Any earlier record is kept.
 		}
+		// A switch left on without a record for this site (a restore, a copy, a new address) does not open intake by saving: it goes off first.
+		$switch_off = ! jlife_questions_pastor() && jlife_questions_enabled();
+		if ( $switch_off ) {
+			update_option( JLIFE_QUESTIONS_OPTION, '0', false );
+			jlife_challenges_audit( $actor, 'questions_switch', 'questions', 0, 0, array( 'on' => 0 ) );
+		}
 		update_option( JLIFE_QUESTIONS_PASTOR, $record + array( 'site' => jlife_questions_site_key() ), false );
 		jlife_challenges_audit( $actor, 'questions_pastor', 'questions', 0, 0, array() ); // Who and when only: never the values.
-		return $result( 'pastor_saved' );
+		return $result( $switch_off ? 'pastor_saved_off' : 'pastor_saved' );
 	}
 
 	if ( 'export' === $op ) {

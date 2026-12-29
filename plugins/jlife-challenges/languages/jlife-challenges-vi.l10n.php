@@ -594,10 +594,11 @@ return array(
 		'By saving, you confirm that the named pastor and ministry have agreed to be responsible for reviewing questions, and that the ministry has arranged a real way to review them. This is an administrative record. It does not verify ordination or prove consent, and it does not promise an individual or urgent response.' => 'Khi lưu, bạn xác nhận rằng mục sư và mục vụ nêu trên đã đồng ý chịu trách nhiệm xem xét các câu hỏi, và mục vụ đã sắp đặt cách thực sự để xem xét chúng. Đây chỉ là ghi nhận hành chính. Ghi nhận này không xác minh việc phong chức hay chứng minh sự đồng ý, và không hứa sẽ trả lời riêng hoặc khẩn cấp.',
 		'Saving creates no account, gives no access and sends no email. If this pastor cannot see this screen, arrange a private way for them to review the questions.' => 'Việc lưu không tạo tài khoản, không cấp quyền truy cập và không gửi email. Nếu mục sư này không xem được màn hình này, hãy sắp đặt một cách riêng tư để mục sư xem xét các câu hỏi.',
 		'Save Pastor on Record' => 'Lưu Mục sư phụ trách',
-		'Ask the Pastors is switched on but closed to readers, because the Pastor on Record is missing or incomplete.' => 'Mục Hỏi các mục sư đang bật nhưng người đọc chưa gửi câu hỏi được, vì thông tin Mục sư phụ trách còn thiếu hoặc chưa đầy đủ.',
+		'Ask the Pastors is closed to readers, because this site has no complete Pastor on Record. Save it, then choose Turn on.' => 'Người đọc chưa gửi câu hỏi được trong mục Hỏi các mục sư, vì trang này chưa có thông tin đầy đủ về Mục sư phụ trách. Hãy lưu thông tin, rồi chọn Bật.',
 		'Add the Pastor on Record' => 'Thêm Mục sư phụ trách',
 		'Off. Save the Pastor on Record before turning this on.' => 'Đang tắt. Hãy lưu Mục sư phụ trách trước khi bật.',
 		'Pastor on Record saved.' => 'Đã lưu Mục sư phụ trách.',
+		'Pastor on Record saved. Ask the Pastors is now off. Choose Turn on when you are ready for readers to ask.' => 'Đã lưu Mục sư phụ trách. Mục Hỏi các mục sư hiện đang tắt. Hãy chọn Bật khi bạn sẵn sàng nhận câu hỏi của người đọc.',
 		'Nothing was saved. Enter the pastor\'s name, a valid email address and the name of the ministry or church.' => 'Chưa lưu gì cả. Hãy nhập tên mục sư, địa chỉ email hợp lệ và tên mục vụ hoặc hội thánh.',
 		'Save the Pastor on Record before turning this on.' => 'Hãy lưu Mục sư phụ trách trước khi bật.',
 		// Ask the Pastors (#249).

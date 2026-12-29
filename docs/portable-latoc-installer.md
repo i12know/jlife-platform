@@ -273,10 +273,12 @@ package supplies one.
 Upgrading the plugin without a record closes intake: readers lose the "Ask the
 Pastors" link, `/ask/` returns to Today, and a question already being typed is
 not accepted. Nothing in the queue is changed, and administrators see a warning
-in the dashboard. Saving the record reopens intake at once.
+in the dashboard. To reopen, save the record **and then choose Turn on**: saving
+on a site that has no record for its own address switches the feature off.
 
-To avoid the interruption, store the record **before** the upgrade (the old
-version ignores it):
+To avoid the interruption, store the record **before** the upgrade. The old
+version ignores it, and the new version opens at once because the record names
+this site's address.
 
 1. Confirm the pastor and ministry agree, as above.
 2. In a private directory outside every web root, create `pastor.json` with a
@@ -287,33 +289,60 @@ version ignores it):
    {"name":"Pastor Example","email":"pastor@example.test","ministry":"Example Church"}
    ```
 
-3. Store it for the site that has the feature (use the installation's own PHP,
-   WP-CLI, `--path` and `--url`), then delete the file:
+3. From that directory, store it for the site that has the feature (use the
+   installation's own PHP, WP-CLI, `--path`, and that site's `--url`). The
+   command reads the file on standard input, ties the record to the site's
+   address and prints `stored` or an error, never the values:
 
    ```sh
-   wp option add jlife_questions_pastor --format=json --autoload=no --url=https://site.example.test < pastor.json
-   wp eval 'echo is_array( get_option( "jlife_questions_pastor" ) ) ? "stored" : "missing", PHP_EOL;' --url=https://site.example.test
+   wp eval '
+   $in = json_decode( (string) file_get_contents( "php://stdin" ), true );
+   $r  = array();
+   foreach ( array( "name", "email", "ministry" ) as $k ) {
+       $v       = is_array( $in ) && is_string( $in[ $k ] ?? null ) ? trim( $in[ $k ] ) : "";
+       $r[ $k ] = "email" === $k ? $v : trim( sanitize_text_field( $v ) );
+       if ( "" === $r[ $k ] || mb_strlen( $r[ $k ], "UTF-8" ) > 150 ) {
+           WP_CLI::error( "pastor.json is unreadable or incomplete. Nothing stored." );
+       }
+   }
+   if ( ! is_email( $r["email"] ) || sanitize_email( $r["email"] ) !== $r["email"] ) {
+       WP_CLI::error( "The email address is not valid. Nothing stored." );
+   }
+   $r["site"] = hash( "sha256", strtolower( untrailingslashit( (string) preg_replace( "#^https?://#i", "", (string) get_option( "home" ) ) ) ) );
+   update_option( "jlife_questions_pastor", $r, false );
+   echo get_option( "jlife_questions_pastor" ) === $r ? "stored" : "not stored", PHP_EOL;
+   ' --url=https://site.example.test < pastor.json
+   ```
+
+4. Check that the record is tied to this site, then delete the file:
+
+   ```sh
+   wp eval '
+   $r = get_option( "jlife_questions_pastor" );
+   $s = hash( "sha256", strtolower( untrailingslashit( (string) preg_replace( "#^https?://#i", "", (string) get_option( "home" ) ) ) ) );
+   echo is_array( $r ) && ( $r["site"] ?? "" ) === $s ? "bound to this site" : "NOT bound to this site", PHP_EOL;
+   ' --url=https://site.example.test
    rm pastor.json
    ```
 
-   Do not use `wp option get` for this check: it prints the values. If the option
-   already exists, use `wp option update` with the same input.
-4. Upgrade. Then open **J-Life → Bible Questions**, check that it says
-   "configured" and that the values are right, and press **Save Pastor on
-   Record** (this validates them as typed).
+   Do not use `wp option get` to check: it prints the values.
+5. Upgrade. Then open **J-Life → Bible Questions** and check that it says
+   "configured", that the values are right and that readers can still ask.
 
-The stored record is tied to the site address the first time the new version
-reads it.
+A record stored any other way (for example `wp option add` with only the three
+values) has no site address. The new version ignores it and leaves it unchanged.
 
 ### Restores and site copies
 
 A database backup contains the record and the on/off switch. The record is tied
-to the site address (ignoring http/https), so a restore or copy to a **different
-address** is closed to readers and shows an empty form. Save that site's own
-record; if the switch came across as on, saving opens intake. This also applies
-when the same ministry changes its domain. A restore to the **same address**
-keeps the record. After any restore, check the Pastor on Record section, and
-turn the feature off if that ministry should not be taking questions.
+to the site address (ignoring http/https), so after a restore or copy to a
+**different address** readers cannot ask and the form is empty. Nothing there
+adopts the old record. Save that site's own record, which switches the feature
+off if it came across as on, then choose **Turn on** when that ministry is ready.
+The same applies when one ministry changes its domain, including adding or
+removing `www`. A restore to the **same address** keeps the record and stays
+open. After any restore, check the Pastor on Record section, and turn the
+feature off if that ministry should not be taking questions.
 
 ## Open tester access on a hosted staging site
 
