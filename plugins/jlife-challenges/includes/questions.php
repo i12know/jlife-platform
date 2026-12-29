@@ -110,6 +110,35 @@ function jlife_questions_open() {
 }
 
 /**
+ * An option's value as the database holds it now, not as a cache remembers it.
+ * The option's caches are dropped too, so later reads agree with the database.
+ *
+ * @param string $option Option name.
+ * @return string|null|false The stored value, null when there is no row, false when the read failed.
+ */
+function jlife_questions_stored_option( $option ) {
+	global $wpdb;
+	jlife_questions_forget_option( $option );
+	// The alias tells this read apart from get_option()'s.
+	$ok = $wpdb->query( $wpdb->prepare( "SELECT option_value AS jl_stored FROM {$wpdb->options} WHERE option_name = %s LIMIT 1", $option ) );
+	if ( false === $ok ) {
+		return false;
+	}
+	return $wpdb->last_result ? (string) $wpdb->last_result[0]->jl_stored : null;
+}
+
+/**
+ * Drop every cached answer about an option, "it does not exist" included.
+ *
+ * @param string $option Option name.
+ */
+function jlife_questions_forget_option( $option ) {
+	foreach ( array( $option, 'alloptions', 'notoptions' ) as $key ) {
+		wp_cache_delete( $key, 'options' );
+	}
+}
+
+/**
  * The one reviewer check. Site administrators only (network super admins count).
  *
  * @param int $user_id User ID.
@@ -338,7 +367,7 @@ function jlife_questions_export_text( array $rows ) {
  *
  * @param string $method 'GET' or 'POST' (only POST changes anything).
  * @param array  $fields Request fields.
- * @return array { code, id, text } where code is forbidden|bad_method|bad_op|bad_nonce|bad_status|bad_note|not_found|not_archived|no_selection|bad_value|pastor_invalid|pastor_required or saved|deleted|exported|enabled|disabled|pastor_saved|pastor_saved_off.
+ * @return array { code, id, text } where code is forbidden|bad_method|bad_op|bad_nonce|bad_status|bad_note|not_found|not_archived|no_selection|bad_value|pastor_invalid|pastor_required or saved|deleted|exported|enabled|disabled|pastor_saved|pastor_saved_off|pastor_not_saved|pastor_not_saved_off.
  */
 function jlife_questions_apply( $method, array $fields ) {
 	$actor  = get_current_user_id();
@@ -382,12 +411,32 @@ function jlife_questions_apply( $method, array $fields ) {
 			return $result( 'pastor_invalid' ); // Any earlier record is kept.
 		}
 		// A switch left on without a record for this site (a restore, a copy, a new address) does not open intake by saving: it goes off first.
-		$switch_off = ! jlife_questions_pastor() && jlife_questions_enabled();
-		if ( $switch_off ) {
+		// Both writes are read back from the database; anything unconfirmed fails closed.
+		$switch_off = false;
+		jlife_questions_forget_option( JLIFE_QUESTIONS_PASTOR );
+		if ( ! jlife_questions_pastor() ) {
+			// Written even when it reads as off: a failed read looks the same.
+			jlife_questions_forget_option( JLIFE_QUESTIONS_OPTION );
+			$was_on = jlife_questions_enabled();
 			update_option( JLIFE_QUESTIONS_OPTION, '0', false );
-			jlife_challenges_audit( $actor, 'questions_switch', 'questions', 0, 0, array( 'on' => 0 ) );
+			$stored = jlife_questions_stored_option( JLIFE_QUESTIONS_OPTION );
+			if ( false === $stored || '1' === $stored ) {
+				return $result( 'pastor_not_saved' );
+			}
+			if ( $was_on ) {
+				$switch_off = true;
+				jlife_challenges_audit( $actor, 'questions_switch', 'questions', 0, 0, array( 'on' => 0 ) );
+			}
 		}
-		update_option( JLIFE_QUESTIONS_PASTOR, $record + array( 'site' => jlife_questions_site_key() ), false );
+		$record += array( 'site' => jlife_questions_site_key() );
+		jlife_questions_forget_option( JLIFE_QUESTIONS_PASTOR );
+		$suppressed = $wpdb->suppress_errors( true ); // A failed query would be logged with the contact values in it.
+		update_option( JLIFE_QUESTIONS_PASTOR, $record, false ); // False also means "unchanged", so the read back decides.
+		$wpdb->suppress_errors( $suppressed );
+		$stored = jlife_questions_stored_option( JLIFE_QUESTIONS_PASTOR );
+		if ( ! is_string( $stored ) || maybe_unserialize( $stored ) !== $record ) {
+			return $result( $switch_off ? 'pastor_not_saved_off' : 'pastor_not_saved' );
+		}
 		jlife_challenges_audit( $actor, 'questions_pastor', 'questions', 0, 0, array() ); // Who and when only: never the values.
 		return $result( $switch_off ? 'pastor_saved_off' : 'pastor_saved' );
 	}

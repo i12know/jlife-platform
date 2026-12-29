@@ -300,19 +300,21 @@ function jlife_questions_admin_detail( array $row ) {
  */
 function jlife_questions_admin_message( $code ) {
 	$map = array(
-		'pastor_saved'     => __( 'Pastor on Record saved.', 'jlife-challenges' ),
-		'pastor_saved_off' => __( 'Pastor on Record saved. Ask the Pastors is now off. Choose Turn on when you are ready for readers to ask.', 'jlife-challenges' ),
-		'pastor_invalid'   => __( "Nothing was saved. Enter the pastor's name, a valid email address and the name of the ministry or church.", 'jlife-challenges' ),
-		'pastor_required'  => __( 'Save the Pastor on Record before turning this on.', 'jlife-challenges' ),
-		'saved'            => __( 'Saved.', 'jlife-challenges' ),
-		'deleted'          => __( 'Question deleted.', 'jlife-challenges' ),
-		'enabled'          => __( 'Readers can now ask questions.', 'jlife-challenges' ),
-		'disabled'         => __( 'Readers can no longer ask questions.', 'jlife-challenges' ),
-		'not_archived'     => __( 'Only archived questions can be deleted. Archive it first.', 'jlife-challenges' ),
-		'no_selection'     => __( 'Select at least one question first.', 'jlife-challenges' ),
-		'bad_note'         => __( 'That note is too long.', 'jlife-challenges' ),
-		'bad_status'       => __( 'That is not a status.', 'jlife-challenges' ),
-		'not_found'        => __( 'That question was not found.', 'jlife-challenges' ),
+		'pastor_saved'         => __( 'Pastor on Record saved.', 'jlife-challenges' ),
+		'pastor_saved_off'     => __( 'Pastor on Record saved. Ask the Pastors is now off. Choose Turn on when you are ready for readers to ask.', 'jlife-challenges' ),
+		'pastor_not_saved'     => __( 'The Pastor on Record was not saved. Please try again.', 'jlife-challenges' ),
+		'pastor_not_saved_off' => __( 'Ask the Pastors is now off, and the Pastor on Record was not saved. Please try again.', 'jlife-challenges' ),
+		'pastor_invalid'       => __( "Nothing was saved. Enter the pastor's name, a valid email address and the name of the ministry or church.", 'jlife-challenges' ),
+		'pastor_required'      => __( 'Save the Pastor on Record before turning this on.', 'jlife-challenges' ),
+		'saved'                => __( 'Saved.', 'jlife-challenges' ),
+		'deleted'              => __( 'Question deleted.', 'jlife-challenges' ),
+		'enabled'              => __( 'Readers can now ask questions.', 'jlife-challenges' ),
+		'disabled'             => __( 'Readers can no longer ask questions.', 'jlife-challenges' ),
+		'not_archived'         => __( 'Only archived questions can be deleted. Archive it first.', 'jlife-challenges' ),
+		'no_selection'         => __( 'Select at least one question first.', 'jlife-challenges' ),
+		'bad_note'             => __( 'That note is too long.', 'jlife-challenges' ),
+		'bad_status'           => __( 'That is not a status.', 'jlife-challenges' ),
+		'not_found'            => __( 'That question was not found.', 'jlife-challenges' ),
 	);
 	return $map[ $code ] ?? '';
 }

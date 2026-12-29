@@ -1216,6 +1216,177 @@ class Test_Bible_Questions extends Jlife_Challenges_TestCase {
 	}
 
 	/**
+	 * The stored switch exactly as it is in the database, or null.
+	 *
+	 * @return string|null
+	 */
+	private function switch_raw() {
+		global $wpdb;
+		return $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", 'jlife_questions_enabled' ) );
+	}
+
+	/**
+	 * Save the pastor while the database fails one kind of query on one option.
+	 *
+	 * @param string $what switch_write, switch_read or record_write.
+	 * @return array{code:string,failed:int} The result code and how many queries were failed.
+	 */
+	private function save_while_failing( $what ) {
+		global $wpdb;
+		$option = 'record_write' === $what ? JLIFE_QUESTIONS_PASTOR : 'jlife_questions_enabled';
+		$failed = 0;
+		$break  = static function ( $query ) use ( $what, $option, &$failed ) {
+			$kind = 'switch_read' === $what ? '/ AS jl_stored /' : '/^\s*(INSERT|UPDATE)\b/i';
+			if ( false === strpos( $query, "'" . $option . "'" ) || ! preg_match( $kind, $query ) ) {
+				return $query;
+			}
+			++$failed;
+			return 'SELECT jl_synthetic_failure FROM jl_no_such_table';
+		};
+		$shown  = $wpdb->hide_errors();
+		add_filter( 'query', $break );
+		try {
+			$code = $this->apply( 'pastor', $this->pastor_fields() )['code'];
+		} finally {
+			remove_filter( 'query', $break );
+			$wpdb->show_errors( $shown );
+		}
+		return array(
+			'code'   => $code,
+			'failed' => $failed,
+		);
+	}
+
+	/**
+	 * A copied site: a record for another address, with the switch as given.
+	 *
+	 * @param string $on '1' or '0'.
+	 * @return string The stored record.
+	 */
+	private function copied_site( $on ) {
+		update_option( JLIFE_QUESTIONS_PASTOR, $this->pastor_fields( array( 'site' => 'another-address' ) ), false );
+		update_option( 'jlife_questions_enabled', $on, false );
+		return $this->stored_raw();
+	}
+
+	/**
+	 * The switch and pastor audit rows, as action and detail.
+	 *
+	 * @return string[]
+	 */
+	private function save_audits() {
+		global $wpdb;
+		return $wpdb->get_col( 'SELECT CONCAT(action, \' \', detail) FROM ' . jlife_challenges_table( 'audit_log' ) . " WHERE action IN ('questions_switch', 'questions_pastor') ORDER BY id" );
+	}
+
+	/**
+	 * The switch cannot be written while on: nothing is saved, so the copied site does not reopen.
+	 */
+	public function test_a_failed_switch_write_saves_nothing() {
+		$record = $this->copied_site( '1' );
+		$done   = $this->save_while_failing( 'switch_write' );
+		$this->assertSame( 1, $done['failed'] );
+		$this->assertSame( 'pastor_not_saved', $done['code'] );
+		$this->assertSame( '1', $this->switch_raw() );
+		$this->assertSame( $record, $this->stored_raw() );
+		$this->assertFalse( jlife_questions_open() );
+		$this->assertSame( array(), $this->save_audits() );
+	}
+
+	/**
+	 * Already off, a switch write that would fail leaves it off and the save goes through.
+	 */
+	public function test_a_failing_switch_write_does_not_matter_when_already_off() {
+		foreach ( array( '0', null ) as $before ) {
+			$this->copied_site( '0' );
+			if ( null === $before ) {
+				delete_option( 'jlife_questions_enabled' ); // No row: the write is an insert, and it fails.
+			}
+			$done = $this->save_while_failing( 'switch_write' );
+			$this->assertSame( null === $before ? 1 : 0, $done['failed'] );
+			$this->assertSame( 'pastor_saved', $done['code'] );
+			$this->assertSame( $before, $this->switch_raw() );
+			$this->assertSame( jlife_questions_site_key(), maybe_unserialize( $this->stored_raw() )['site'] );
+			$this->assertFalse( jlife_questions_open() );
+		}
+		$this->assertSame( array( 'questions_pastor []', 'questions_pastor []' ), $this->save_audits() );
+	}
+
+	/**
+	 * The switch cannot be confirmed: nothing is saved and nothing is audited, whether it was on or off.
+	 */
+	public function test_a_failed_switch_read_saves_nothing() {
+		foreach ( array( '1', '0' ) as $on ) {
+			$record = $this->copied_site( $on );
+			$done   = $this->save_while_failing( 'switch_read' );
+			$this->assertSame( 1, $done['failed'], $on );
+			$this->assertSame( 'pastor_not_saved', $done['code'], $on );
+			$this->assertSame( '0', $this->switch_raw(), $on );
+			$this->assertSame( $record, $this->stored_raw(), $on );
+			$this->assertFalse( jlife_questions_open(), $on );
+			$this->assertSame( array(), $this->save_audits(), $on );
+		}
+	}
+
+	/**
+	 * The record cannot be written after the switch went off: the switch audit stays, the notice says both.
+	 */
+	public function test_a_failed_record_write_after_switching_off() {
+		$record = $this->copied_site( '1' );
+		$done   = $this->save_while_failing( 'record_write' );
+		$this->assertSame( 1, $done['failed'] );
+		$this->assertSame( 'pastor_not_saved_off', $done['code'] );
+		$this->assertSame( '0', $this->switch_raw() );
+		$this->assertSame( $record, $this->stored_raw() );
+		$this->assertFalse( jlife_questions_open() );
+		$this->assertSame( array( 'questions_switch {"on":0}' ), $this->save_audits() );
+		$this->assertStringContainsString( 'now off, and the Pastor on Record was not saved', jlife_questions_admin_message( $done['code'] ) );
+		$this->assertStringNotContainsString( 'SAVEMARK', strtoupper( (string) file_get_contents( (string) ini_get( 'error_log' ) ) ), 'the failed query is not logged' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- the capture file.
+	}
+
+	/**
+	 * The record cannot be written with the switch already off.
+	 */
+	public function test_a_failed_record_write_with_the_switch_off() {
+		$record = $this->copied_site( '0' );
+		$done   = $this->save_while_failing( 'record_write' );
+		$this->assertSame( 1, $done['failed'] );
+		$this->assertSame( 'pastor_not_saved', $done['code'] );
+		$this->assertSame( '0', $this->switch_raw() );
+		$this->assertSame( $record, $this->stored_raw() );
+		$this->assertFalse( jlife_questions_open() );
+		$this->assertSame( array(), $this->save_audits() );
+		$this->assertStringContainsString( 'was not saved', jlife_questions_admin_message( $done['code'] ) );
+	}
+
+	/**
+	 * A failed update of a valid record keeps the old one, and the site stays open.
+	 */
+	public function test_a_failed_update_of_a_valid_record_keeps_it() {
+		$record = $this->stored_raw();
+		$done   = $this->save_while_failing( 'record_write' );
+		$this->assertSame( 1, $done['failed'] );
+		$this->assertSame( 'pastor_not_saved', $done['code'] );
+		$this->assertSame( '1', $this->switch_raw() );
+		$this->assertSame( $record, $this->stored_raw() );
+		$this->assertTrue( jlife_questions_open() );
+		$this->assertSame( array(), $this->save_audits() );
+	}
+
+	/**
+	 * Saving the same valid values again succeeds although nothing changes.
+	 */
+	public function test_an_unchanged_valid_save_succeeds() {
+		$this->assertSame( 'pastor_saved', $this->apply( 'pastor', $this->pastor_fields() )['code'] );
+		$record = $this->stored_raw();
+		$this->assertSame( 'pastor_saved', $this->apply( 'pastor', $this->pastor_fields() )['code'] );
+		$this->assertSame( $record, $this->stored_raw() );
+		$this->assertSame( '1', $this->switch_raw() );
+		$this->assertTrue( jlife_questions_open() );
+		$this->assertSame( array( 'questions_pastor []', 'questions_pastor []' ), $this->save_audits() );
+	}
+
+	/**
 	 * On a network each site has its own record.
 	 */
 	public function test_another_site_on_the_network_has_no_record() {

@@ -598,6 +598,8 @@ return array(
 		'Add the Pastor on Record' => 'Thêm Mục sư phụ trách',
 		'Off. Save the Pastor on Record before turning this on.' => 'Đang tắt. Hãy lưu Mục sư phụ trách trước khi bật.',
 		'Pastor on Record saved.' => 'Đã lưu Mục sư phụ trách.',
+		'The Pastor on Record was not saved. Please try again.' => 'Chưa lưu được Mục sư phụ trách. Xin thử lại.',
+		'Ask the Pastors is now off, and the Pastor on Record was not saved. Please try again.' => 'Mục Hỏi các mục sư hiện đang tắt, và chưa lưu được Mục sư phụ trách. Xin thử lại.',
 		'Pastor on Record saved. Ask the Pastors is now off. Choose Turn on when you are ready for readers to ask.' => 'Đã lưu Mục sư phụ trách. Mục Hỏi các mục sư hiện đang tắt. Hãy chọn Bật khi bạn sẵn sàng nhận câu hỏi của người đọc.',
 		'Nothing was saved. Enter the pastor\'s name, a valid email address and the name of the ministry or church.' => 'Chưa lưu gì cả. Hãy nhập tên mục sư, địa chỉ email hợp lệ và tên mục vụ hoặc hội thánh.',
 		'Save the Pastor on Record before turning this on.' => 'Hãy lưu Mục sư phụ trách trước khi bật.',
