@@ -235,6 +235,115 @@ restore only the recorded operator-owned handler preamble if necessary, then
 run normal installer verification. A sustained different-runtime generation
 needs its own configuration/receipts and owner-approved fresh-target recovery.
 
+## Pastor on Record (#459)
+
+"Ask the Pastors" stays closed to readers until the site has a Pastor on Record
+and an administrator has turned it on. Installation, sign-in, reading and groups
+do not depend on it. The record is three values (pastor's name, pastor's email,
+name of ministry or church), kept in this site's database only. It is separate
+from the WordPress administrator login and email, which stay as configured; the
+same person may be recorded, but only by typing it in. Do not put real values in
+the repository, issues, chat, receipts or screenshots.
+
+Before saving, the pastor and ministry must have agreed to be responsible for
+reviewing questions, and the ministry must have a real way to review them. Only
+site administrators see the queue. If the pastor is not one, arrange a private
+review with them; do not email question text or grant access just for this. The
+record sends nothing and proves neither ordination nor consent, and it promises
+no individual or urgent reply.
+
+### Fresh installation
+
+1. Sign in as a site administrator and open **J-Life → Bible Questions**.
+2. Under **Pastor on Record**, enter the three values and save. The page shows
+   "Pastor on record: configured".
+3. Under **Readers can ask**, choose **Turn on**.
+4. Review one synthetic question before inviting participants. This needs a
+   campaign with an open day: as a test participant you control, open Today,
+   choose "Ask the Pastors" and send a made-up question (no real person or
+   situation). As the administrator, confirm it is in the queue, have the pastor
+   or reviewer confirm how they will see it, then set it to Archived and delete
+   it.
+
+A new installation starts with no record and the switch off. Nothing in the
+package supplies one.
+
+### A site that already has Ask the Pastors on
+
+Upgrading the plugin without a record closes intake: readers lose the "Ask the
+Pastors" link, `/ask/` returns to Today, and a question already being typed is
+not accepted. Nothing in the queue is changed, and administrators see a warning
+in the dashboard. To reopen, save the record **and then choose Turn on**: saving
+on a site that has no record for its own address switches the feature off.
+
+To avoid the interruption, store the record **before** the upgrade. The old
+version ignores it, and the new version opens at once because the record names
+this site's address.
+
+1. Confirm the pastor and ministry agree, as above.
+2. In a private directory outside every web root, create `pastor.json` with a
+   text editor, readable by the owner only (mode 0600), so the values are not in
+   shell history or a command line:
+
+   ```json
+   {"name":"Pastor Example","email":"pastor@example.test","ministry":"Example Church"}
+   ```
+
+3. From that directory, store it for the site that has the feature (use the
+   installation's own PHP, WP-CLI, `--path`, and that site's `--url`). The
+   command reads the file on standard input, ties the record to the site's
+   address and prints `stored` or an error, never the values:
+
+   ```sh
+   wp eval '
+   $in = json_decode( (string) file_get_contents( "php://stdin" ), true );
+   $r  = array();
+   foreach ( array( "name", "email", "ministry" ) as $k ) {
+       $v       = is_array( $in ) && is_string( $in[ $k ] ?? null ) ? trim( $in[ $k ] ) : "";
+       $r[ $k ] = "email" === $k ? $v : trim( sanitize_text_field( $v ) );
+       if ( "" === $r[ $k ] || mb_strlen( $r[ $k ], "UTF-8" ) > 150 ) {
+           WP_CLI::error( "pastor.json is unreadable or incomplete. Nothing stored." );
+       }
+   }
+   if ( ! is_email( $r["email"] ) || sanitize_email( $r["email"] ) !== $r["email"] ) {
+       WP_CLI::error( "The email address is not valid. Nothing stored." );
+   }
+   $r["site"] = hash( "sha256", strtolower( untrailingslashit( (string) preg_replace( "#^https?://#i", "", (string) get_option( "home" ) ) ) ) );
+   update_option( "jlife_questions_pastor", $r, false );
+   echo get_option( "jlife_questions_pastor" ) === $r ? "stored" : "not stored", PHP_EOL;
+   ' --url=https://site.example.test < pastor.json
+   ```
+
+4. Check that the record is tied to this site, then delete the file:
+
+   ```sh
+   wp eval '
+   $r = get_option( "jlife_questions_pastor" );
+   $s = hash( "sha256", strtolower( untrailingslashit( (string) preg_replace( "#^https?://#i", "", (string) get_option( "home" ) ) ) ) );
+   echo is_array( $r ) && ( $r["site"] ?? "" ) === $s ? "bound to this site" : "NOT bound to this site", PHP_EOL;
+   ' --url=https://site.example.test
+   rm pastor.json
+   ```
+
+   Do not use `wp option get` to check: it prints the values.
+5. Upgrade. Then open **J-Life → Bible Questions** and check that it says
+   "configured", that the values are right and that readers can still ask.
+
+A record stored any other way (for example `wp option add` with only the three
+values) has no site address. The new version ignores it and leaves it unchanged.
+
+### Restores and site copies
+
+A database backup contains the record and the on/off switch. The record is tied
+to the site address (ignoring http/https), so after a restore or copy to a
+**different address** readers cannot ask and the form is empty. Nothing there
+adopts the old record. Save that site's own record, which switches the feature
+off if it came across as on, then choose **Turn on** when that ministry is ready.
+The same applies when one ministry changes its domain, including adding or
+removing `www`. A restore to the **same address** keeps the record and stays
+open. After any restore, check the Pastor on Record section, and turn the
+feature off if that ministry should not be taking questions.
+
 ## Open tester access on a hosted staging site
 
 Since 2026-12-08 latoc-qa uses an OPEN/CLOSE file instead of the shared login:

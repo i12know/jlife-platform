@@ -277,6 +277,7 @@ class Test_Starter_Thoughts extends Jlife_Challenges_TestCase {
 	 */
 	public function test_order_on_today_and_soap() {
 		update_option( 'jlife_questions_enabled', '1' );
+		$this->record_pastor();
 		$this->post( $this->s['starter'], 'd001', 'order-words', array( $this->s['group'] ) );
 		wp_set_current_user( $this->s['member'] );
 		foreach ( array( 'new', 'submitted' ) as $state ) {

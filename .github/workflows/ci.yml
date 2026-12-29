@@ -185,6 +185,8 @@ jobs:
         run: npx wp-env run tests-cli --env-cwd=wp-content/plugins/jlife-auth env WP_MULTISITE=1 vendor/bin/phpunit --filter Test_Code_Eligibility
       - name: Verify roster agreement stays within its multisite blog
         run: npx wp-env run tests-cli --env-cwd=wp-content/plugins/jlife-challenges env WP_MULTISITE=1 vendor/bin/phpunit --filter test_multisite_roster_agreement_does_not_follow_the_user_to_another_blog
+      - name: Verify the Pastor on Record stays within its multisite blog
+        run: npx wp-env run tests-cli --env-cwd=wp-content/plugins/jlife-challenges env WP_MULTISITE=1 vendor/bin/phpunit --filter test_another_site_on_the_network_has_no_record
       - name: Run jlife-mobile test suite (participant API; inert unless configured)
         run: npx wp-env run tests-cli --env-cwd=wp-content/plugins/jlife-mobile vendor/bin/phpunit
       - name: Verify the participant API stays on its one multisite blog

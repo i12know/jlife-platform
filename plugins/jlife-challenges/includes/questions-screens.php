@@ -44,10 +44,10 @@ function jlife_questions_view_day( $view ) {
  * shown after the reflection form's buttons (#333), outside the form.
  *
  * @param array $view Day view.
- * @return string Escaped HTML; empty when the feature is off, the campaign is closed or the day is read ahead.
+ * @return string Escaped HTML; empty when intake is not open, the campaign is closed or the day is read ahead.
  */
 function jlife_questions_entry_html( $view ) {
-	if ( ! jlife_questions_enabled() || 'active' !== ( $view['state'] ?? '' ) || ! empty( $view['closed'] ) || ! empty( $view['ahead'] ) ) {
+	if ( ! jlife_questions_open() || 'active' !== ( $view['state'] ?? '' ) || ! empty( $view['closed'] ) || ! empty( $view['ahead'] ) ) {
 		return '';
 	}
 	return '<p class="jl-ask-entry"><a class="jl-button" href="' . esc_url( jlife_challenges_screen_url( 'ask', (string) $view['day_key'] ) ) . '">' . esc_html__( 'Have a Bible question? Ask the Pastors', 'jlife-challenges' ) . '</a></p>';
@@ -56,10 +56,10 @@ function jlife_questions_entry_html( $view ) {
 /**
  * The link on My Marathon. It opens /ask/ with no day, so the screen defaults to today's reading (the passage is prefilled and editable).
  *
- * @return string Escaped HTML; empty when the feature is off.
+ * @return string Escaped HTML; empty when intake is not open.
  */
 function jlife_questions_marathon_link_html() {
-	if ( ! jlife_questions_enabled() ) {
+	if ( ! jlife_questions_open() ) {
 		return '';
 	}
 	return '<p class="jl-ask-entry"><a class="jl-button" href="' . esc_url( jlife_challenges_screen_url( 'ask' ) ) . '">' . esc_html__( 'Have a Bible question? Ask the Pastors', 'jlife-challenges' ) . '</a></p>';
@@ -145,7 +145,7 @@ function jlife_questions_process_request( $user_id, $view, $post ) {
  */
 function jlife_questions_screen_ask() {
 	$user_id = jlife_challenges_require_participant();
-	if ( ! jlife_questions_enabled() ) {
+	if ( ! jlife_questions_open() ) {
 		wp_safe_redirect( home_url( '/today/' ) );
 		exit;
 	}

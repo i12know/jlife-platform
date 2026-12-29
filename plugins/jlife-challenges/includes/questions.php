@@ -16,6 +16,10 @@
  *   archived one) or the account is deleted.
  * - Off by default: an administrator switches it on from the Bible Questions
  *   screen.
+ * - A Pastor on Record (#459) is required: intake is open only when the switch
+ *   is on and this site has a complete record, jlife_questions_open(). The
+ *   record is site-local, is read only by the admin screen, and its values are
+ *   never written to a log, the audit log, an export or a participant page.
  *
  * @package jlife-challenges
  */
@@ -33,6 +37,8 @@ const JLIFE_QUESTIONS_PER_DAY      = 3;
 const JLIFE_QUESTIONS_PER_CAMPAIGN = 15;
 const JLIFE_QUESTIONS_LIST_LIMIT   = 500;
 const JLIFE_QUESTIONS_OPTION       = 'jlife_questions_enabled';
+const JLIFE_QUESTIONS_PASTOR       = 'jlife_questions_pastor';
+const JLIFE_QUESTIONS_PASTOR_MAX   = 150;
 
 /**
  * Is the feature switched on? Default off.
@@ -41,6 +47,95 @@ const JLIFE_QUESTIONS_OPTION       = 'jlife_questions_enabled';
  */
 function jlife_questions_enabled() {
 	return '1' === (string) get_option( JLIFE_QUESTIONS_OPTION, '0' );
+}
+
+/**
+ * A complete Pastor on Record from raw values: name and ministry or church
+ * (non-blank, plain text) and a valid email address, each at most 150 characters.
+ *
+ * @param mixed $record Values keyed name, email, ministry.
+ * @return array{name:string,email:string,ministry:string}|null Null when any is missing or invalid.
+ */
+function jlife_questions_pastor_clean( $record ) {
+	$out = array();
+	foreach ( array( 'name', 'email', 'ministry' ) as $key ) {
+		$value = is_array( $record ) && is_string( $record[ $key ] ?? null ) ? trim( $record[ $key ] ) : '';
+		$value = 'email' === $key ? $value : trim( sanitize_text_field( $value ) );
+		if ( '' === $value || jlife_questions_length( $value ) > JLIFE_QUESTIONS_PASTOR_MAX ) {
+			return null;
+		}
+		$out[ $key ] = $value;
+	}
+	return is_email( $out['email'] ) && sanitize_email( $out['email'] ) === $out['email'] ? $out : null;
+}
+
+/**
+ * Which site a record belongs to: a hash of this site's address without the
+ * scheme. A database restored or copied to another address does not carry the
+ * designation with it, and the installer's URL search-replace cannot rewrite a
+ * hash.
+ *
+ * @return string
+ */
+function jlife_questions_site_key() {
+	return hash( 'sha256', strtolower( untrailingslashit( (string) preg_replace( '#^https?://#i', '', (string) get_option( 'home' ) ) ) ) );
+}
+
+/**
+ * This site's Pastor on Record. Holds contact details: for the admin screen and
+ * the readiness check only.
+ *
+ * Reading never writes. A record counts only when it was stored for this site's
+ * address: one with no site key, or another address's, is ignored as it is.
+ *
+ * @return array{name:string,email:string,ministry:string}|array{} Empty when none is complete for this site.
+ */
+function jlife_questions_pastor() {
+	$stored = get_option( JLIFE_QUESTIONS_PASTOR );
+	$record = jlife_questions_pastor_clean( $stored );
+	if ( null === $record ) {
+		return array();
+	}
+	return jlife_questions_site_key() === ( $stored['site'] ?? '' ) ? $record : array();
+}
+
+/**
+ * Is intake open to readers? The switch is on and there is a Pastor on Record.
+ * Every reader-side path asks this.
+ *
+ * @return bool
+ */
+function jlife_questions_open() {
+	return jlife_questions_enabled() && array() !== jlife_questions_pastor();
+}
+
+/**
+ * An option's value as the database holds it now, not as a cache remembers it.
+ * The option's caches are dropped too, so later reads agree with the database.
+ *
+ * @param string $option Option name.
+ * @return string|null|false The stored value, null when there is no row, false when the read failed.
+ */
+function jlife_questions_stored_option( $option ) {
+	global $wpdb;
+	jlife_questions_forget_option( $option );
+	// The alias tells this read apart from get_option()'s.
+	$ok = $wpdb->query( $wpdb->prepare( "SELECT option_value AS jl_stored FROM {$wpdb->options} WHERE option_name = %s LIMIT 1", $option ) );
+	if ( false === $ok ) {
+		return false;
+	}
+	return $wpdb->last_result ? (string) $wpdb->last_result[0]->jl_stored : null;
+}
+
+/**
+ * Drop every cached answer about an option, "it does not exist" included.
+ *
+ * @param string $option Option name.
+ */
+function jlife_questions_forget_option( $option ) {
+	foreach ( array( $option, 'alloptions', 'notoptions' ) as $key ) {
+		wp_cache_delete( $key, 'options' );
+	}
 }
 
 /**
@@ -88,7 +183,7 @@ function jlife_questions_length( $text ) {
 /**
  * Store a participant's question.
  *
- * Needs the feature on, an active enrollment, a campaign that takes writes and
+ * Needs intake open (switch and Pastor on Record), an active enrollment, a campaign that takes writes and
  * (when a day is given) a day that has opened. A repeat of the same text for the
  * same day within 24 hours returns the first row's ID instead of a second row.
  *
@@ -101,7 +196,7 @@ function jlife_questions_length( $text ) {
 function jlife_questions_submit( $user_id, $day_key, $reference, $body ) {
 	global $wpdb;
 	$user_id = (int) $user_id;
-	if ( ! jlife_questions_enabled() ) {
+	if ( ! jlife_questions_open() ) {
 		return new WP_Error( 'jlife_questions_off', __( 'Questions are not open right now.', 'jlife-challenges' ) );
 	}
 	$pc = $user_id > 0 ? jlife_challenges_participant_campaign( $user_id ) : null;
@@ -267,11 +362,12 @@ function jlife_questions_export_text( array $rows ) {
  * Apply one admin write. Pure: nothing is printed or redirected.
  *
  * Checks in order: reviewer, POST, known operation, nonce for that operation and
- * question. Fields: op, nonce, id, status, note, ids (export), enabled.
+ * question. Fields: op, nonce, id, status, note, ids (export), enabled, and for
+ * the Pastor on Record: name, email, ministry.
  *
  * @param string $method 'GET' or 'POST' (only POST changes anything).
  * @param array  $fields Request fields.
- * @return array { code, id, text } where code is forbidden|bad_method|bad_op|bad_nonce|bad_status|bad_note|not_found|not_archived|no_selection|bad_value or saved|deleted|exported|enabled|disabled.
+ * @return array { code, id, text } where code is forbidden|bad_method|bad_op|bad_nonce|bad_status|bad_note|not_found|not_archived|no_selection|bad_value|pastor_invalid|pastor_required or saved|deleted|exported|enabled|disabled|pastor_saved|pastor_saved_off|pastor_not_saved|pastor_not_saved_off.
  */
 function jlife_questions_apply( $method, array $fields ) {
 	$actor  = get_current_user_id();
@@ -290,7 +386,7 @@ function jlife_questions_apply( $method, array $fields ) {
 		return $result( 'bad_method' );
 	}
 	$op = (string) ( $fields['op'] ?? '' );
-	if ( ! in_array( $op, array( 'status', 'note', 'delete', 'export', 'enable' ), true ) ) {
+	if ( ! in_array( $op, array( 'status', 'note', 'delete', 'export', 'enable', 'pastor' ), true ) ) {
 		return $result( 'bad_op' );
 	}
 	if ( ! wp_verify_nonce( (string) ( $fields['nonce'] ?? '' ), jlife_questions_nonce_action( $op, $id ) ) ) {
@@ -301,9 +397,48 @@ function jlife_questions_apply( $method, array $fields ) {
 
 	if ( 'enable' === $op ) {
 		$on = '1' === (string) ( $fields['enabled'] ?? '' );
+		if ( $on && ! jlife_questions_pastor() ) {
+			return $result( 'pastor_required' );
+		}
 		update_option( JLIFE_QUESTIONS_OPTION, $on ? '1' : '0', false );
 		jlife_challenges_audit( $actor, 'questions_switch', 'questions', 0, 0, array( 'on' => $on ? 1 : 0 ) );
 		return $result( $on ? 'enabled' : 'disabled' );
+	}
+
+	if ( 'pastor' === $op ) {
+		$record = jlife_questions_pastor_clean( $fields );
+		if ( null === $record ) {
+			return $result( 'pastor_invalid' ); // Any earlier record is kept.
+		}
+		// A switch left on without a record for this site (a restore, a copy, a new address) does not open intake by saving: it goes off first.
+		// Both writes are read back from the database; anything unconfirmed fails closed.
+		$switch_off = false;
+		jlife_questions_forget_option( JLIFE_QUESTIONS_PASTOR );
+		if ( ! jlife_questions_pastor() ) {
+			// Written even when it reads as off: a failed read looks the same.
+			jlife_questions_forget_option( JLIFE_QUESTIONS_OPTION );
+			$was_on = jlife_questions_enabled();
+			update_option( JLIFE_QUESTIONS_OPTION, '0', false );
+			$stored = jlife_questions_stored_option( JLIFE_QUESTIONS_OPTION );
+			if ( false === $stored || '1' === $stored ) {
+				return $result( 'pastor_not_saved' );
+			}
+			if ( $was_on ) {
+				$switch_off = true;
+				jlife_challenges_audit( $actor, 'questions_switch', 'questions', 0, 0, array( 'on' => 0 ) );
+			}
+		}
+		$record += array( 'site' => jlife_questions_site_key() );
+		jlife_questions_forget_option( JLIFE_QUESTIONS_PASTOR );
+		$suppressed = $wpdb->suppress_errors( true ); // A failed query would be logged with the contact values in it.
+		update_option( JLIFE_QUESTIONS_PASTOR, $record, false ); // False also means "unchanged", so the read back decides.
+		$wpdb->suppress_errors( $suppressed );
+		$stored = jlife_questions_stored_option( JLIFE_QUESTIONS_PASTOR );
+		if ( ! is_string( $stored ) || maybe_unserialize( $stored ) !== $record ) {
+			return $result( $switch_off ? 'pastor_not_saved_off' : 'pastor_not_saved' );
+		}
+		jlife_challenges_audit( $actor, 'questions_pastor', 'questions', 0, 0, array() ); // Who and when only: never the values.
+		return $result( $switch_off ? 'pastor_saved_off' : 'pastor_saved' );
 	}
 
 	if ( 'export' === $op ) {
