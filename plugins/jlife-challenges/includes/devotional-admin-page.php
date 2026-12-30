@@ -101,6 +101,8 @@ function jlife_challenges_devotional_warning_label( $warning ) {
 		case 'images_dropped':
 			/* translators: %d: number of images that were removed. */
 			return sprintf( __( 'Images are not supported yet; %d removed.', 'jlife-challenges' ), (int) $warning['count'] );
+		case 'contributor_email_ignored':
+			return __( 'A Contributor-Email line was removed and not saved. It must hold one valid address, appear once, and stand at the top of the file.', 'jlife-challenges' );
 		case 'no_questions':
 			return __( 'No questions section found (a ### heading such as "Reflection questions").', 'jlife-challenges' );
 		default:
@@ -163,7 +165,7 @@ function jlife_challenges_devotionals_handle_status() {
 	$post_id = isset( $_POST['jl_post'] ) ? absint( $_POST['jl_post'] ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- the post ID is part of the nonce's action; it is checked on the next line.
 	check_admin_referer( 'jlife_dev_status_' . $post_id );
 	$ready = isset( $_POST['jl_dev_action'] ) && 'ready' === sanitize_key( wp_unslash( $_POST['jl_dev_action'] ) );
-	return jlife_challenges_devotional_set_ready( get_current_user_id(), $post_id, $ready );
+	return jlife_challenges_devotional_set_ready( get_current_user_id(), $post_id, $ready, isset( $_POST['jl_dev_affirm_shown'] ) );
 }
 
 /**
@@ -205,6 +207,7 @@ function jlife_challenges_devotionals_items_table( array $items, $column ) {
 		foreach ( (array) $item['warnings'] as $warning ) {
 			$notes[] = jlife_challenges_devotional_warning_label( $warning );
 		}
+		$notes = array_merge( $notes, jlife_challenges_devotional_contributor_notes( $item, $column ) );
 		$html .= '<tr><td>' . esc_html( $item['file'] ) . '</td>'
 			. '<td>' . esc_html( '' !== $item['day_id'] ? $item['day_id'] : '–' ) . '</td>'
 			. '<td>' . esc_html( '' !== $item['lang'] ? strtoupper( $item['lang'] ) : '–' ) . '</td>'
@@ -221,7 +224,7 @@ function jlife_challenges_devotionals_items_table( array $items, $column ) {
  * @return string Escaped HTML.
  */
 function jlife_challenges_devotionals_preview_html( $report ) {
-	$html = '<h2>' . esc_html__( 'Preview', 'jlife-challenges' ) . '</h2>';
+	$html = '<h2>' . esc_html__( 'Preview', 'jlife-challenges' ) . '</h2>' . jlife_challenges_devotional_responsibility_html();
 	if ( ! $report['items'] ) {
 		return $html . '<p>' . esc_html__( 'No files were chosen.', 'jlife-challenges' ) . '</p>';
 	}
@@ -230,7 +233,8 @@ function jlife_challenges_devotionals_preview_html( $report ) {
 	$todo = array_filter(
 		$report['items'],
 		static function ( $item ) {
-			return in_array( $item['state'], array( 'new', 'changed', 'skipped_edited' ), true );
+			return in_array( $item['state'], array( 'new', 'changed', 'skipped_edited' ), true )
+				|| ( 'unchanged' === $item['state'] && in_array( $item['contributor']['change'] ?? '', array( 'new', 'replace' ), true ) );
 		}
 	);
 	if ( '' === $report['token'] || ! $todo ) {
@@ -282,6 +286,7 @@ function jlife_challenges_devotionals_grid_cell( $post, $label = '', $lang = '',
 		. wp_nonce_field( 'jlife_dev_status_' . (int) $post->ID, '_wpnonce', true, false )
 		. '<input type="hidden" name="jl_post" value="' . (int) $post->ID . '">'
 		. '<input type="hidden" name="jl_dev_action" value="' . ( $ready ? 'draft' : 'ready' ) . '">'
+		. ( $ready ? '' : jlife_challenges_devotionals_affirm_marker() )
 		. '<button type="submit" class="button button-small">' . esc_html( $ready ? __( 'Back to Draft', 'jlife-challenges' ) : __( 'Mark Ready', 'jlife-challenges' ) ) . '</button></form>';
 }
 
@@ -389,13 +394,14 @@ function jlife_challenges_devotionals_handle_bulk( $plan_id ) {
 			$shown[ (int) $post->ID ] = $post;
 		}
 	}
-	$ready = 'ready' === $result['action'];
+	$ready    = 'ready' === $result['action'];
+	$affirmed = isset( $_POST['jl_dev_affirm_shown'] ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- the nonce was checked above.
 	foreach ( $posted as $id ) {
 		if ( ! isset( $shown[ $id ] ) ) {
 			++$result['skipped'];
 		} elseif ( $ready ? 'publish' === $shown[ $id ]->post_status : 'draft' === $shown[ $id ]->post_status ) {
 			++$result['already'];
-		} elseif ( jlife_challenges_devotional_set_ready( get_current_user_id(), $id, $ready ) ) {
+		} elseif ( jlife_challenges_devotional_set_ready( get_current_user_id(), $id, $ready, $affirmed ) ) {
 			++$result['changed'];
 		} else {
 			++$result['skipped'];
@@ -454,7 +460,8 @@ function jlife_challenges_devotionals_bulk_toolbar( $pos ) {
 		. '<option value="">' . esc_html__( 'Bulk action', 'jlife-challenges' ) . '</option>'
 		. '<option value="ready">' . esc_html__( 'Mark Ready', 'jlife-challenges' ) . '</option>'
 		. '<option value="draft">' . esc_html__( 'Back to Draft', 'jlife-challenges' ) . '</option></select> '
-		. '<button type="submit" class="button" form="jl-dev-bulk" name="jl_bulk_pos" value="' . esc_attr( $pos ) . '">' . esc_html__( 'Apply', 'jlife-challenges' ) . '</button></div>';
+		. '<button type="submit" class="button" form="jl-dev-bulk" name="jl_bulk_pos" value="' . esc_attr( $pos ) . '">' . esc_html__( 'Apply', 'jlife-challenges' ) . '</button>'
+		. '<p class="description">' . esc_html( jlife_challenges_devotionals_ready_sentence() ) . '</p></div>';
 }
 
 /**
@@ -547,7 +554,7 @@ function jlife_challenges_devotionals_grid_html( $plan_id, array $ticked = array
 	}
 	$html .= '<form method="post" id="jl-dev-bulk" action="' . esc_url( admin_url( 'admin.php?page=' . JLIFE_DEVOTIONALS_PAGE ) ) . '">'
 		. wp_nonce_field( 'jlife_dev_bulk', '_wpnonce', true, false )
-		. '<input type="hidden" name="jl_dev_action" value="bulk"></form>'
+		. '<input type="hidden" name="jl_dev_action" value="bulk">' . jlife_challenges_devotionals_affirm_marker() . '</form>'
 		. jlife_challenges_devotionals_bulk_toolbar( 'top' )
 		. '<div class="jl-dev-scroll" id="jl-dev-grid"><table class="widefat striped"><thead><tr>'
 		. '<th scope="col">' . esc_html__( 'Day', 'jlife-challenges' ) . '</th>' . $heads . '</tr></thead><tbody>' . $rows
@@ -589,7 +596,7 @@ function jlife_challenges_devotionals_admin_page() {
 		$ticked = jlife_challenges_devotionals_written_ids( $report['items'] );
 	}
 
-	$html = '<div class="wrap"><h1>' . esc_html__( 'Devotionals', 'jlife-challenges' ) . '</h1>' . $notice;
+	$html = '<div class="wrap"><h1>' . esc_html__( 'Devotionals', 'jlife-challenges' ) . '</h1>' . $notice . jlife_challenges_devotional_responsibility_html();
 	if ( '' === $plan_id ) {
 		echo $html . '<p>' . esc_html__( 'There is no campaign yet, so there is no reading plan to attach devotionals to.', 'jlife-challenges' ) . '</p></div>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- every part is escaped.
 		return;

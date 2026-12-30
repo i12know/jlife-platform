@@ -39,6 +39,12 @@ const JLIFE_DEVOTIONAL_MAX_FILES = 250;
 const JLIFE_DEVOTIONAL_QUESTIONS_HEADING = '/question|reflect|discussion|suy\s*ngẫm|suy\s*gẫm|câu\s*hỏi|thảo\s*luận/iu';
 
 /**
+ * A line starting with the reserved "Contributor-Email:" label (#461), with any
+ * Markdown markers in front of it. Every such line is removed from the content.
+ */
+const JLIFE_DEVOTIONAL_CONTRIBUTOR_LINE = '/^[\h>#*_+\-]*(?:[0-9]+[.)]\h*)?[\h>*_]*contributor\\\\?-email[\h*_]*:/iu';
+
+/**
  * The reading plan devotionals belong to: the plan of the campaign an organizer
  * screen shows by default (the current one). Filterable.
  *
@@ -179,10 +185,95 @@ function jlife_challenges_devotional_mark_questions( $html, $tok_open, $tok_clos
 }
 
 /**
+ * The single address a Contributor-Email line holds, or ''. Accepts what Google
+ * Docs and Word exports write: backslash escapes, <address>, a mailto link and a
+ * bold label or value. A heading, list or quote line is not a field.
+ *
+ * @param string $line A line that matched JLIFE_DEVOTIONAL_CONTRIBUTOR_LINE.
+ * @return string
+ */
+function jlife_challenges_devotional_contributor_value( $line ) {
+	if ( ! preg_match( '/^\h*(\*\*|__|)contributor\\\\?-email(\*\*|__|)\h*:(\*\*|__|)(.*)$/iu', $line, $m ) ) {
+		return '';
+	}
+	list( , $open, $before, $after, $value ) = $m;
+	$value                                   = trim( (string) preg_replace( '/\h+/u', ' ', $value ) );
+	$value                                   = trim( (string) preg_replace( '/\\\\$/', '', $value ) );
+	$value                                   = (string) preg_replace( '/\\\\([\\\\`*_{}\[\]()<>#+\-.!@~:])/', '$1', $value );
+	if ( '' === $open ) {
+		if ( '' !== $before . $after ) {
+			return '';
+		}
+	} elseif ( '' === $before . $after ) {
+		// The bold run holds the whole line.
+		if ( substr( $value, -2 ) !== $open ) {
+			return '';
+		}
+		$value = trim( substr( $value, 0, -2 ) );
+	} elseif ( $before . $after !== $open ) {
+		return '';
+	}
+	if ( preg_match( '/^(\*\*|__)(.+)\1$/', $value, $b ) ) {
+		$value = $b[2];
+	}
+	if ( preg_match( '/^\[([^\[\]]+)\]\(mailto:([^()]+)\)$/i', $value, $link ) ) {
+		$value = 0 === strcasecmp( $link[1], $link[2] ) ? $link[1] : '';
+	} elseif ( preg_match( '/^<(?:mailto:)?([^<>]+)>$/i', $value, $angle ) ) {
+		$value = $angle[1];
+	}
+	return jlife_challenges_devotional_is_address( $value ) ? $value : '';
+}
+
+/**
+ * Is this exactly one usable email address?
+ *
+ * @param string $value Candidate.
+ * @return bool
+ */
+function jlife_challenges_devotional_is_address( $value ) {
+	return strlen( (string) $value ) <= 254 && is_email( $value ) && sanitize_email( $value ) === $value;
+}
+
+/**
+ * Take every Contributor-Email line out of a document. The address counts only
+ * when there is exactly one such line, in the header area (before the `#` title,
+ * or after it and before any other text or heading), holding one valid address.
+ *
+ * @param string[] $lines Lines of the document.
+ * @return array { lines: string[], email: string, ignored: bool }
+ */
+function jlife_challenges_devotional_take_contributor( array $lines ) {
+	$kept   = array();
+	$found  = array();
+	$header = true;
+	$titled = false;
+	foreach ( $lines as $line ) {
+		if ( preg_match( JLIFE_DEVOTIONAL_CONTRIBUTOR_LINE, $line ) ) {
+			$found[] = $header ? jlife_challenges_devotional_contributor_value( $line ) : '';
+			continue;
+		}
+		if ( $header && ! preg_match( '/^\h*$/u', $line ) ) {
+			if ( ! $titled && preg_match( '/^#[ \t]+\S/u', $line ) ) {
+				$titled = true;
+			} else {
+				$header = false;
+			}
+		}
+		$kept[] = $line;
+	}
+	$email = 1 === count( $found ) ? $found[0] : '';
+	return array(
+		'lines'   => $kept,
+		'email'   => $email,
+		'ignored' => $found && '' === $email,
+	);
+}
+
+/**
  * Convert one Markdown document.
  *
  * @param string $markdown UTF-8 Markdown.
- * @return array { title: string, html: string, questions: string[], warnings: array[] } where each warning is { code: string, count: int }.
+ * @return array { title: string, html: string, questions: string[], warnings: array[], contributor_email: string } where each warning is { code: string, count: int }.
  */
 function jlife_challenges_devotional_convert( $markdown ) {
 	$text = str_replace( array( "\r\n", "\r" ), "\n", (string) $markdown );
@@ -206,7 +297,9 @@ function jlife_challenges_devotional_convert( $markdown ) {
 	$in_marked = false;
 	$tok_open  = 'JLRQOPEN' . wp_generate_password( 12, false );
 	$tok_close = 'JLRQCLOSE' . wp_generate_password( 12, false );
-	foreach ( explode( "\n", $text ) as $line ) {
+	// Out before anything else reads the text: a private address is never published (#461).
+	$contributor = jlife_challenges_devotional_take_contributor( explode( "\n", $text ) );
+	foreach ( $contributor['lines'] as $line ) {
 		if ( preg_match( '/^(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$/u', $line, $h ) ) {
 			$level = strlen( $h[1] );
 			if ( 1 === $level && '' === $title ) {
@@ -252,6 +345,12 @@ function jlife_challenges_devotional_convert( $markdown ) {
 			'count' => 0,
 		);
 	}
+	if ( $contributor['ignored'] ) {
+		$warnings[] = array(
+			'code'  => 'contributor_email_ignored',
+			'count' => 0,
+		);
+	}
 	if ( '' === $title ) {
 		$warnings[] = array(
 			'code'  => 'no_title',
@@ -259,10 +358,11 @@ function jlife_challenges_devotional_convert( $markdown ) {
 		);
 	}
 	return array(
-		'title'     => $title,
-		'html'      => $html,
-		'questions' => $questions,
-		'warnings'  => $warnings,
+		'title'             => $title,
+		'html'              => $html,
+		'questions'         => $questions,
+		'warnings'          => $warnings,
+		'contributor_email' => $contributor['email'],
 	);
 }
 
@@ -279,11 +379,12 @@ function jlife_challenges_devotional_with_text( $item, $converted, $id ) {
 	return array_merge(
 		$item,
 		array(
-			'title'     => $title,
-			'html'      => $converted['html'],
-			'questions' => $converted['questions'],
-			'warnings'  => $converted['warnings'],
-			'src_hash'  => jlife_challenges_devotional_hash( $title, $converted['html'] ),
+			'title'             => $title,
+			'html'              => $converted['html'],
+			'questions'         => $converted['questions'],
+			'warnings'          => $converted['warnings'],
+			'contributor_email' => $converted['contributor_email'],
+			'src_hash'          => jlife_challenges_devotional_hash( $title, $converted['html'] ),
 		)
 	);
 }
@@ -293,7 +394,7 @@ function jlife_challenges_devotional_with_text( $item, $converted, $id ) {
  *
  * @param array[] $files   Rows of { name, tmp_name, size, error } (the shape of $_FILES after flattening).
  * @param string  $plan_id Reading plan the day numbers refer to.
- * @return array[] One item per file: { file, day_id, lang, title, html, questions, warnings, src_hash, error } where error is '' when the file is readable, else bad_name, too_large, upload_error, not_utf8, empty, unknown_day or duplicate.
+ * @return array[] One item per file: { file, day_id, lang, title, html, questions, warnings, src_hash, error, contributor_email when readable } where error is '' when the file is readable, else bad_name, too_large, upload_error, not_utf8, empty, unknown_day or duplicate.
  */
 function jlife_challenges_devotional_read_files( array $files, $plan_id ) {
 	$items = array();
@@ -402,7 +503,7 @@ function jlife_challenges_devotional_item_state( $item, $plan_id, $overwrite = f
  * @param array[] $items     Items from jlife_challenges_devotional_read_files().
  * @param string  $plan_id   Reading plan.
  * @param bool    $overwrite Replace posts edited in the editor.
- * @return array[] The items, each with `state` ('unreadable' when it has an error) and `post_id`.
+ * @return array[] The items, each with `state` ('unreadable' when it has an error), `post_id` and `contributor` (see jlife_challenges_devotional_contributor_change()).
  */
 function jlife_challenges_devotional_preview( array $items, $plan_id, $overwrite = false ) {
 	foreach ( $items as $i => $item ) {
@@ -411,7 +512,13 @@ function jlife_challenges_devotional_preview( array $items, $plan_id, $overwrite
 			$items[ $i ]['post_id'] = 0;
 			continue;
 		}
-		$items[ $i ] = array_merge( $item, jlife_challenges_devotional_item_state( $item, $plan_id, $overwrite ) );
+		$items[ $i ]                = array_merge( $item, jlife_challenges_devotional_item_state( $item, $plan_id, $overwrite ) );
+		$items[ $i ]['contributor'] = 'skipped_trash' === $items[ $i ]['state']
+			? array(
+				'change'    => '',
+				'confirmed' => false,
+			)
+			: jlife_challenges_devotional_contributor_change( $items[ $i ], $items[ $i ]['post_id'] );
 	}
 	return $items;
 }
@@ -501,6 +608,15 @@ function jlife_challenges_devotional_import( $actor, array $items, $plan_id, $ov
 			$result = $item['state'];
 			++$counts['skipped'];
 		}
+		// Kept apart from the content: the hash does not cover it, so an unchanged
+		// devotional can still get a new address. Nothing changes for a skipped one.
+		if ( in_array( $result, array( 'created', 'updated', 'unchanged' ), true ) ) {
+			$items[ $i ]['contributor'] = $item['contributor'];
+			if ( in_array( $item['contributor']['change'], array( 'new', 'replace' ), true ) ) {
+				$post_id = 'unchanged' === $result ? (int) $item['post_id'] : (int) $items[ $i ]['written_id'];
+				jlife_challenges_devotional_set_contributor( $actor, $post_id, $item['contributor_email'] );
+			}
+		}
 		$items[ $i ]['result'] = $result;
 	}
 	jlife_challenges_audit( $actor, 'devotionals_imported', 'devotional', 0, 0, $counts );
@@ -511,12 +627,15 @@ function jlife_challenges_devotional_import( $actor, array $items, $plan_id, $ov
  * Mark a devotional Ready (published) or put it back to Draft. Ready does not
  * make it visible early: the day must also have opened in the reader's campaign.
  *
- * @param int  $actor   Administrator.
- * @param int  $post_id Devotional post.
- * @param bool $ready   True for Ready, false for Draft.
+ * @param int  $actor    Administrator.
+ * @param int  $post_id  Devotional post.
+ * @param bool $ready    True for Ready, false for Draft.
+ * @param bool $affirmed The administrator was shown that marking Ready confirms
+ *                       pastoral authorization (#461). Recorded only when there is
+ *                       a Pastor on Record and the devotional was not Ready.
  * @return bool Whether the status was set.
  */
-function jlife_challenges_devotional_set_ready( $actor, $post_id, $ready ) {
+function jlife_challenges_devotional_set_ready( $actor, $post_id, $ready, $affirmed = false ) {
 	$post = (int) $post_id > 0 ? get_post( (int) $post_id ) : null;
 	if ( ! jlife_challenges_is_organizer( $actor ) || ! $post || JLIFE_DEVOTIONAL_CPT !== $post->post_type || 'trash' === $post->post_status ) {
 		return false;
@@ -531,14 +650,11 @@ function jlife_challenges_devotional_set_ready( $actor, $post_id, $ready ) {
 	if ( is_wp_error( $result ) ) {
 		return false;
 	}
-	jlife_challenges_audit(
-		$actor,
-		'devotional_status',
-		'devotional',
-		(int) $post->ID,
-		0,
-		array( 'ready' => $ready ? 1 : 0 )
-	);
+	$detail = array( 'ready' => $ready ? 1 : 0 );
+	if ( $ready && $affirmed && 'publish' !== $post->post_status && 'publish' === get_post_status( $post->ID ) && array() !== jlife_questions_pastor() ) {
+		$detail['pastor_authorized'] = 1;
+	}
+	jlife_challenges_audit( $actor, 'devotional_status', 'devotional', (int) $post->ID, 0, $detail );
 	return true;
 }
 
