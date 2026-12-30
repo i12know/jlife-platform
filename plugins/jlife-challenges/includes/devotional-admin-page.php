@@ -125,9 +125,16 @@ function jlife_challenges_devotionals_handle_preview( $plan_id ) {
 			return '' === $item['error'];
 		}
 	);
+	$shown = jlife_challenges_devotional_preview( $items, $plan_id, false );
+	// Kept with the files: the contributor state this preview showed (#461). None for a trashed one, which showed nothing.
+	foreach ( $shown as $i => $item ) {
+		if ( isset( $item['contributor']['state'] ) ) {
+			$items[ $i ]['contributor_state'] = $item['contributor']['state'];
+		}
+	}
 	return array(
 		'mode'  => 'preview',
-		'items' => jlife_challenges_devotional_preview( $items, $plan_id, false ),
+		'items' => $shown,
 		'token' => $ready ? jlife_challenges_devotional_preview_store( get_current_user_id(), $items ) : '',
 	);
 }

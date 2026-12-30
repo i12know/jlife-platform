@@ -508,7 +508,9 @@ return array(
 		'Confirmed by %1$s on %2$s.' => '%1$s đã xác nhận lúc %2$s.',
 		'Not confirmed.' => 'Chưa xác nhận.',
 		'I confirm that this address is correct, that the contributor agreed to receive questions about this devotional, and that this ministry approves them for that.' => 'Tôi xác nhận địa chỉ này đúng, người cộng tác đã đồng ý nhận câu hỏi về bài suy niệm này, và mục vụ này chấp thuận cho họ nhận.',
-		'Nothing is sent to this address today. To confirm a new or changed address: save, reload this page, tick the box and save again. Leave the address empty and save to remove it.' => 'Hiện chưa có gì được gửi đến địa chỉ này. Để xác nhận địa chỉ mới hoặc đã đổi: hãy lưu, tải lại trang, đánh dấu ô rồi lưu lần nữa. Để trống địa chỉ rồi lưu để xóa.',
+		'Nothing is sent to this address today. After saving a change, reload this page before changing or confirming it: to confirm, tick the box and save. Leave the address empty and save to remove it.' => 'Hiện chưa có gì được gửi đến địa chỉ này. Sau khi lưu một thay đổi, hãy tải lại trang trước khi đổi hoặc xác nhận địa chỉ: để xác nhận, hãy đánh dấu ô rồi lưu. Để trống địa chỉ rồi lưu để xóa.',
+		'The contributor email or its confirmation changed after this page was loaded, so nothing was changed. Check the address shown here and enter your change again.' => 'Email người cộng tác hoặc việc xác nhận đã thay đổi sau khi trang này được tải, nên không có gì thay đổi. Hãy kiểm tra địa chỉ đang hiển thị ở đây rồi nhập lại thay đổi của bạn.',
+		'The saved contributor email or its confirmation changed after the preview, so it was left as it is. Preview the file again.' => 'Email người cộng tác đã lưu hoặc việc xác nhận đã thay đổi sau khi xem trước, nên được để nguyên. Hãy xem trước tệp lần nữa.',
 		// Devotionals (#211): DRAFT for translator review.
 		'Devotionals' => 'Bài suy niệm',
 		'Devotional' => 'Suy niệm',

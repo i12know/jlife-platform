@@ -54,6 +54,62 @@ function jlife_challenges_devotional_contributor( $post_id ) {
 }
 
 /**
+ * An opaque hash of the saved contributor state: the address and the confirmation
+ * record. A preview and the edit box keep the one they showed, so that a later
+ * write can tell the address or its confirmation has changed since.
+ *
+ * @param int $post_id Devotional post, or 0 for none yet.
+ * @return string
+ */
+function jlife_challenges_devotional_contributor_state( $post_id ) {
+	$saved = array( '', '' );
+	if ( (int) $post_id > 0 ) {
+		$saved = array(
+			get_post_meta( (int) $post_id, '_jlife_dev_contributor_email', true ),
+			get_post_meta( (int) $post_id, '_jlife_dev_contributor_confirmed', true ),
+		);
+	}
+	return hash( 'sha256', (string) wp_json_encode( $saved ) );
+}
+
+/**
+ * The saved state as the database has it now, not as this request remembers it.
+ *
+ * @param int $post_id Devotional post.
+ * @return array{email:string,state:string}
+ */
+function jlife_challenges_devotional_contributor_now( $post_id ) {
+	wp_cache_delete( (int) $post_id, 'post_meta' );
+	return array(
+		'email' => jlife_challenges_devotional_contributor( $post_id )['email'],
+		'state' => jlife_challenges_devotional_contributor_state( $post_id ),
+	);
+}
+
+/**
+ * Write the address an imported item gives, unless the saved state is no longer
+ * the one its preview showed. Checked just before the write; not a lock. An item
+ * with no stored state only ever saves a first address.
+ *
+ * @param int   $actor   Administrator.
+ * @param int   $post_id Devotional post.
+ * @param array $item    Item whose preview said `new` or `replace`.
+ * @return bool False when the saved one was kept because it had changed.
+ */
+function jlife_challenges_devotional_import_contributor( $actor, $post_id, $item ) {
+	$now = jlife_challenges_devotional_contributor_now( $post_id );
+	if ( $now['email'] === $item['contributor_email'] ) {
+		return true;
+	}
+	$shown = $item['contributor_state'] ?? null;
+	if ( is_string( $shown ) ? ! hash_equals( $now['state'], $shown ) : '' !== $now['email'] ) {
+		return false;
+	}
+	jlife_challenges_devotional_set_contributor( $actor, $post_id, $item['contributor_email'] );
+	return true;
+}
+
+/**
  * Store, replace or (with '') remove a devotional's contributor address. A change
  * always drops the confirmation; the same address changes nothing. Only the meta
  * is written, never the post.
@@ -118,7 +174,7 @@ function jlife_challenges_devotional_confirm_contributor( $actor, $post_id ) {
  *
  * @param array $item    Readable item.
  * @param int   $post_id Existing devotional, or 0.
- * @return array{change:string,confirmed:bool} `confirmed` is about the stored address.
+ * @return array{change:string,confirmed:bool,state:string} `confirmed` is about the stored address; `state` is what was looked at.
  */
 function jlife_challenges_devotional_contributor_change( $item, $post_id ) {
 	$file = (string) ( $item['contributor_email'] ?? '' );
@@ -136,6 +192,7 @@ function jlife_challenges_devotional_contributor_change( $item, $post_id ) {
 	return array(
 		'change'    => $change,
 		'confirmed' => $now['confirmed'],
+		'state'     => jlife_challenges_devotional_contributor_state( $post_id ),
 	);
 }
 
@@ -155,6 +212,9 @@ function jlife_challenges_devotional_contributor_notes( array $item, $column ) {
 	$confirmed = ! empty( $item['contributor']['confirmed'] );
 	$writes    = in_array( $change, array( 'new', 'replace' ), true );
 	if ( 'result' === $column ) {
+		if ( 'stale' === $change ) {
+			return array( __( 'The saved contributor email or its confirmation changed after the preview, so it was left as it is. Preview the file again.', 'jlife-challenges' ) );
+		}
 		if ( ! $writes ) {
 			return array();
 		}
@@ -304,10 +364,16 @@ function jlife_challenges_devotional_contributor_meta_box( $post ) {
 
 	echo '<p><label for="jl-contributor-email">' . esc_html__( 'Contributor email (optional, private)', 'jlife-challenges' ) . '</label><br>'
 		. '<input type="email" class="widefat" id="jl-contributor-email" name="jl_contributor_email" autocomplete="off" value="' . esc_attr( $now['email'] ) . '">'
-		. '<input type="hidden" name="jl_contributor_email_shown" value="' . esc_attr( $now['email'] ) . '"></p>';
-	if ( get_transient( $bad ) ) {
+		. '<input type="hidden" name="jl_contributor_email_shown" value="' . esc_attr( $now['email'] ) . '">'
+		. '<input type="hidden" name="jl_contributor_state_shown" value="' . esc_attr( jlife_challenges_devotional_contributor_state( $id ) ) . '"></p>';
+	$problem = get_transient( $bad );
+	if ( $problem ) {
 		delete_transient( $bad );
-		echo '<p role="alert"><strong>' . esc_html__( 'The last address entered was not valid, so nothing was changed.', 'jlife-challenges' ) . '</strong></p>';
+		echo '<p role="alert"><strong>' . esc_html(
+			'stale' === $problem
+				? __( 'The contributor email or its confirmation changed after this page was loaded, so nothing was changed. Check the address shown here and enter your change again.', 'jlife-challenges' )
+				: __( 'The last address entered was not valid, so nothing was changed.', 'jlife-challenges' )
+		) . '</strong></p>';
 	}
 	if ( $now['confirmed'] ) {
 		/* translators: 1: user name, 2: date and time. */
@@ -317,13 +383,15 @@ function jlife_challenges_devotional_contributor_meta_box( $post ) {
 			. '<p><label><input type="checkbox" name="jl_contributor_confirm" value="1"> '
 			. esc_html__( 'I confirm that this address is correct, that the contributor agreed to receive questions about this devotional, and that this ministry approves them for that.', 'jlife-challenges' ) . '</label></p>';
 	}
-	echo '<p class="description">' . esc_html__( 'Nothing is sent to this address today. To confirm a new or changed address: save, reload this page, tick the box and save again. Leave the address empty and save to remove it.', 'jlife-challenges' ) . '</p>';
+	echo '<p class="description">' . esc_html__( 'Nothing is sent to this address today. After saving a change, reload this page before changing or confirming it: to confirm, tick the box and save. Leave the address empty and save to remove it.', 'jlife-challenges' ) . '</p>';
 }
 
 /**
  * Save the box. The address changes only when it differs from the one the box
+ * showed, and only if the saved address and confirmation are still what the box
  * showed; it is confirmed only when the box is ticked and the posted, shown and
  * stored addresses are the same, so a lingering tick never confirms a new one.
+ * A refused change or tick is reported when the box is next loaded.
  *
  * @param int     $post_id Post ID.
  * @param WP_Post $post    The post.
@@ -340,16 +408,31 @@ function jlife_challenges_devotional_save_contributor_box( $post_id, $post ) {
 	// Not sanitized first: stripping "<a@b>" to nothing would read as a removal. Only a valid address or '' is ever stored.
 	$posted = trim( (string) wp_unslash( $_POST['jl_contributor_email'] ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
 	$shown  = trim( (string) wp_unslash( $_POST['jl_contributor_email_shown'] ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+	$state  = isset( $_POST['jl_contributor_state_shown'] ) ? sanitize_text_field( wp_unslash( $_POST['jl_contributor_state_shown'] ) ) : '';
 	$actor  = get_current_user_id();
+	$now    = jlife_challenges_devotional_contributor_now( $post_id );
+	$notice = 'jlife_dev_contrib_bad_' . $actor . '_' . (int) $post_id;
 	if ( $posted !== $shown ) {
-		if ( '' !== $posted && ! jlife_challenges_devotional_is_address( $posted ) ) {
-			set_transient( 'jlife_dev_contrib_bad_' . $actor . '_' . (int) $post_id, 1, 5 * MINUTE_IN_SECONDS );
+		// Already saved: the block editor posts the old values again after a save.
+		if ( $posted === $now['email'] ) {
 			return;
 		}
-		jlife_challenges_devotional_set_contributor( $actor, $post_id, $posted );
+		if ( '' !== $posted && ! jlife_challenges_devotional_is_address( $posted ) ) {
+			set_transient( $notice, 'invalid', 5 * MINUTE_IN_SECONDS );
+		} elseif ( ! hash_equals( $now['state'], $state ) ) {
+			set_transient( $notice, 'stale', 5 * MINUTE_IN_SECONDS );
+		} else {
+			jlife_challenges_devotional_set_contributor( $actor, $post_id, $posted );
+		}
 		return;
 	}
-	if ( ! empty( $_POST['jl_contributor_confirm'] ) && jlife_challenges_devotional_contributor( $post_id )['email'] === $posted ) {
+	if ( empty( $_POST['jl_contributor_confirm'] ) ) {
+		return;
+	}
+	// The state itself may differ after this person's own confirmation, so only its form is checked here.
+	if ( $posted === $now['email'] && preg_match( '/^[a-f0-9]{64}$/', $state ) ) {
 		jlife_challenges_devotional_confirm_contributor( $actor, $post_id );
+	} else {
+		set_transient( $notice, 'stale', 5 * MINUTE_IN_SECONDS );
 	}
 }

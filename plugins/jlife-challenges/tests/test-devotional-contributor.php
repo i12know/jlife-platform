@@ -124,14 +124,61 @@ class Test_Devotional_Contributor extends Jlife_Challenges_TestCase {
 	}
 
 	/**
-	 * Import doc.
+	 * Preview a file through the real handler.
 	 *
 	 * @param string $markdown Markdown.
-	 * @param string $name Name.
-	 * @param bool   $overwrite Overwrite.
+	 * @param string $name File name.
+	 * @return array { token: string, html: string }
+	 */
+	private function preview( $markdown, $name = 'D001-EN_A.md' ) {
+		$path = wp_tempnam( 'jl-dev' );
+		file_put_contents( $path, $markdown ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+		$this->temp[] = $path;
+		$this->reset_request();
+		$_FILES['jl_files']   = array(
+			'name'     => array( $name ),
+			'tmp_name' => array( $path ),
+			'size'     => array( strlen( $markdown ) ),
+			'error'    => array( UPLOAD_ERR_OK ),
+		);
+		$_REQUEST['_wpnonce'] = wp_create_nonce( 'jlife_dev_preview' );
+		$report               = jlife_challenges_devotionals_handle_preview( self::PLAN );
+		$this->reset_request();
+		return array(
+			'token' => $report['token'],
+			'html'  => jlife_challenges_devotionals_preview_html( $report ),
+		);
+	}
+
+	/**
+	 * Press Import for a preview's token.
+	 *
+	 * @param string $token Token.
+	 * @param bool   $overwrite Overwrite edits.
+	 * @return array[] Result items.
+	 */
+	private function press_import( $token, $overwrite = false ) {
+		$_POST['jl_token'] = $token;
+		if ( $overwrite ) {
+			$_POST['jl_overwrite'] = '1';
+		}
+		$_REQUEST['_wpnonce'] = wp_create_nonce( 'jlife_dev_import' );
+		$report               = jlife_challenges_devotionals_handle_import( self::PLAN );
+		$this->reset_request();
+		$this->assertSame( 'import', $report['mode'] );
+		return $report['items'];
+	}
+
+	/**
+	 * Preview then import.
+	 *
+	 * @param string $markdown Markdown.
+	 * @param string $name File name.
+	 * @param bool   $overwrite Overwrite edits.
+	 * @return array[] Result items.
 	 */
 	private function import_doc( $markdown, $name = 'D001-EN_A.md', $overwrite = false ) {
-		return jlife_challenges_devotional_import( $this->u['organizer'], $this->read( $name, $markdown ), self::PLAN, $overwrite );
+		return $this->press_import( $this->preview( $markdown, $name )['token'], $overwrite );
 	}
 
 	/**
@@ -545,6 +592,158 @@ class Test_Devotional_Contributor extends Jlife_Challenges_TestCase {
 		$this->assertFalse( $this->contributor( $id )['confirmed'] );
 	}
 
+	// -- A preview that is out of date ----------------------------------------
+
+	/**
+	 * The result for a stale item: a note, no address, the content as usual.
+	 *
+	 * @param array[] $out Result items.
+	 */
+	private function assert_stale_result( array $out ) {
+		$table = jlife_challenges_devotionals_items_table( $out, 'result' );
+		$this->assertStringContainsString( 'changed after the preview', $table );
+		$this->assertStringNotContainsString( 'zz-marker', $table );
+		$this->assertStringNotContainsString( 'Contributor email saved', $table );
+		$this->assertStringNotContainsString( 'Contributor email replaced', $table );
+	}
+
+	/**
+	 * Another administrator sets and confirms an address after the preview.
+	 */
+	public function test_import_keeps_an_address_set_after_the_preview() {
+		$id      = $this->fresh_post();
+		$preview = $this->preview( $this->doc( 'Contributor-Email: ' . self::MARK, 'New words.' ) );
+		$this->other_admin( $id, self::OTHER, true );
+		$out = $this->press_import( $preview['token'] );
+		$this->assert_saved( $id, self::OTHER, true, array( 'set', 'confirmed' ) );
+		$this->assertSame( 'updated', $out[0]['result'] );
+		$this->assertStringContainsString( 'New words.', get_post( $id )->post_content );
+		$this->assertSame( 'draft', get_post_status( $id ) );
+		$this->assert_stale_result( $out );
+
+		$next = $this->preview( $this->doc( 'Contributor-Email: ' . self::MARK, 'New words.' ) );
+		$this->assertStringContainsString( 'which was confirmed', $next['html'] );
+		$this->press_import( $next['token'] );
+		$this->assert_saved( $id, self::MARK, false, array( 'set', 'confirmed', 'replaced' ) );
+	}
+
+	/**
+	 * The shown address is confirmed after the preview.
+	 */
+	public function test_import_keeps_a_confirmation_made_after_the_preview() {
+		$id = $this->fresh_post();
+		$this->other_admin( $id, self::MARK );
+		$preview = $this->preview( $this->doc( 'Contributor-Email: ' . self::OTHER ) );
+		$this->other_admin( $id, self::MARK, true );
+		$out = $this->press_import( $preview['token'] );
+		$this->assert_saved( $id, self::MARK, true, array( 'set', 'confirmed' ) );
+		$this->assertSame( 'unchanged', $out[0]['result'] );
+		$this->assert_stale_result( $out );
+	}
+
+	/**
+	 * Removed after the preview: not put back or replaced.
+	 */
+	public function test_import_respects_a_removal_after_the_preview() {
+		$id = $this->fresh_post();
+		$this->other_admin( $id, self::MARK );
+		foreach ( array( self::MARK, self::OTHER ) as $file ) {
+			$this->other_admin( $id, self::MARK );
+			$preview = $this->preview( $this->doc( 'Contributor-Email: ' . $file ) );
+			$this->other_admin( $id, '' );
+			$out = $this->press_import( $preview['token'] );
+			$this->assertSame( '', $this->contributor( $id )['email'], $file );
+			$this->assert_stale_result( $out );
+		}
+		$this->assert_saved( $id, '', false, array( 'set', 'removed', 'set', 'removed' ) );
+	}
+
+	/**
+	 * Added after the preview to a devotional that had none.
+	 */
+	public function test_import_keeps_an_address_added_after_the_preview() {
+		$id      = $this->fresh_post();
+		$preview = $this->preview( $this->doc( 'Contributor-Email: ' . self::MARK ) );
+		$this->other_admin( $id, self::OTHER );
+		$out = $this->press_import( $preview['token'] );
+		$this->assert_saved( $id, self::OTHER, false, array( 'set' ) );
+		$this->assert_stale_result( $out );
+	}
+
+	/**
+	 * The devotional itself was created after the preview.
+	 */
+	public function test_import_keeps_the_address_of_a_post_created_after_the_preview() {
+		$preview = $this->preview( $this->doc( 'Contributor-Email: ' . self::MARK ) );
+		$id      = $this->fresh_post();
+		$this->other_admin( $id, self::OTHER, true );
+		$out = $this->press_import( $preview['token'] );
+		$this->assert_saved( $id, self::OTHER, true, array( 'set', 'confirmed' ) );
+		$this->assert_stale_result( $out );
+	}
+
+	/**
+	 * In the Trash at preview, so no contributor note; restored before Import.
+	 */
+	public function test_import_keeps_the_address_of_a_post_restored_after_the_preview() {
+		$id = $this->fresh_post();
+		$this->other_admin( $id, self::OTHER, true );
+		wp_trash_post( $id );
+		$preview = $this->preview( $this->doc( 'Contributor-Email: ' . self::MARK ) . "\nMore.\n" );
+		// A trashed item alone has nothing to import, but the token exists.
+		wp_untrash_post( $id );
+		$out = $this->press_import( $preview['token'] );
+		$this->assert_saved( $id, self::OTHER, true, array( 'set', 'confirmed' ) );
+		$this->assert_stale_result( $out );
+	}
+
+	/**
+	 * Overwrite ticked does not override a stale contributor state.
+	 */
+	public function test_overwrite_does_not_replace_a_newer_address() {
+		$id = $this->fresh_post();
+		wp_update_post(
+			array(
+				'ID'           => $id,
+				'post_content' => '<p>My edit</p>',
+			)
+		);
+		$preview = $this->preview( $this->doc( 'Contributor-Email: ' . self::MARK, 'New words.' ) );
+		$this->other_admin( $id, self::OTHER, true );
+		$out = $this->press_import( $preview['token'], true );
+		$this->assert_saved( $id, self::OTHER, true, array( 'set', 'confirmed' ) );
+		$this->assertStringContainsString( 'New words.', get_post( $id )->post_content );
+		$this->assert_stale_result( $out );
+	}
+
+	/**
+	 * The saved address already being the file's is quiet.
+	 */
+	public function test_the_same_address_saved_meanwhile_is_quiet() {
+		$id      = $this->fresh_post();
+		$preview = $this->preview( $this->doc( 'Contributor-Email: ' . self::MARK, 'New words.' ) );
+		$this->other_admin( $id, self::MARK, true );
+		$out = $this->press_import( $preview['token'] );
+		$this->assert_saved( $id, self::MARK, true, array( 'set', 'confirmed' ) );
+		$this->assertStringNotContainsString( 'contributor email', strtolower( jlife_challenges_devotionals_items_table( $out, 'result' ) ) );
+	}
+
+	/**
+	 * A preview stored without the state never replaces a saved address, and may
+	 * still save a first one.
+	 */
+	public function test_an_item_without_a_stored_state_fails_closed() {
+		$id = $this->fresh_post();
+		$this->other_admin( $id, self::OTHER, true );
+		$old = jlife_challenges_devotional_preview_store( $this->u['organizer'], $this->read( 'D001-EN_A.md', $this->doc( 'Contributor-Email: ' . self::MARK ) ) );
+		$out = $this->press_import( $old );
+		$this->assert_saved( $id, self::OTHER, true, array( 'set', 'confirmed' ) );
+		$this->assert_stale_result( $out );
+		$first = jlife_challenges_devotional_preview_store( $this->u['organizer'], $this->read( 'D001-VI_A.md', $this->doc( 'Contributor-Email: ' . self::MARK ) ) );
+		$this->press_import( $first );
+		$this->assert_saved( $this->post_for( 'd001', 'vi' )->ID, self::MARK, false, array( 'set' ) );
+	}
+
 	// -- The edit box --------------------------------------------------------
 
 	/**
@@ -559,20 +758,39 @@ class Test_Devotional_Contributor extends Jlife_Challenges_TestCase {
 	}
 
 	/**
-	 * Save box.
+	 * What a freshly loaded edit screen holds.
 	 *
-	 * @param int    $id Id.
-	 * @param string $email Email.
-	 * @param string $shown Shown.
-	 * @param bool   $confirm Confirm.
-	 * @param bool   $nonce Nonce.
+	 * @param int $id Devotional.
+	 * @return array { shown: string, state: string }
 	 */
-	private function save_box( $id, $email, $shown, $confirm = false, $nonce = true ) {
+	private function load( $id ) {
+		$html = $this->box( $id );
+		preg_match( '/name="jl_contributor_email_shown" value="([^"]*)"/', $html, $shown );
+		preg_match( '/name="jl_contributor_state_shown" value="([^"]*)"/', $html, $state );
+		return array(
+			'shown' => html_entity_decode( $shown[1] ?? '' ),
+			'state' => $state[1] ?? '',
+		);
+	}
+
+	/**
+	 * Save from a page loaded earlier.
+	 *
+	 * @param int    $id Devotional.
+	 * @param array  $page From load().
+	 * @param string $email What the field holds.
+	 * @param bool   $confirm The box is ticked.
+	 * @param bool   $nonce A valid nonce.
+	 */
+	private function submit( $id, array $page, $email, $confirm = false, $nonce = true ) {
 		$_POST = array(
 			'_jlife_devotional_contributor' => $nonce ? wp_create_nonce( 'jlife_devotional_contributor_' . $id ) : 'bad',
 			'jl_contributor_email'          => $email,
-			'jl_contributor_email_shown'    => $shown,
+			'jl_contributor_email_shown'    => $page['shown'],
 		);
+		if ( null !== $page['state'] ) {
+			$_POST['jl_contributor_state_shown'] = $page['state'];
+		}
 		if ( $confirm ) {
 			$_POST['jl_contributor_confirm'] = '1';
 		}
@@ -605,69 +823,195 @@ class Test_Devotional_Contributor extends Jlife_Challenges_TestCase {
 	 * Change clear confirm.
 	 */
 	public function test_change_clear_confirm() {
-		$id = $this->fresh_post();
-		$this->save_box( $id, self::MARK, '', true );
-		$this->assertSame( self::MARK, $this->contributor( $id )['email'] );
-		$this->assertFalse( $this->contributor( $id )['confirmed'], 'a new address cannot be confirmed in the same save' );
-		$this->save_box( $id, self::MARK, '', true );
-		$this->assertFalse( $this->contributor( $id )['confirmed'], 'a lingering tick after a save without reload' );
-		$html = $this->box( $id );
-		$this->assertStringContainsString( self::MARK, $html );
-		$this->assertStringContainsString( 'name="jl_contributor_confirm" value="1">', $html, 'unticked' );
-		$this->save_box( $id, self::MARK, self::MARK, true );
-		$this->assertTrue( $this->contributor( $id )['confirmed'] );
+		$id   = $this->fresh_post();
+		$page = $this->load( $id );
+		$this->submit( $id, $page, self::MARK, true );
+		$this->assert_saved( $id, self::MARK, false, array( 'set' ) );
+		$this->submit( $id, $page, self::MARK, true );
+		$this->assert_saved( $id, self::MARK, false, array( 'set' ) );
+		$this->assertStringNotContainsString( 'role="alert"', $this->box( $id ), 'a repeated post of your own save is quiet' );
+		$this->assertStringContainsString( 'name="jl_contributor_confirm" value="1">', $this->box( $id ), 'unticked' );
+		$page = $this->load( $id );
+		$this->submit( $id, $page, self::MARK, true );
+		$this->assert_saved( $id, self::MARK, true, array( 'set', 'confirmed' ) );
 		$this->assertSame( (int) $this->u['organizer'], $this->contributor( $id )['confirmed_by'] );
 		$this->assertStringContainsString( 'Confirmed by ', $this->box( $id ) );
-		$this->save_box( $id, self::MARK, self::MARK, true );
-		$this->assertCount( 2, $this->audit_rows( 'devotional_contributor' ), 'repeating saves adds nothing' );
-		$this->save_box( $id, self::OTHER, self::MARK, true );
-		$this->assertSame( self::OTHER, $this->contributor( $id )['email'] );
-		$this->assertFalse( $this->contributor( $id )['confirmed'] );
-		$this->save_box( $id, 'not an address', self::OTHER );
-		$this->assertSame( self::OTHER, $this->contributor( $id )['email'] );
+		$this->submit( $id, $page, self::MARK, true );
+		$this->assert_saved( $id, self::MARK, true, array( 'set', 'confirmed' ) );
+		$this->assertStringNotContainsString( 'role="alert"', $this->box( $id ) );
+		$this->submit( $id, $this->load( $id ), self::OTHER, true );
+		$this->assert_saved( $id, self::OTHER, false, array( 'set', 'confirmed', 'replaced' ) );
+		$this->submit( $id, $this->load( $id ), 'not an address' );
+		$this->assert_saved( $id, self::OTHER, false, array( 'set', 'confirmed', 'replaced' ) );
 		$this->assertStringContainsString( 'was not valid', $this->box( $id ) );
 		$this->assertStringNotContainsString( 'was not valid', $this->box( $id ), 'shown once' );
-		$this->save_box( $id, '<' . self::MARK . '>', self::OTHER );
-		$this->assertSame( self::OTHER, $this->contributor( $id )['email'], 'markup is invalid, never a removal' );
-		$this->save_box( $id, '  ', self::OTHER );
-		$this->assertSame( '', $this->contributor( $id )['email'] );
+		$this->submit( $id, $this->load( $id ), '<' . self::MARK . '>' );
+		$this->assert_saved( $id, self::OTHER, false, array( 'set', 'confirmed', 'replaced' ) );
+		$page = $this->load( $id );
+		$this->submit( $id, $page, '  ' );
+		$this->assert_saved( $id, '', false, array( 'set', 'confirmed', 'replaced', 'removed' ) );
 		$this->assertSame( '', get_post_meta( $id, '_jlife_dev_contributor_confirmed', true ) );
-		$changes = array();
+		delete_transient( 'jlife_dev_contrib_bad_' . $this->u['organizer'] . '_' . $id );
+		$this->submit( $id, $page, '' );
+		$this->assertStringNotContainsString( 'role="alert"', $this->box( $id ), 'a repeated removal is quiet' );
 		foreach ( $this->audit_rows( 'devotional_contributor' ) as $row ) {
-			$changes[] = json_decode( $row['detail'], true )['change'];
 			$this->assertStringNotContainsString( '@', $row['detail'] );
 		}
-		$this->assertSame( array( 'set', 'confirmed', 'replaced', 'removed' ), $changes );
 	}
 
 	/**
-	 * A stale rendered address after an import changes nothing.
+	 * Address, confirmation and audit changes of a devotional.
+	 *
+	 * @param int      $id Devotional.
+	 * @param string   $email Address.
+	 * @param bool     $confirmed Confirmed.
+	 * @param string[] $changes Audit changes in order.
 	 */
-	public function test_a_stale_rendered_address_after_an_import_changes_nothing() {
+	private function assert_saved( $id, $email, $confirmed, $changes ) {
+		$this->assertSame( $email, $this->contributor( $id )['email'] );
+		$this->assertSame( $confirmed, $this->contributor( $id )['confirmed'] );
+		$found = array();
+		foreach ( $this->audit_rows( 'devotional_contributor' ) as $row ) {
+			if ( (int) $row['object_id'] === $id ) {
+				$found[] = json_decode( $row['detail'], true )['change'];
+			}
+		}
+		$this->assertSame( $changes, $found );
+	}
+
+	/**
+	 * The box shows the out-of-date notice once.
+	 *
+	 * @param int $id Devotional.
+	 */
+	private function assert_stale_notice( $id ) {
+		$this->assertStringContainsString( 'changed after this page was loaded', $this->box( $id ) );
+		$this->assertStringNotContainsString( 'changed after this page was loaded', $this->box( $id ), 'shown once' );
+	}
+
+	/**
+	 * Another administrator sets an address, and may confirm it.
+	 *
+	 * @param int    $id Devotional.
+	 * @param string $email Address.
+	 * @param bool   $confirm Confirm it too.
+	 */
+	private function other_admin( $id, $email, $confirm = false ) {
+		$other = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		if ( is_multisite() ) {
+			grant_super_admin( $other );
+		}
+		jlife_challenges_devotional_set_contributor( $other, $id, $email );
+		if ( $confirm ) {
+			jlife_challenges_devotional_confirm_contributor( $other, $id );
+		}
+	}
+
+	/**
+	 * A change typed on an old page does not overwrite a newer address.
+	 */
+	public function test_a_stale_change_is_refused() {
+		$id   = $this->fresh_post();
+		$page = $this->load( $id );
+		$this->other_admin( $id, self::OTHER, true );
+		$this->submit( $id, $page, self::MARK );
+		$this->assert_saved( $id, self::OTHER, true, array( 'set', 'confirmed' ) );
+		$this->assert_stale_notice( $id );
+		$this->submit( $id, $this->load( $id ), self::MARK );
+		$this->assert_saved( $id, self::MARK, false, array( 'set', 'confirmed', 'replaced' ) );
+	}
+
+	/**
+	 * A removal typed on an old page does not remove a newer address.
+	 */
+	public function test_a_stale_removal_is_refused() {
 		$id = $this->fresh_post();
-		jlife_challenges_devotional_set_contributor( $this->u['organizer'], $id, self::MARK );
-		$this->import_doc( $this->doc( 'Contributor-Email: ' . self::OTHER ) );
-		$this->save_box( $id, self::MARK, self::MARK, true );
-		$this->assertSame( self::OTHER, $this->contributor( $id )['email'] );
-		$this->assertFalse( $this->contributor( $id )['confirmed'] );
+		$this->other_admin( $id, self::MARK );
+		$page = $this->load( $id );
+		$this->other_admin( $id, self::OTHER, true );
+		$this->submit( $id, $page, '' );
+		$this->assert_saved( $id, self::OTHER, true, array( 'set', 'replaced', 'confirmed' ) );
+		$this->assert_stale_notice( $id );
+	}
+
+	/**
+	 * The same address confirmed since the page loaded counts as changed.
+	 */
+	public function test_a_confirmation_since_the_page_loaded_is_kept() {
+		$id = $this->fresh_post();
+		$this->other_admin( $id, self::MARK );
+		$page = $this->load( $id );
+		$this->other_admin( $id, self::MARK, true );
+		$this->submit( $id, $page, self::OTHER );
+		$this->assert_saved( $id, self::MARK, true, array( 'set', 'confirmed' ) );
+		$this->assert_stale_notice( $id );
+		$this->submit( $id, $page, '' );
+		$this->assert_saved( $id, self::MARK, true, array( 'set', 'confirmed' ) );
+		$this->assert_stale_notice( $id );
+	}
+
+	/**
+	 * A tick for an address that is no longer saved confirms nothing and says so.
+	 */
+	public function test_a_stale_confirm_tick_says_so() {
+		$id = $this->fresh_post();
+		$this->other_admin( $id, self::MARK );
+		$page = $this->load( $id );
+		$this->other_admin( $id, self::OTHER );
+		$this->submit( $id, $page, self::MARK, true );
+		$this->assert_saved( $id, self::OTHER, false, array( 'set', 'replaced' ) );
+		$this->assert_stale_notice( $id );
+	}
+
+	/**
+	 * An untouched box says and does nothing on an unrelated save.
+	 */
+	public function test_an_untouched_box_is_quiet() {
+		$id = $this->fresh_post();
+		$this->other_admin( $id, self::MARK );
+		$page = $this->load( $id );
+		$this->other_admin( $id, self::OTHER, true );
+		$this->submit( $id, $page, self::MARK );
+		$this->assert_saved( $id, self::OTHER, true, array( 'set', 'replaced', 'confirmed' ) );
+		$this->assertStringNotContainsString( 'role="alert"', $this->box( $id ) );
+	}
+
+	/**
+	 * A missing or malformed state field counts as out of date.
+	 */
+	public function test_a_missing_or_malformed_state_counts_as_stale() {
+		$id = $this->fresh_post();
+		$this->other_admin( $id, self::MARK );
+		foreach ( array( null, '', 'zz', str_repeat( '0', 64 ) ) as $state ) {
+			$page = array_merge( $this->load( $id ), array( 'state' => $state ) );
+			$this->submit( $id, $page, self::OTHER );
+			$this->assert_saved( $id, self::MARK, false, array( 'set' ) );
+			$this->assert_stale_notice( $id );
+		}
+		foreach ( array( null, 'zz' ) as $state ) {
+			$this->submit( $id, array_merge( $this->load( $id ), array( 'state' => $state ) ), self::MARK, true );
+			$this->assert_saved( $id, self::MARK, false, array( 'set' ) );
+			$this->assert_stale_notice( $id );
+		}
 	}
 
 	/**
 	 * The box needs a nonce permission and not an autosave.
 	 */
 	public function test_the_box_needs_a_nonce_permission_and_not_an_autosave() {
-		$id = $this->fresh_post();
-		$this->save_box( $id, self::MARK, '', false, false );
+		$id   = $this->fresh_post();
+		$page = $this->load( $id );
+		$this->submit( $id, $page, self::MARK, false, false );
 		$this->assertSame( '', $this->contributor( $id )['email'], 'bad nonce' );
 		wp_set_current_user( $this->u['a'] );
-		$this->save_box( $id, self::MARK, '' );
+		$this->submit( $id, $page, self::MARK );
 		$this->assertSame( '', $this->contributor( $id )['email'], 'participant' );
 		wp_set_current_user( $this->u['organizer'] );
 		$revision = wp_save_post_revision( $id );
 		if ( ! $revision ) {
 			$revision = _wp_put_post_revision( get_post( $id ) );
 		}
-		$this->save_box( (int) $revision, self::MARK, '' );
+		$this->submit( (int) $revision, $page, self::MARK );
 		$this->assertSame( '', $this->contributor( $id )['email'], 'revision' );
 		if ( ! defined( 'DOING_AUTOSAVE' ) ) {
 			// A constant cannot be unset, so the autosave guard is read from the source.

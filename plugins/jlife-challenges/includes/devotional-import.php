@@ -657,7 +657,9 @@ function jlife_challenges_devotional_import( $actor, array $items, $plan_id, $ov
 			$items[ $i ]['contributor'] = $item['contributor'];
 			if ( in_array( $item['contributor']['change'], array( 'new', 'replace' ), true ) ) {
 				$post_id = 'unchanged' === $result ? (int) $item['post_id'] : (int) $items[ $i ]['written_id'];
-				jlife_challenges_devotional_set_contributor( $actor, $post_id, $item['contributor_email'] );
+				if ( ! jlife_challenges_devotional_import_contributor( $actor, $post_id, $item ) ) {
+					$items[ $i ]['contributor']['change'] = 'stale';
+				}
 			}
 		}
 		$items[ $i ]['result'] = $result;
