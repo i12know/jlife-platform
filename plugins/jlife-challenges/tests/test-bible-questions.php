@@ -3,7 +3,9 @@
  * Ask the Pastors (#249, docs/challenges-engine-design.md §4k): a participant's
  * private Bible question, the wp-admin queue only site administrators read, the
  * de-identified export, and the guarantee that a question never becomes a
- * share, a point, a log line or an email. Written before the feature.
+ * share, a point or a log line. The one email that carries it is the notice to
+ * the Pastor on Record, with the question and its reading day (#460, amended by
+ * the owner Dec 30, 2026). Written before the feature.
  *
  * @package jlife-challenges
  */
@@ -40,6 +42,17 @@ class Test_Bible_Questions extends Jlife_Challenges_TestCase {
 	 * @var array[]
 	 */
 	private $mails = array();
+
+	/**
+	 * The notice names reading-day pages, which the Studies plugin makes; it sits
+	 * beside this one in production but is not loaded by this suite.
+	 */
+	public static function wpSetUpBeforeClass() {
+		parent::wpSetUpBeforeClass();
+		if ( ! function_exists( 'jlife_studies_get_reading_day' ) ) {
+			require_once dirname( __DIR__, 2 ) . '/jlife-studies/jlife-studies.php';
+		}
+	}
 
 	/**
 	 * More people: a starter, an editor, an author and a minor. The feature is on.
@@ -548,7 +561,7 @@ class Test_Bible_Questions extends Jlife_Challenges_TestCase {
 			)
 		);
 		$this->assertSame( $before, $this->other_tables() );
-		$this->assertSame( array(), $this->mails );
+		$this->assertCount( 1, $this->mails, 'only the new-question notice' );
 	}
 
 	/**
@@ -615,9 +628,10 @@ class Test_Bible_Questions extends Jlife_Challenges_TestCase {
 	}
 
 	/**
-	 * Nothing about a question reaches the log, the audit detail or an email.
+	 * Nothing about a question reaches the log or the audit detail, and only the
+	 * one notice to the Pastor on Record holds it.
 	 */
-	public function test_no_question_text_in_logs_audit_or_mail() {
+	public function test_no_question_text_in_logs_audit_or_other_mail() {
 		$id = $this->ask( 'a' );
 		$this->apply(
 			'status',
@@ -631,9 +645,9 @@ class Test_Bible_Questions extends Jlife_Challenges_TestCase {
 		$audit = (string) wp_json_encode( $wpdb->get_results( 'SELECT * FROM ' . jlife_challenges_table( 'audit_log' ), ARRAY_A ) );
 		$this->assertStringNotContainsString( 'SECRETMARK', $audit );
 		$this->assertStringNotContainsString( 'John 1:14', $audit );
-		$this->assertSame( array(), $this->mails, 'no email on submit or on any admin action' );
-		$logfile = (string) ini_get( 'error_log' );
-		$this->assertStringNotContainsString( 'SECRETMARK', (string) file_get_contents( $logfile ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- the capture file.
+		$this->assertCount( 1, $this->mails, 'one notice on submit, none for any admin action' );
+		$this->assertSame( 'pastormark@example.test', $this->mails[0]['to'] );
+		$this->assertStringNotContainsString( 'SECRETMARK', $this->logged() );
 	}
 
 	/**
@@ -756,6 +770,14 @@ class Test_Bible_Questions extends Jlife_Challenges_TestCase {
 			'Bible Questions',
 			'Under 18',
 			'Pastor on Record',
+			'A new Bible question on %s.',
+			'Reading day: Day %d',
+			'Devotional: %s',
+			'Devotional page: %s',
+			'Scripture: %s',
+			'Question:',
+			'Bible Questions queue (an administrator sign-in is needed):',
+			'For pastoral oversight and triage; no individual reply is required. This is an automatic notice.',
 		) as $english ) {
 			$this->assertArrayHasKey( $english, $catalog['messages'], $english );
 		}
@@ -1426,6 +1448,514 @@ class Test_Bible_Questions extends Jlife_Challenges_TestCase {
 			$this->assertStringNotContainsString( 'savemark@', $text );
 			$this->assertStringNotContainsString( 'SAVEMINISTRY', $text );
 		}
+		$this->assertCount( 1, $this->mails );
+		$this->assertSame( 'savemark@example.test', $this->mails[0]['to'], 'the address is the recipient' );
+		$content = $this->mails[0]['subject'] . $this->mails[0]['message'] . wp_json_encode( $this->mails[0]['headers'] );
+		$this->assertStringNotContainsString( 'SAVEMARK', $content );
+		$this->assertStringNotContainsString( 'savemark@', $content );
+		$this->assertStringNotContainsString( 'SAVEMINISTRY', $content );
+	}
+
+	/**
+	 * The recorded outcome of a question's notice.
+	 *
+	 * @param int $id Question ID.
+	 * @return string '' when nothing is recorded.
+	 */
+	private function outcome( $id ) {
+		return (string) ( jlife_questions_notices( $this->u['organizer'], array( $id ) )[ $id ] ?? '' );
+	}
+
+	/**
+	 * What the log holds so far.
+	 *
+	 * @return string
+	 */
+	private function logged() {
+		return (string) file_get_contents( (string) ini_get( 'error_log' ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- the capture file.
+	}
+
+	/**
+	 * The queue link both languages carry.
+	 *
+	 * @return string
+	 */
+	private function queue() {
+		return admin_url( 'admin.php?page=jlife-questions&status=new' );
+	}
+
+	/**
+	 * The site name as the mail writes it.
+	 *
+	 * @return string
+	 */
+	private function site_name() {
+		return wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES );
+	}
+
+	/**
+	 * The English notice, exactly.
+	 *
+	 * @param string   $question Question.
+	 * @param string[] $details  Day, devotional, page and Scripture lines.
+	 * @return string
+	 */
+	private function english_body( $question, array $details = array() ) {
+		return 'A new Bible question on ' . $this->site_name() . ".\n\n"
+			. ( $details ? implode( "\n", $details ) . "\n\n" : '' )
+			. "Question:\n$question\n\n"
+			. "Bible Questions queue (an administrator sign-in is needed):\n" . $this->queue() . "\n\n"
+			. 'For pastoral oversight and triage; no individual reply is required. This is an automatic notice.';
+	}
+
+	/**
+	 * Real reading-day pages from the Studies plan fixture, with the permalinks
+	 * both the hosted and the portable installs use.
+	 *
+	 * @return string Day 1's address.
+	 */
+	private function reading_pages() {
+		$this->set_permalink_structure( '/%postname%/' );
+		jlife_studies_register_reading_day();
+		$raw = file_get_contents( dirname( __DIR__, 2 ) . '/jlife-studies/tests/fixtures/plan-primary.json' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- a test fixture.
+		$this->assertIsInt( jlife_studies_import_reading_plan( json_decode( (string) $raw, true ) ) );
+		$url = (string) get_permalink( jlife_studies_find_reading_day( 'rpl-life-and-teachings-of-jesus-2026', 'd001' ) );
+		$this->assertStringContainsString( '/reading/', $url );
+		$this->assertStringNotContainsString( '?', $url );
+		return $url;
+	}
+
+	/**
+	 * A devotional for Day 1 with a title of our own.
+	 *
+	 * @param string $title  Title.
+	 * @param string $lang   en or vi.
+	 * @param string $status Post status.
+	 */
+	private function titled_devotional( $title, $lang = 'en', $status = 'publish' ) {
+		$id = $this->make_devotional( $status, '<p>Body</p>', 'd001', $lang );
+		wp_update_post(
+			array(
+				'ID'         => $id,
+				'post_title' => wp_slash( $title ),
+			)
+		);
+	}
+
+	/**
+	 * One new question, one mail to the pastor: the whole question and its day,
+	 * and nothing about who asked.
+	 */
+	public function test_one_new_question_sends_the_question_with_its_devotional() {
+		global $wpdb;
+		$url = $this->reading_pages();
+		$this->titled_devotional( "The Word & God's Light" );
+		update_option( 'blogname', "Grace & Truth's\nSite" );
+		wp_update_user(
+			array(
+				'ID'           => $this->u['a'],
+				'display_name' => 'ASKERMARK Person',
+				'user_email'   => 'askermark@example.test',
+			)
+		);
+		$wpdb->update( jlife_challenges_table( 'groups' ), array( 'name' => 'GROUPMARK' ), array( 'id' => $this->g['g1'] ) );
+		$wpdb->update( jlife_challenges_table( 'enrollments' ), array( 'age_band' => 'minor' ), array( 'user_id' => $this->u['a'] ) );
+		$this->mails = array(); // Core's own account-change mail from the lines above.
+
+		$head     = "First line of QUESTIONMARK.\n\nSecond line.\n";
+		$question = $head . str_repeat( 'q', 1000 - strlen( $head ) );
+		$id       = $this->ask( 'a', $question, 'd001', 'John 1:14' );
+		$this->assertIsInt( $id );
+		$this->assertSame( '1', $this->rows()[0]['minor'] );
+		$this->assertSame( 1000, strlen( $this->rows()[0]['body'] ) );
+		$this->assertCount( 1, $this->mails );
+		$mail = $this->mails[0];
+		$this->assertSame( 'pastormark@example.test', $mail['to'] );
+		$this->assertSame( "Grace & Truth's Site: a new Bible question is waiting", $mail['subject'], 'entities decoded, one line' );
+		$this->assertSame(
+			"A new Bible question on Grace & Truth's Site.\n\n"
+			. "Reading day: Day 1\nDevotional: The Word & God's Light\nDevotional page: $url\nScripture: John 1:14\n\n"
+			. "Question:\n$question\n\n"
+			. "Bible Questions queue (an administrator sign-in is needed):\n" . $this->queue() . "\n\n"
+			. 'For pastoral oversight and triage; no individual reply is required. This is an automatic notice.',
+			$mail['message']
+		);
+		$this->assertSame( '', $mail['headers'], 'no Cc, Bcc, Reply-To or From' );
+		$this->assertSame( array(), $mail['attachments'] );
+
+		$audits = $this->audits( 'question_notice' );
+		$this->assertCount( 1, $audits );
+		$this->assertSame( '{"result":"accepted"}', $audits[0]['detail'] );
+		$this->assertSame( '0', $audits[0]['actor_user_id'], 'the system, not the asker' );
+		$this->assertSame( 'question', $audits[0]['object_type'] );
+		$this->assertSame( $id, (int) $audits[0]['object_id'] );
+		$this->assertSame( $this->campaign, (int) $audits[0]['campaign_id'] );
+
+		$seen = wp_json_encode( $mail ) . wp_json_encode( $audits ) . $this->logged();
+		foreach ( array( 'ASKERMARK', 'askermark', 'GROUPMARK', 'PASTORMARK', 'MINISTRYMARK', 'Under 18', 'Bible Marathon (test)', $this->campaign_key() ) as $mark ) {
+			$this->assertStringNotContainsString( $mark, $mail['subject'] . $mail['message'], $mark );
+		}
+		foreach ( array( 'QUESTIONMARK', 'John 1:14', "God's Light" ) as $mark ) {
+			$this->assertStringNotContainsString( $mark, $mail['subject'], $mark );
+			$this->assertStringNotContainsString( $mark, wp_json_encode( $audits ) . $this->logged(), $mark );
+		}
+		$this->assertStringContainsString( 'QUESTIONMARK', $seen );
+	}
+
+	/**
+	 * The fixture campaign's key.
+	 *
+	 * @return string
+	 */
+	private function campaign_key() {
+		return (string) jlife_challenges_get_campaign( $this->campaign )['campaign_key'];
+	}
+
+	/**
+	 * A general question has no day, devotional or passage to name.
+	 */
+	public function test_a_general_question_leaves_out_the_devotional_context() {
+		$this->reading_pages();
+		$this->titled_devotional( 'TITLEMARK' );
+		$this->assertIsInt( $this->ask( 'a', 'A question about no particular day', '', '' ) );
+		$this->assertSame( $this->english_body( 'A question about no particular day' ), $this->mails[0]['message'] );
+	}
+
+	/**
+	 * Without a published devotional the day number stays; a Draft is never named.
+	 */
+	public function test_no_devotional_or_a_draft_one_names_only_the_day() {
+		$this->reading_pages();
+		$this->ask( 'a', 'A day without any devotional', 'd001', '' );
+		$this->titled_devotional( 'DRAFTMARK', 'en', 'draft' );
+		$this->titled_devotional( 'DRAFTMARK vi', 'vi', 'draft' );
+		$this->ask( 'b', 'A day with a draft devotional', 'd001', '' );
+		$this->assertSame( $this->english_body( 'A day without any devotional', array( 'Reading day: Day 1' ) ), $this->mails[0]['message'] );
+		$this->assertSame( $this->english_body( 'A day with a draft devotional', array( 'Reading day: Day 1' ) ), $this->mails[1]['message'] );
+	}
+
+	/**
+	 * A day that has not opened is not named, whoever asks the builder.
+	 */
+	public function test_an_unopened_day_is_never_named() {
+		$this->assertSame(
+			array(
+				'day'   => 0,
+				'title' => '',
+				'url'   => '',
+			),
+			jlife_questions_notice_context( $this->campaign, 'd100', 'en' )
+		);
+	}
+
+	/**
+	 * A lookup that fails loses neither the question nor the email.
+	 */
+	public function test_a_failing_lookup_still_sends_the_question() {
+		$this->reading_pages();
+		$this->titled_devotional( 'TITLEMARK' );
+		$break = static function ( $query ) {
+			if ( JLIFE_DEVOTIONAL_CPT === $query->get( 'post_type' ) ) {
+				throw new RuntimeException( 'THROWMARK' );
+			}
+		};
+		add_action( 'pre_get_posts', $break );
+		$id = $this->ask( 'a', 'The lookup is broken today', 'd001', 'John 1:14' );
+		remove_action( 'pre_get_posts', $break );
+		$this->assertIsInt( $id );
+		$this->assertSame( $this->english_body( 'The lookup is broken today', array( 'Reading day: Day 1', 'Scripture: John 1:14' ) ), $this->mails[0]['message'] );
+		$this->assertSame( 'accepted', $this->outcome( $id ) );
+		$this->assertStringNotContainsString( 'THROWMARK', $this->logged() );
+	}
+
+	/**
+	 * Vietnamese, quotes, ampersands, percent signs and line breaks arrive as
+	 * plain text; a passage with line breaks is one line.
+	 */
+	public function test_special_characters_arrive_as_readable_text() {
+		$question = "Tại sao Chúa phán \"Ta là đường đi\"?\nIsn't 100% of it true & good? %s %1\$s %d";
+		$id       = jlife_questions_submit( $this->u['a'], '', "Giăng 14:6\r\n& 1 Giăng 1:1 %s", $question );
+		$this->assertIsInt( $id );
+		$this->assertSame( $this->english_body( $question, array( 'Scripture: Giăng 14:6 & 1 Giăng 1:1 %s' ) ), $this->mails[0]['message'] );
+		$this->assertSame( $question, $this->rows()[0]['body'] );
+	}
+
+	/**
+	 * A repeat, a refusal or a failed insert sends and records nothing more.
+	 */
+	public function test_repeats_refusals_and_failures_send_nothing() {
+		global $wpdb;
+		$first = $this->ask( 'a' );
+		$this->assertSame( $first, $this->ask( 'a' ), 'the repeat returns the first row' );
+		$this->assertCount( 1, $this->mails );
+
+		$this->ask( 'a', 'short' );
+		$this->ask( 'a', str_repeat( 'x', 1001 ) );
+		$this->ask( 'a', self::Q, 'd001', str_repeat( 'x', 101 ) );
+		$this->ask( 'outsider' );
+		$this->ask( 'b', self::Q, 'd010' );
+		$this->assertCount( 1, $this->mails );
+
+		update_option( 'jlife_questions_enabled', '0' );
+		$this->assertTrue( is_wp_error( $this->ask( 'b' ) ) );
+		update_option( 'jlife_questions_enabled', '1' );
+		delete_option( JLIFE_QUESTIONS_PASTOR );
+		$this->assertTrue( is_wp_error( $this->ask( 'b' ) ) );
+		$this->record_pastor();
+		update_option( JLIFE_QUESTIONS_PASTOR, array( 'site' => 'another-address' ) + get_option( JLIFE_QUESTIONS_PASTOR ), false );
+		$this->assertTrue( is_wp_error( $this->ask( 'b' ) ) );
+		$this->record_pastor();
+
+		$table  = jlife_challenges_table( 'bible_questions' );
+		$break  = static fn( $query ) => 0 === strpos( $query, 'INSERT INTO `' . $table . '`' ) ? 'SELECT * FROM jl_no_such_table' : $query;
+		add_filter( 'query', $break );
+		$quiet  = $wpdb->suppress_errors( true );
+		$failed = $this->ask( 'b' );
+		$wpdb->suppress_errors( $quiet );
+		remove_filter( 'query', $break );
+		$this->assertSame( 'jlife_question_failed', $failed->get_error_code() );
+
+		$wpdb->update( jlife_challenges_table( 'campaigns' ), array( 'status' => 'closed' ), array( 'id' => $this->campaign ) );
+		$this->assertTrue( is_wp_error( $this->ask( 'b' ) ) );
+
+		$this->assertCount( 1, $this->rows() );
+		$this->assertCount( 1, $this->mails );
+		$this->assertCount( 1, $this->audits( 'question_notice' ) );
+	}
+
+	/**
+	 * Both rate limits refuse before any mail.
+	 */
+	public function test_rate_limited_questions_send_nothing() {
+		for ( $i = 1; $i <= 3; $i++ ) {
+			$this->ask( 'a', "Question number $i about the reading" );
+		}
+		$this->assertSame( 'jlife_question_rate_day', $this->ask( 'a', 'Question number 4 about the reading' )->get_error_code() );
+		$this->assertCount( 3, $this->mails );
+		$day = 20;
+		for ( $n = 4; $n <= 15; $n++ ) {
+			if ( 0 === ( $n - 1 ) % 3 ) {
+				++$day;
+				$this->set_now( '2026-12-' . $day . ' 18:00:00' );
+			}
+			$this->ask( 'a', "Question number $n about the reading" );
+		}
+		$this->set_now( '2026-12-30 18:00:00' );
+		$this->assertSame( 'jlife_question_rate_campaign', $this->ask( 'a', 'One question too many here' )->get_error_code() );
+		$this->assertCount( 15, $this->mails );
+	}
+
+	/**
+	 * Ways the notice can fail: how the transport answers and what is recorded.
+	 *
+	 * @return array[]
+	 */
+	public function failing_notices() {
+		return array(
+			'refused' => array( 'refused', 'not_accepted' ),
+			'thrown'  => array( 'thrown', 'not_accepted' ),
+			'record'  => array( 'record', 'not_attempted' ),
+		);
+	}
+
+	/**
+	 * The question stays queued as New, the participant is told the same, and nothing sensitive is logged.
+	 *
+	 * @dataProvider failing_notices
+	 * @param string $how    What goes wrong.
+	 * @param string $result Recorded result.
+	 */
+	public function test_a_failed_notice_never_loses_the_question( $how, $result ) {
+		$tried = 0;
+		$mail  = static function () use ( $how, &$tried ) {
+			++$tried;
+			if ( 'thrown' === $how ) {
+				throw new RuntimeException( 'THROWMARK could not reach pastormark@example.test about SECRETMARK' );
+			}
+			return false;
+		};
+		add_filter( 'pre_wp_mail', $mail, 20 );
+		// The record is there when intake is checked and gone when the notice reads it.
+		$record = get_option( JLIFE_QUESTIONS_PASTOR );
+		$reads  = 0;
+		$gone   = static function () use ( $record, &$reads ) {
+			return 1 === ++$reads ? $record : array();
+		};
+		if ( 'record' === $how ) {
+			add_filter( 'pre_option_' . JLIFE_QUESTIONS_PASTOR, $gone );
+		}
+		$this->titled_devotional( 'TITLEMARK' );
+		$before = $this->other_tables();
+		$view   = jlife_challenges_day_view( $this->u['a'], 'd001' );
+		$done   = jlife_questions_process_request(
+			$this->u['a'],
+			$view,
+			array(
+				'_jlife_ask'  => wp_create_nonce( 'jlife_ask_d001' ),
+				'jl_question' => self::Q,
+				'jl_ref'      => 'John 1:14',
+			)
+		);
+		remove_filter( 'pre_wp_mail', $mail, 20 );
+		remove_filter( 'pre_option_' . JLIFE_QUESTIONS_PASTOR, $gone );
+
+		$this->assertSame( 'sent', $done['result'] );
+		$this->assertSame( '', $done['error'] );
+		$this->assertSame( 'record' === $how ? 0 : 1, $tried, 'one attempt, no retry' );
+		$rows = $this->rows();
+		$this->assertCount( 1, $rows );
+		$this->assertSame( 'new', $rows[0]['status'] );
+		$this->assertSame( $before, $this->other_tables() );
+		$id = (int) $rows[0]['id'];
+		$this->assertSame( $result, $this->outcome( $id ) );
+		$this->assertSame( '{"result":"' . $result . '"}', $this->audits( 'question_notice' )[0]['detail'] );
+
+		$words = 'The question is safely queued; tell the pastor another way.';
+		$this->assertStringContainsString( '<td>' . ( 'not_accepted' === $result ? 'Not accepted' : 'Not attempted' ) . '</td>', $this->admin_html() );
+		$detail = jlife_questions_admin_html( jlife_questions_admin_view( $this->u['organizer'], array( 'q' => $id ) ) );
+		$this->assertStringContainsString( 'not_accepted' === $result ? 'was not accepted for sending' : 'No email notice was attempted', $detail );
+		$this->assertStringContainsString( $words, $detail );
+
+		$this->assertStringNotContainsString( 'THROWMARK', $detail );
+		$seen = $this->logged() . wp_json_encode( $this->audits( 'question_notice' ) ); // The screen itself shows the saved address in its form.
+		foreach ( array( 'THROWMARK', 'pastormark@', 'SECRETMARK', 'John 1:14', 'TITLEMARK' ) as $mark ) {
+			$this->assertStringNotContainsString( $mark, $seen, $mark );
+		}
+	}
+
+	/**
+	 * The list says it briefly and the detail in a sentence; an older question has no record and needs no migration.
+	 */
+	public function test_the_admin_screen_shows_the_outcome_and_older_questions_have_none() {
+		global $wpdb;
+		$wpdb->insert(
+			jlife_challenges_table( 'bible_questions' ),
+			array(
+				'user_id'        => $this->u['b'],
+				'campaign_id'    => $this->campaign,
+				'day_key'        => 'd001',
+				'reference'      => '',
+				'body'           => 'A question stored before the upgrade',
+				'status'         => 'new',
+				'pastor_note'    => '',
+				'created'        => '2026-12-19 18:00:00',
+				'status_changed' => '2026-12-19 18:00:00',
+			)
+		);
+		$old = (int) $wpdb->insert_id;
+		$this->assertSame( '', $this->outcome( $old ) );
+		$this->assertStringContainsString( '<td>None recorded</td>', $this->admin_html() );
+		$this->assertSame( array(), $this->mails, 'nothing is sent for older questions' );
+
+		$id   = $this->ask( 'a' );
+		$list = $this->admin_html();
+		$this->assertStringContainsString( '<th>Email notice</th>', $list );
+		$this->assertStringContainsString( '<td>Accepted for sending</td>', $list );
+		$this->assertStringContainsString( '<td>None recorded</td>', $list );
+		$this->assertStringNotContainsString( 'tell the pastor another way', $list );
+		$detail = static fn( $q, $who ) => jlife_questions_admin_html( jlife_questions_admin_view( $who, array( 'q' => $q ) ) );
+		$this->assertStringContainsString( 'does not show that it was delivered or read', $detail( $id, $this->u['organizer'] ) );
+		$this->assertStringContainsString( 'No email notice is recorded for this question.', $detail( $old, $this->u['organizer'] ) );
+		$this->assertCount( 1, $this->mails );
+	}
+
+	/**
+	 * Only reviewers can read an outcome.
+	 */
+	public function test_the_outcome_is_for_reviewers_only() {
+		$id = $this->ask( 'a' );
+		foreach ( array( 'a', 'b', 'starter', 'editor', 'author' ) as $who ) {
+			$this->assertTrue( is_wp_error( jlife_questions_notices( $this->u[ $who ], array( $id ) ) ), $who );
+		}
+		$this->assertTrue( is_wp_error( jlife_questions_notices( 0, array( $id ) ) ) );
+		$this->assertSame( array( $id => 'accepted' ), jlife_questions_notices( $this->u['organizer'], array( $id ) ) );
+		$this->assertSame( array(), jlife_questions_notices( $this->u['organizer'], array() ) );
+		$this->assertStringNotContainsString( 'Accepted for sending', $this->participant_html() . jlife_questions_receipt_html() );
+	}
+
+	/**
+	 * Admin actions, the export, a delete and an account deletion send nothing.
+	 */
+	public function test_nothing_after_the_new_question_sends_mail() {
+		$id = $this->ask( 'a' );
+		$this->ask( 'b' );
+		$this->mails = array();
+		$this->apply( 'note', array( 'id' => $id, 'note' => 'A private note' ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- short test call.
+		$this->apply( 'export', array( 'ids' => array( $id ) ) );
+		$this->apply( 'status', array( 'id' => $id, 'status' => 'archived' ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- short test call.
+		$this->assertSame( 'deleted', $this->apply( 'delete', array( 'id' => $id ) )['code'] );
+		jlife_questions_delete_for_user( $this->u['b'] );
+		$this->assertSame( array(), $this->rows() );
 		$this->assertSame( array(), $this->mails );
+	}
+
+	/**
+	 * The mail is in the site's language, never the asker's, and the asker's is put back.
+	 * The devotional is the site language's, or the other one when only that is published.
+	 *
+	 * @return array[]
+	 */
+	public function languages() {
+		$english = array( 'a new Bible question is waiting', "A new Bible question on %site%.\n\nReading day: Day 1\nDevotional: %title%\nDevotional page: %url%\nScripture: John 1:14\n\nQuestion:\n%question%\n\nBible Questions queue (an administrator sign-in is needed):\n%queue%\n\nFor pastoral oversight and triage; no individual reply is required. This is an automatic notice." );
+		$viet    = array( 'có một câu hỏi Kinh Thánh mới đang chờ', "Một câu hỏi Kinh Thánh mới trên %site%.\n\nNgày đọc: Ngày 1\nBài suy niệm: %title%\nTrang bài suy niệm: %url%\nKinh Thánh: John 1:14\n\nCâu hỏi:\n%question%\n\nDanh sách Câu hỏi Kinh Thánh (cần đăng nhập bằng tài khoản quản trị viên):\n%queue%\n\nĐể mục sư theo dõi và phân loại câu hỏi; không bắt buộc phải trả lời riêng. Đây là thông báo tự động." );
+		return array(
+			'Vietnamese asker, English site' => array( '', 'vi', array( 'en', 'vi' ), 'Title en', 'Câu hỏi Kinh Thánh', $english ),
+			'English asker, Vietnamese site' => array( 'vi', 'en_US', array( 'en', 'vi' ), 'Title vi', 'Bible Questions', $viet ),
+			'English site, Vietnamese only'  => array( '', 'en_US', array( 'vi' ), 'Title vi', 'Bible Questions', $english ),
+			'Vietnamese site, English only'  => array( 'vi', 'vi', array( 'en' ), 'Title en', 'Câu hỏi Kinh Thánh', $viet ),
+		);
+	}
+
+	/**
+	 * Site language for the notice, request language before and after.
+	 *
+	 * @dataProvider languages
+	 * @param string   $site      Site's WPLANG.
+	 * @param string   $asker     Request locale.
+	 * @param string[] $published Devotional languages published.
+	 * @param string   $title     Title expected.
+	 * @param string   $screen    "Bible Questions" as the request reads it.
+	 * @param string[] $expected  Words expected in the subject, and the body.
+	 */
+	public function test_the_notice_uses_the_site_language( $site, $asker, $published, $title, $screen, $expected ) {
+		$url = $this->reading_pages();
+		foreach ( $published as $lang ) {
+			$this->titled_devotional( "Title $lang", $lang );
+		}
+		$wplang  = static fn() => $site;
+		$request = static fn() => $asker;
+		add_filter( 'pre_option_WPLANG', $wplang );
+		add_filter( 'determine_locale', $request );
+		unload_textdomain( 'jlife-challenges', true );
+		$this->assertSame( $screen, __( 'Bible Questions', 'jlife-challenges' ) );
+		$controller = WP_Translation_Controller::get_instance();
+		$locale     = $controller->get_locale();
+
+		$this->ask( 'a' );
+
+		$after      = __( 'Bible Questions', 'jlife-challenges' );
+		$determined = determine_locale();
+		$restored   = $controller->get_locale();
+		remove_filter( 'pre_option_WPLANG', $wplang );
+		remove_filter( 'determine_locale', $request );
+		unload_textdomain( 'jlife-challenges', true );
+
+		$this->assertStringContainsString( $expected[0], $this->mails[0]['subject'] );
+		$this->assertSame(
+			strtr(
+				$expected[1],
+				array(
+					'%site%'     => $this->site_name(),
+					'%title%'    => $title,
+					'%url%'      => $url,
+					'%question%' => self::Q,
+					'%queue%'    => $this->queue(),
+				)
+			),
+			$this->mails[0]['message']
+		);
+		$this->assertSame( $screen, $after );
+		$this->assertSame( $asker, $determined );
+		$this->assertSame( $locale, $restored );
 	}
 }

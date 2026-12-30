@@ -248,9 +248,51 @@ the repository, issues, chat, receipts or screenshots.
 Before saving, the pastor and ministry must have agreed to be responsible for
 reviewing questions, and the ministry must have a real way to review them. Only
 site administrators see the queue. If the pastor is not one, arrange a private
-review with them; do not email question text or grant access just for this. The
-record sends nothing and proves neither ordination nor consent, and it promises
-no individual or urgent reply.
+review with them; do not forward question text by hand or grant access just for
+this.
+Saving the record sends nothing and proves neither ordination nor consent, and it
+promises no individual or urgent reply.
+
+### The new-question email (#460)
+
+The recorded address gets one email for each newly stored question, for pastoral
+oversight and triage: no individual reply is required. **The email holds the full
+question**, with the site name, the reading day, devotional title and reading
+page address where they exist, the Scripture reference when given, and a link to
+the Bible Questions screen. It does not add who asked, but a reader's own words
+may identify someone.
+
+- Use an address only the pastor reads, not a shared or group mailbox.
+- Deleting a question in J-Life (or deleting the reader's account) does not
+  remove the copy in the pastor's mailbox or at the mail provider.
+- A mail plugin or provider may keep sent messages in its own log. Check that
+  setting (for example in FluentSMTP) and who can read the log.
+- The queue link needs an administrator sign-in, so **a pastor without an
+  administrator account needs someone who can open the queue** to record what was
+  done with a question.
+
+The email goes through the installation's own mail policy like any other; nothing
+allows the address automatically.
+
+- With the default recipient roster (`"recipient_policy": "allowlist"`, or none),
+  the operator adds the pastor's exact address to `approved_recipients` in the
+  installation's private mail policy file, once the pastor has agreed to receive
+  it. Do not switch to open recipients for this.
+- **Synthetic test:** with `"mode": "capture"` and a `.test` address recorded as
+  the pastor, send a made-up question (step 4 below) and check that the capture
+  file in the installation's state directory (`mail/messages.jsonl`) holds one
+  message to that address with the subject "… a new Bible question is waiting"
+  and the question in its body. Capture mode accepts `.test` addresses only and
+  delivers nothing, but **writes whole messages, question included, to that
+  file**: use made-up questions only. Restore the real address and policy
+  afterwards.
+- **Blocked or failed mail:** the reader sees the normal receipt and the question
+  is in the queue as New. The Bible Questions screen shows **Not accepted** under
+  "Email notice"; tell the pastor another way, and check the mail policy and
+  transport. It is not retried or resent. "Accepted for sending" does not mean
+  delivered or read; "None recorded" is what older questions show.
+- Notices use the same sending allowance as reminders and sign-in codes, so allow
+  for up to one email per question.
 
 ### Fresh installation
 

@@ -6,6 +6,7 @@
  * - List: received, day / passage, truncated question, who asked, status; filter
  *   by status, day and text. Open one question for the full text, status, a
  *   private note and (archived only) permanent delete.
+ * - What is recorded about each question's email notice (#460).
  * - Copy selected questions without names for the after-worship Q&A.
  * - The Pastor on Record (#459), required before readers can ask.
  * - The on/off switch for readers, default off.
@@ -46,7 +47,7 @@ function jlife_questions_admin_menu() {
  *
  * @param int   $actor Viewer.
  * @param array $args  status, day_key, s, q (a question to open).
- * @return array|WP_Error { enabled, pastor, rows, filters, detail }
+ * @return array|WP_Error { enabled, pastor, rows, filters, detail, notices }
  */
 function jlife_questions_admin_view( $actor, $args ) {
 	if ( ! jlife_questions_can_review( $actor ) ) {
@@ -63,13 +64,45 @@ function jlife_questions_admin_view( $actor, $args ) {
 		$found  = jlife_questions_get( $actor, (int) $args['q'] );
 		$detail = is_wp_error( $found ) ? null : $found;
 	}
+	$rows = $detail ? array() : jlife_questions_list( $actor, $filters );
 	return array(
 		'enabled' => jlife_questions_enabled(),
 		'pastor'  => jlife_questions_pastor(),
-		'rows'    => $detail ? array() : jlife_questions_list( $actor, $filters ),
+		'rows'    => $rows,
 		'filters' => $filters,
 		'detail'  => $detail,
+		'notices' => jlife_questions_notices( $actor, array_column( $detail ? array( $detail ) : $rows, 'id' ) ),
 	);
+}
+
+/**
+ * The email notice of one question in the list, in a few words.
+ *
+ * @param string $result Recorded result; '' when there is none.
+ * @return string
+ */
+function jlife_questions_notice_label( $result ) {
+	$labels = array(
+		'accepted'      => __( 'Accepted for sending', 'jlife-challenges' ),
+		'not_accepted'  => __( 'Not accepted', 'jlife-challenges' ),
+		'not_attempted' => __( 'Not attempted', 'jlife-challenges' ),
+	);
+	return $labels[ $result ] ?? __( 'None recorded', 'jlife-challenges' );
+}
+
+/**
+ * The same in full sentences, for one question.
+ *
+ * @param string $result Recorded result; '' when there is none.
+ * @return string
+ */
+function jlife_questions_notice_sentence( $result ) {
+	$sentences = array(
+		'accepted'      => __( 'The email notice was accepted for sending. This does not show that it was delivered or read.', 'jlife-challenges' ),
+		'not_accepted'  => __( 'The email notice was not accepted for sending. The question is safely queued; tell the pastor another way.', 'jlife-challenges' ),
+		'not_attempted' => __( 'No email notice was attempted. The question is safely queued; tell the pastor another way.', 'jlife-challenges' ),
+	);
+	return $sentences[ $result ] ?? __( 'No email notice is recorded for this question.', 'jlife-challenges' );
 }
 
 /**
@@ -138,7 +171,7 @@ function jlife_questions_admin_html( array $view ) {
 		. jlife_questions_admin_pastor( $view )
 		. jlife_questions_admin_switch( $view );
 	if ( ! empty( $view['detail'] ) ) {
-		return $html . jlife_questions_admin_detail( $view['detail'] ) . '</div>';
+		return $html . jlife_questions_admin_detail( $view['detail'], (string) ( $view['notices'][ (int) $view['detail']['id'] ] ?? '' ) ) . '</div>';
 	}
 	return $html . jlife_questions_admin_list( $view ) . '</div>';
 }
@@ -170,7 +203,7 @@ function jlife_questions_admin_pastor( array $view ) {
 			0,
 			'<table class="form-table" role="presentation"><tbody>' . $rows . '</tbody></table>'
 			. '<p style="max-width:48rem">' . esc_html__( 'By saving, you confirm that the named pastor and ministry have agreed to be responsible for reviewing questions, and that the ministry has arranged a real way to review them. This is an administrative record. It does not verify ordination or prove consent, and it does not promise an individual or urgent response.', 'jlife-challenges' ) . '</p>'
-			. '<p style="max-width:48rem">' . esc_html__( 'Saving creates no account, gives no access and sends no email. If this pastor cannot see this screen, arrange a private way for them to review the questions.', 'jlife-challenges' ) . '</p>'
+			. '<p style="max-width:48rem">' . esc_html__( 'Saving creates no account, gives no access and sends no email. After that, this address gets one email for each new question, holding the full question, so use an address only the pastor reads; the site\'s mail rules must allow it. If this pastor cannot see this screen, arrange a private way for them to review the questions.', 'jlife-challenges' ) . '</p>'
 			. '<p><button type="submit" class="button button-primary">' . esc_html__( 'Save Pastor on Record', 'jlife-challenges' ) . '</button></p>'
 		);
 }
@@ -240,9 +273,10 @@ function jlife_questions_admin_list( array $view ) {
 			. '<td><a href="' . esc_url( jlife_questions_admin_url( array( 'q' => (int) $row['id'] ) ) ) . '">' . esc_html( $short ) . '</a></td>'
 			. '<td>' . jlife_questions_admin_asker( $row ) . '</td>'
 			. '<td>' . esc_html( jlife_questions_status_label( (string) $row['status'] ) ) . '</td>'
+			. '<td>' . esc_html( jlife_questions_notice_label( (string) ( $view['notices'][ (int) $row['id'] ] ?? '' ) ) ) . '</td>'
 			. '</tr>';
 	}
-	$table = '<table class="widefat striped"><thead><tr><td class="check-column"></td><th>' . esc_html__( 'Received', 'jlife-challenges' ) . '</th><th>' . esc_html__( 'Day / passage', 'jlife-challenges' ) . '</th><th>' . esc_html__( 'Question', 'jlife-challenges' ) . '</th><th>' . esc_html__( 'Asked by', 'jlife-challenges' ) . '</th><th>' . esc_html__( 'Status', 'jlife-challenges' ) . '</th></tr></thead><tbody>' . $rows . '</tbody></table>';
+	$table = '<table class="widefat striped"><thead><tr><td class="check-column"></td><th>' . esc_html__( 'Received', 'jlife-challenges' ) . '</th><th>' . esc_html__( 'Day / passage', 'jlife-challenges' ) . '</th><th>' . esc_html__( 'Question', 'jlife-challenges' ) . '</th><th>' . esc_html__( 'Asked by', 'jlife-challenges' ) . '</th><th>' . esc_html__( 'Status', 'jlife-challenges' ) . '</th><th>' . esc_html__( 'Email notice', 'jlife-challenges' ) . '</th></tr></thead><tbody>' . $rows . '</tbody></table>';
 	return $html . jlife_questions_admin_form(
 		'export',
 		0,
@@ -256,10 +290,11 @@ function jlife_questions_admin_list( array $view ) {
 /**
  * One question: full text, status, private note, delete (archived only).
  *
- * @param array $row Question row.
+ * @param array  $row    Question row.
+ * @param string $notice Recorded result of its email notice; '' when there is none.
  * @return string Escaped HTML.
  */
-function jlife_questions_admin_detail( array $row ) {
+function jlife_questions_admin_detail( array $row, $notice = '' ) {
 	$id   = (int) $row['id'];
 	$html = '<p><a href="' . esc_url( jlife_questions_admin_url() ) . '">&larr; ' . esc_html__( 'All questions', 'jlife-challenges' ) . '</a></p>'
 		. '<h2>' . esc_html__( 'Question', 'jlife-challenges' ) . '</h2>'
@@ -268,6 +303,7 @@ function jlife_questions_admin_detail( array $row ) {
 		. '<tr><th scope="row">' . esc_html__( 'Asked by', 'jlife-challenges' ) . '</th><td>' . jlife_questions_admin_asker( $row ) . '</td></tr>'
 		. '<tr><th scope="row">' . esc_html__( 'Day / passage', 'jlife-challenges' ) . '</th><td>' . esc_html( trim( $row['day_key'] . ' ' . $row['reference'] ) ) . '</td></tr>'
 		. '<tr><th scope="row">' . esc_html__( 'Status', 'jlife-challenges' ) . '</th><td>' . esc_html( jlife_questions_status_label( (string) $row['status'] ) ) . '</td></tr>'
+		. '<tr><th scope="row">' . esc_html__( 'Email notice', 'jlife-challenges' ) . '</th><td>' . esc_html( jlife_questions_notice_sentence( $notice ) ) . '</td></tr>'
 		. '</tbody></table>'
 		. '<div class="card" style="max-width:48rem"><p style="white-space:pre-wrap">' . esc_html( (string) $row['body'] ) . '</p></div>';
 	if ( ! empty( $row['minor'] ) ) {
