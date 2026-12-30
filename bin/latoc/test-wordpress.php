@@ -79,6 +79,29 @@ try {
 	$write( array( 'site_url' => untrailingslashit( home_url() ), 'mode' => 'delegated', 'approved_recipients' => array( 'tester@example.test' ) ) );
 	$before = array( Latoc_Transport_Probe::$smtp_count, Latoc_Transport_Probe::$mail_count );
 	$assert( false === wp_mail( 'tester@example.test', 'Delegated must refuse', 'Synthetic' ) && array( Latoc_Transport_Probe::$smtp_count, Latoc_Transport_Probe::$mail_count ) === $before, 'real wp_mail: delegated without a selected, ready FluentSMTP route never reaches SMTP or PHP mail' );
+	// The new-question notice to the Pastor on Record (#460): its exact words under this policy.
+	$notice_dir = WP_PLUGIN_DIR . '/jlife-challenges/includes';
+	if ( ! function_exists( 'jlife_questions_notice_message' ) && is_file( $notice_dir . '/questions.php' ) ) {
+		require_once $notice_dir . '/questions.php';
+		require_once $notice_dir . '/questions-admin-page.php';
+	}
+	$assert( function_exists( 'jlife_questions_notice_message' ), 'the new-question notice is available to check' );
+	$notice = jlife_questions_notice_message();
+	$write( $policy );
+	$before = array( Latoc_Transport_Probe::$smtp_count, Latoc_Transport_Probe::$mail_count );
+	$assert( true === wp_mail( 'tester@example.test', $notice['subject'], $notice['body'] ) && array( Latoc_Transport_Probe::$smtp_count, Latoc_Transport_Probe::$mail_count ) === array( $before[0] + 1, $before[1] ), 'new-question notice to an allowed address goes over the validated SMTP route' );
+	$assert( false === wp_mail( 'unlisted@example.test', $notice['subject'], $notice['body'] ) && Latoc_Transport_Probe::$smtp_count === $before[0] + 1, 'new-question notice to an address not on the list is refused' );
+	$write( array( 'site_url' => untrailingslashit( home_url() ), 'mode' => 'capture' ) );
+	$capture_dir = JLIFE_INSTALL_STATE . '/mail';
+	$owned_dir   = ! is_dir( $capture_dir ) && mkdir( $capture_dir, 0700 );
+	$capture     = $capture_dir . '/messages.jsonl';
+	$offset      = is_file( $capture ) ? filesize( $capture ) : 0;
+	$assert( true === wp_mail( 'pastor@example.test', $notice['subject'], $notice['body'] ), 'capture mode accepts the new-question notice to a .test address' );
+	clearstatcache();
+	$line = json_decode( trim( (string) file_get_contents( $capture, false, null, $offset ) ), true );
+	$assert( array( 'pastor@example.test' ) === ( $line['to'] ?? null ) && $notice['subject'] === ( $line['subject'] ?? null ) && $notice['body'] === ( $line['message'] ?? null ), 'captured notice is exactly the built message' );
+	$assert( false === wp_mail( 'pastor@example.org', $notice['subject'], $notice['body'] ), 'capture mode refuses the notice to a real domain' );
+	if ( $owned_dir ) { unlink( $capture ); rmdir( $capture_dir ); }
 } catch ( Throwable $error ) { $failure = $error->getMessage(); }
 finally {
 	if ( $flip ) { remove_action( 'phpmailer_init', $flip, 5 ); }

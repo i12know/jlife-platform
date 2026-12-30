@@ -5,21 +5,26 @@
  * keeps:
  *
  * - Separate storage. One table, no link to SOAP entries, shares, comments or
- *   scores. A question earns no point, makes no share, sends no email.
+ *   scores. A question earns no point and makes no share.
  * - One gate. jlife_questions_can_review() is the only reader check: site
  *   administrators (manage_options) today, widened later through its filter.
  *   Every list, detail, write and export goes through it.
  * - Private, not anonymous. Reviewers see who asked; the export never does.
  * - Nothing about a question (text, passage, name) is written to a log, the
  *   audit log or an email. Audit rows hold ids and statuses only.
+ * - One notice per new question (#460): the Pastor on Record gets a fixed email
+ *   saying that a question is waiting, with a link to the queue. Nothing in it
+ *   comes from the question or the asker. The question is stored first, and no
+ *   mail result changes what the participant sees. No retry, cron or queue.
  * - No retention job. A question stays until an administrator deletes it (an
  *   archived one) or the account is deleted.
  * - Off by default: an administrator switches it on from the Bible Questions
  *   screen.
  * - A Pastor on Record (#459) is required: intake is open only when the switch
  *   is on and this site has a complete record, jlife_questions_open(). The
- *   record is site-local, is read only by the admin screen, and its values are
- *   never written to a log, the audit log, an export or a participant page.
+ *   record is site-local, is read by the admin screen and the new-question
+ *   notice (which sends to its address), and its values are never written to a
+ *   log, the audit log, an export, a mail body or a participant page.
  *
  * @package jlife-challenges
  */
@@ -82,8 +87,8 @@ function jlife_questions_site_key() {
 }
 
 /**
- * This site's Pastor on Record. Holds contact details: for the admin screen and
- * the readiness check only.
+ * This site's Pastor on Record. Holds contact details: for the admin screen, the
+ * readiness check and the new-question notice's recipient only.
  *
  * Reading never writes. A record counts only when it was stored for this site's
  * address: one with no site key, or another address's, is ignored as it is.
@@ -268,7 +273,113 @@ function jlife_questions_submit( $user_id, $day_key, $reference, $body ) {
 	}
 	$id = (int) $wpdb->insert_id;
 	jlife_challenges_audit( $user_id, 'question_submitted', 'question', $id, $campaign_id, array() ); // Ids only: never the text, the passage or the name.
+	jlife_questions_notify( $id, $campaign_id ); // Only here: a stored new row. A repeat or a refusal returned above.
 	return $id;
+}
+
+/**
+ * The language of the site itself, never the asker's: the WPLANG setting (the
+ * network's when a site has none of its own). get_locale() can answer for the
+ * request instead.
+ *
+ * @return string Locale.
+ */
+function jlife_questions_site_locale() {
+	$locale = get_option( 'WPLANG' );
+	if ( false === $locale && is_multisite() ) {
+		$locale = get_site_option( 'WPLANG' );
+	}
+	return is_string( $locale ) && '' !== $locale ? $locale : 'en_US';
+}
+
+/**
+ * The new-question notice, in the site's language. The same words for every
+ * question: it takes nothing about a question, its asker or the pastor.
+ *
+ * The asker's request may run in their own language, so the plugin's strings are
+ * reloaded for the site's while the mail is written, and put back afterwards.
+ *
+ * @return array{subject:string,body:string}
+ */
+function jlife_questions_notice_message() {
+	$locale     = jlife_questions_site_locale();
+	$force      = static fn() => $locale;
+	$controller = WP_Translation_Controller::get_instance();
+	$previous   = $controller->get_locale();
+	add_filter( 'determine_locale', $force, PHP_INT_MAX );
+	unload_textdomain( 'jlife-challenges', true );
+	try {
+		// The same site name sign-in emails use, as one line of plain text.
+		$site = wp_specialchars_decode( (string) apply_filters( 'jlife_auth_email_site_name', get_bloginfo( 'name' ) ), ENT_QUOTES );
+		$site = trim( (string) preg_replace( '/[\r\n\t ]+/', ' ', $site ) );
+		return array(
+			/* translators: %s: site name. */
+			'subject' => sprintf( __( '%s: a new Bible question is waiting', 'jlife-challenges' ), $site ),
+			/* translators: 1: site name, 2: address of the Bible Questions screen. */
+			'body'    => sprintf( __( "A new Bible question is waiting on %1\$s.\n\nOpen the Bible Questions screen (an administrator sign-in is needed):\n%2\$s\n\nThis is an automatic notice, sent once for each new question.", 'jlife-challenges' ), $site, jlife_questions_admin_url( array( 'status' => 'new' ) ) ),
+		);
+	} finally {
+		remove_filter( 'determine_locale', $force, PHP_INT_MAX );
+		unload_textdomain( 'jlife-challenges', true );
+		$controller->set_locale( $previous ); // Loading a catalog moved it; other plugins' strings stay in the request's language.
+	}
+}
+
+/**
+ * Tell the Pastor on Record that a new question is waiting: one wp_mail() call,
+ * to that address only, with no headers (the sender is the site's transport's
+ * business) and under the site's own mail rules. Records the outcome as ids and a
+ * result only. "accepted" means wp_mail() accepted it for sending, not that it
+ * arrived; "not_accepted" covers blocked, held and failed, which look alike.
+ *
+ * Never throws and never logs: an exception message can hold the address.
+ *
+ * @param int $id          Question ID, already stored.
+ * @param int $campaign_id Campaign ID.
+ */
+function jlife_questions_notify( $id, $campaign_id ) {
+	$result = 'not_attempted';
+	try {
+		$pastor = jlife_questions_pastor(); // Read now: it may have changed since intake opened.
+		if ( $pastor ) {
+			$message = jlife_questions_notice_message();
+			$result  = 'not_accepted';
+			if ( true === wp_mail( $pastor['email'], $message['subject'], $message['body'] ) ) {
+				$result = 'accepted';
+			}
+		}
+	} catch ( Throwable $e ) { // phpcs:ignore Generic.CodeAnalysis.EmptyStatement -- the question is stored; the result below says what is known.
+	}
+	try {
+		jlife_challenges_audit( 0, 'question_notice', 'question', (int) $id, (int) $campaign_id, array( 'result' => $result ) ); // Actor 0: the system, not the asker.
+	} catch ( Throwable $e ) { // phpcs:ignore Generic.CodeAnalysis.EmptyStatement -- the screen then says that no notice is recorded.
+	}
+}
+
+/**
+ * What is recorded about the email notice of each listed question, for a reviewer.
+ *
+ * @param int   $actor Viewer.
+ * @param int[] $ids   Question IDs.
+ * @return array<int,string>|WP_Error ID => accepted|not_accepted|not_attempted; a question without a record is absent. Denied unless the viewer is a reviewer.
+ */
+function jlife_questions_notices( $actor, array $ids ) {
+	if ( ! jlife_questions_can_review( $actor ) ) {
+		return jlife_challenges_denied();
+	}
+	$ids = array_values( array_filter( array_map( 'intval', $ids ) ) );
+	if ( ! $ids ) {
+		return array();
+	}
+	global $wpdb;
+	$marks = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
+	$rows  = (array) $wpdb->get_results( $wpdb->prepare( 'SELECT object_id, detail FROM ' . jlife_challenges_table( 'audit_log' ) . " WHERE object_type = 'question' AND object_id IN (" . $marks . ") AND action = 'question_notice' ORDER BY id", $ids ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare,WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- the placeholders are built from a count; table name from $wpdb->prefix.
+	$out   = array();
+	foreach ( $rows as $row ) {
+		$detail                         = json_decode( (string) $row['detail'], true );
+		$out[ (int) $row['object_id'] ] = (string) ( $detail['result'] ?? '' );
+	}
+	return $out;
 }
 
 /**
