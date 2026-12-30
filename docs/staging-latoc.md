@@ -1051,7 +1051,7 @@ Contributor-Email: contributor@example.test
 
 The label's capitals do not matter. What Google Docs and Word write is accepted: backslash escapes, `<address>`, a mailto link, or a bold label. A file without the line imports exactly as before.
 
-Every line that starts with `Contributor-Email:` is removed from the devotional wherever it is, so the address is never published. It is saved only if the file has exactly one such line, at the top, with one valid address. Otherwise the preview warns (without repeating the value), the file still imports and any saved address stays. Do not split the label and the address over two lines: the second line would be ordinary text. A line typed in the block editor is not removed; use the edit box.
+Every line that starts with `Contributor-Email:` is removed from the devotional wherever it is, so that the address is not published. So are near spellings, such as `Contributor Email:`, `Contributor_Email:`, `Contributor E-mail:`, another kind of dash or a full-width colon; these are never saved, and the preview warns, so correct the spelling and preview again. If the label has no value and the next non-blank line is only an address, that line is removed too. It is saved only if the file has exactly one such line, at the top, with one valid address. Otherwise the preview warns (without repeating the value), the file still imports and any saved address stays. Keep the label and the address on one line: split lines are removed but not saved. A line with no colon, or worded some other way, is ordinary text and is published. A line typed in the block editor is not removed; use the edit box.
 
 **Where it is kept.** As private data of that one devotional (one day, one language) on this site: not in REST, public pages, email or the audit log. A database backup contains it. The preview shows it to the administrator, and keeps it with the converted text for up to one hour.
 
@@ -1075,7 +1075,7 @@ If only the address is new and the devotional text is unchanged, **Import** save
 - With no Pastor on Record, Mark Ready works as before and nothing is recorded.
 - Devotionals that were already Ready stay Ready and show no recorded authorization. Nothing is migrated. To record it for one, use **Back to Draft** and then **Mark Ready** (readers do not see it while it is a Draft).
 
-**Rollback.** Older code ignores the saved data. It does not know the field, so it would **publish** a `Contributor-Email:` line: remove that line from any file before importing it on an older version.
+**Rollback.** Older code ignores the saved data. It does not know the field, so it would **publish** a `Contributor-Email:` line or a near spelling of it: remove that line from any file before importing it on an older version.
 
 ### Divi
 

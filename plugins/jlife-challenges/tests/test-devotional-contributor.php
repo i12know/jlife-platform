@@ -280,6 +280,110 @@ class Test_Devotional_Contributor extends Jlife_Challenges_TestCase {
 	}
 
 	/**
+	 * A mistyped label never publishes the address: the line is removed, nothing
+	 * is stored and the preview warns.
+	 */
+	public function test_near_spellings_are_removed_and_never_stored() {
+		$m      = self::MARK;
+		$labels = array(
+			'Contributor Email:',
+			'ContributorEmail:',
+			'contributor_email:',
+			'Contributor\_Email:',
+			"Contributor\u{2011}Email:",
+			"Contributor\u{2010}Email:",
+			"Contributor\u{2013}Email:",
+			"Contributor\u{2014}Email:",
+			"Contributor\u{2212}Email:",
+			"Contributor\u{00AD}Email:",
+			"Contributor\u{00A0}Email:",
+			'Contributor - Email:',
+			'Contributor-E-mail:',
+			'Contributor e mail:',
+			"Contributor-Email\u{FF1A}",
+			'CONTRIBUTOR E-MAIL :',
+			'**Contributor Email:**',
+			'- Contributor Email:',
+			'## Contributor Email:',
+		);
+		foreach ( $labels as $label ) {
+			$line  = "$label $m";
+			$cases = array(
+				'header'    => $this->doc( $line ),
+				'body'      => $this->doc( '', "Some words.\n$line\nMore words." ),
+				'questions' => $this->doc() . "$line\n2. Another?\n",
+			);
+			foreach ( $cases as $where => $markdown ) {
+				$this->assert_removed_and_warned( $markdown, "$label ($where)" );
+			}
+		}
+		$c = jlife_challenges_devotional_convert( $this->doc( "Contributor-Email: $m\nContributor Email: " . self::OTHER ) );
+		$this->assertSame( '', $c['contributor_email'], 'a near spelling counts towards exactly one' );
+		$this->import_doc( $this->doc( "Contributor Email: $m" ) );
+		$this->assertSame( '', $this->contributor( $this->post_for()->ID )['email'] );
+	}
+
+	/**
+	 * A label with no value takes an address-only next line with it.
+	 */
+	public function test_an_address_on_the_line_after_the_label_is_removed() {
+		$m     = self::MARK;
+		$pairs = array(
+			"Contributor-Email:\n$m",
+			"Contributor Email:\n\n\n$m",
+			"Contributor-Email:\\\n<$m>",
+			"**Contributor-Email:**\n[$m](mailto:$m)",
+			"**Contributor-Email:\n$m**",
+			"Contributor-Email:\n**$m**",
+			'Contributor-Email:' . "\n" . 'zz\-marker\-contrib@example\.test',
+		);
+		foreach ( $pairs as $pair ) {
+			$this->assert_removed_and_warned( $this->doc( $pair ), $pair );
+			$this->assert_removed_and_warned( $this->doc( '', "Some words.\n\n$pair\n\nMore words." ), $pair );
+			$this->assert_removed_and_warned( $this->doc() . "$pair\n", $pair );
+		}
+		$c = jlife_challenges_devotional_convert( $this->doc( "Contributor-Email:\nOrdinary words stay." ) );
+		$this->assertStringContainsString( 'Ordinary words stay.', $c['html'] );
+		$c = jlife_challenges_devotional_convert( $this->doc( "Contributor-Email:\nWrite to $m today." ) );
+		$this->assertStringContainsString( "Write to $m today.", $c['html'] );
+	}
+
+	/**
+	 * Ordinary prose survives.
+	 */
+	public function test_prose_about_contributors_is_left_alone() {
+		$lines = array(
+			'Our contributor emailed us: ' . self::MARK,
+			'Contributor emailed: ' . self::MARK,
+			'Contributors: ' . self::MARK,
+			'Contributor emails: ' . self::MARK,
+			'Contributor Email ' . self::MARK,
+			'The contributor email: ' . self::MARK,
+			'Write to [our contributor](mailto:' . self::MARK . ').',
+		);
+		foreach ( $lines as $line ) {
+			$c = jlife_challenges_devotional_convert( $this->doc( '', $line ) );
+			$this->assertStringContainsString( self::MARK, $c['html'], $line );
+			$this->assertNotContains( 'contributor_email_ignored', array_column( $c['warnings'], 'code' ), $line );
+		}
+	}
+
+	/**
+	 * Converting gives no address, no trace of it or of the label, and a warning.
+	 *
+	 * @param string $markdown Document.
+	 * @param string $message  Which case.
+	 */
+	private function assert_removed_and_warned( $markdown, $message ) {
+		$c    = jlife_challenges_devotional_convert( $markdown );
+		$text = (string) wp_json_encode( array( $c['title'], $c['html'], $c['questions'] ) );
+		$this->assertSame( '', $c['contributor_email'], $message );
+		$this->assertDoesNotMatchRegularExpression( '/zz.{0,3}marker|mail/i', $text, $message );
+		$this->assertContains( 'contributor_email_ignored', array_column( $c['warnings'], 'code' ), $message );
+		$this->assertStringNotContainsString( 'marker', (string) wp_json_encode( $c['warnings'] ), $message );
+	}
+
+	/**
 	 * Addresses in prose and links are left alone and never picked up.
 	 */
 	public function test_addresses_elsewhere_are_left_alone() {

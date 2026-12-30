@@ -39,10 +39,12 @@ const JLIFE_DEVOTIONAL_MAX_FILES = 250;
 const JLIFE_DEVOTIONAL_QUESTIONS_HEADING = '/question|reflect|discussion|suy\s*ngẫm|suy\s*gẫm|câu\s*hỏi|thảo\s*luận/iu';
 
 /**
- * A line starting with the reserved "Contributor-Email:" label (#461), with any
- * Markdown markers in front of it. Every such line is removed from the content.
+ * A line starting with the reserved "Contributor-Email:" label (#461) or a near
+ * spelling of it (no hyphen, a space, underscore or any dash, "e-mail", a
+ * full-width colon), with any Markdown markers in front of it. Every such line is
+ * removed from the content; only the documented spelling is accepted as the field.
  */
-const JLIFE_DEVOTIONAL_CONTRIBUTOR_LINE = '/^[\h>#*_+\-]*(?:[0-9]+[.)]\h*)?[\h>*_]*contributor\\\\?-email[\h*_]*:/iu';
+const JLIFE_DEVOTIONAL_CONTRIBUTOR_LINE = '/^[\h>#*_+\-]*(?:[0-9]+[.)]\h*)?[\h>*_]*contributor[\h_\p{Pd}\x{00AD}\x{2212}\\\\]*e[\h_\p{Pd}\x{00AD}\x{2212}\\\\]*mail[\h*_\\\\]*[:：]/iu';
 
 /**
  * The reading plan devotionals belong to: the plan of the campaign an organizer
@@ -197,9 +199,7 @@ function jlife_challenges_devotional_contributor_value( $line ) {
 		return '';
 	}
 	list( , $open, $before, $after, $value ) = $m;
-	$value                                   = trim( (string) preg_replace( '/\h+/u', ' ', $value ) );
-	$value                                   = trim( (string) preg_replace( '/\\\\$/', '', $value ) );
-	$value                                   = (string) preg_replace( '/\\\\([\\\\`*_{}\[\]()<>#+\-.!@~:])/', '$1', $value );
+	$value                                   = jlife_challenges_devotional_contributor_unescape( $value );
 	if ( '' === $open ) {
 		if ( '' !== $before . $after ) {
 			return '';
@@ -213,6 +213,30 @@ function jlife_challenges_devotional_contributor_value( $line ) {
 	} elseif ( $before . $after !== $open ) {
 		return '';
 	}
+	return jlife_challenges_devotional_contributor_address( $value );
+}
+
+/**
+ * Text from an exported line with its spaces, hard-break backslash and backslash
+ * escapes tidied.
+ *
+ * @param string $value Text.
+ * @return string
+ */
+function jlife_challenges_devotional_contributor_unescape( $value ) {
+	$value = trim( (string) preg_replace( '/\h+/u', ' ', $value ) );
+	$value = trim( (string) preg_replace( '/\\\\$/', '', $value ) );
+	return (string) preg_replace( '/\\\\([\\\\`*_{}\[\]()<>#+\-.!@~:])/', '$1', $value );
+}
+
+/**
+ * The single address in tidied text written in one of the export forms (bare,
+ * bold, <address> or a mailto link), or ''.
+ *
+ * @param string $value Tidied text.
+ * @return string
+ */
+function jlife_challenges_devotional_contributor_address( $value ) {
 	if ( preg_match( '/^(\*\*|__)(.+)\1$/', $value, $b ) ) {
 		$value = $b[2];
 	}
@@ -238,6 +262,8 @@ function jlife_challenges_devotional_is_address( $value ) {
  * Take every Contributor-Email line out of a document. The address counts only
  * when there is exactly one such line, in the header area (before the `#` title,
  * or after it and before any other text or heading), holding one valid address.
+ * A label line with no value also takes the next non-blank line with it when
+ * that holds nothing but an address.
  *
  * @param string[] $lines Lines of the document.
  * @return array { lines: string[], email: string, ignored: bool }
@@ -247,9 +273,26 @@ function jlife_challenges_devotional_take_contributor( array $lines ) {
 	$found  = array();
 	$header = true;
 	$titled = false;
-	foreach ( $lines as $line ) {
-		if ( preg_match( JLIFE_DEVOTIONAL_CONTRIBUTOR_LINE, $line ) ) {
+	$lines  = array_values( $lines );
+	$count  = count( $lines );
+	$drop   = -1;
+	foreach ( $lines as $i => $line ) {
+		if ( $i === $drop ) {
+			continue;
+		}
+		if ( preg_match( JLIFE_DEVOTIONAL_CONTRIBUTOR_LINE, $line, $label ) ) {
 			$found[] = $header ? jlife_challenges_devotional_contributor_value( $line ) : '';
+			if ( preg_match( '/^[\h*_\\\\]*$/u', substr( $line, strlen( $label[0] ) ) ) ) {
+				$next = $i + 1;
+				while ( $next < $count && preg_match( '/^\h*$/u', $lines[ $next ] ) ) {
+					++$next;
+				}
+				// A bold run may open on the label line and close on this one.
+				$alone = $next < $count ? trim( jlife_challenges_devotional_contributor_unescape( $lines[ $next ] ), '* ' ) : '';
+				if ( '' !== jlife_challenges_devotional_contributor_address( $alone ) ) {
+					$drop = $next;
+				}
+			}
 			continue;
 		}
 		if ( $header && ! preg_match( '/^\h*$/u', $line ) ) {
