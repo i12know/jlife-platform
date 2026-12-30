@@ -203,7 +203,7 @@ function jlife_questions_admin_pastor( array $view ) {
 			0,
 			'<table class="form-table" role="presentation"><tbody>' . $rows . '</tbody></table>'
 			. '<p style="max-width:48rem">' . esc_html__( 'By saving, you confirm that the named pastor and ministry have agreed to be responsible for reviewing questions, and that the ministry has arranged a real way to review them. This is an administrative record. It does not verify ordination or prove consent, and it does not promise an individual or urgent response.', 'jlife-challenges' ) . '</p>'
-			. '<p style="max-width:48rem">' . esc_html__( 'Saving creates no account, gives no access and sends no email. After that, this address gets one short email for each new question, saying only that it is waiting; the site\'s mail rules must allow the address. If this pastor cannot see this screen, arrange a private way for them to review the questions.', 'jlife-challenges' ) . '</p>'
+			. '<p style="max-width:48rem">' . esc_html__( 'Saving creates no account, gives no access and sends no email. After that, this address gets one email for each new question, holding the full question, so use an address only the pastor reads; the site\'s mail rules must allow it. If this pastor cannot see this screen, arrange a private way for them to review the questions.', 'jlife-challenges' ) . '</p>'
 			. '<p><button type="submit" class="button button-primary">' . esc_html__( 'Save Pastor on Record', 'jlife-challenges' ) . '</button></p>'
 		);
 }

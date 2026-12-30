@@ -36,7 +36,7 @@ Status: development/pilot staging for the 104-Day SOAP Bible Marathon ([#49](htt
 
 **Ask the Pastors (#459):** if a site already has it turned on, store the Pastor on Record **before** dispatching the deploy that first includes #459, or intake closes until it is saved and turned on again. Follow [Pastor on Record](portable-latoc-installer.md#a-site-that-already-has-ask-the-pastors-on).
 
-**New-question email (#460):** the recorded pastor address gets one notice per new question, under the site's mail policy and sending allowance; see [the new-question email](portable-latoc-installer.md#the-new-question-email-460).
+**New-question email (#460):** the recorded pastor address gets one email per new question, holding the question, under the site's mail policy and sending allowance; see [the new-question email](portable-latoc-installer.md#the-new-question-email-460).
 
 ## Closed production release window
 
