@@ -5,7 +5,9 @@
  *
  * The question form shares nothing with the reflection form: its own screen,
  * its own nonce (`jlife_ask_<day>`), its own fields, no REST draft, no share
- * boxes. A question never changes a draft, a point or a group share.
+ * boxes. A question never changes a draft, a point or a group share. Where the
+ * day's devotional has a confirmed contributor, one unticked box offers to let
+ * them know that a question came in (#462, questions-contributor.php).
  *
  * @package jlife-challenges
  */
@@ -66,14 +68,36 @@ function jlife_questions_marathon_link_html() {
 }
 
 /**
+ * The unticked choice to let the devotional's contributor know (#462). It names
+ * the devotional, never the contributor.
+ *
+ * @param array $offer  jlife_questions_contributor_offer().
+ * @param array $values Kept values; the tick is kept only for the same offer.
+ * @return string Escaped HTML.
+ */
+function jlife_questions_contributor_field_html( array $offer, array $values = array() ) {
+	$shown = jlife_questions_contributor_shown( $offer );
+	$html  = '';
+	foreach ( $shown as $key => $value ) {
+		$html .= '<input type="hidden" name="jl_contrib_' . esc_attr( $key ) . '" value="' . esc_attr( $value ) . '">';
+	}
+	/* translators: %s: devotional title. */
+	$label = sprintf( __( 'My question is about the devotional “%s”. Let its contributor know that a question came in.', 'jlife-challenges' ), $offer['title'] );
+	return $html
+		. '<label class="jl-share-opt"><input type="checkbox" name="jl_contrib" value="1" aria-describedby="jl-ask-contrib-hint"' . checked( ( $values['jl_contrib'] ?? null ) === $shown, true, false ) . '> <span>' . esc_html( $label ) . '</span></label>'
+		. '<p class="jl-soap-def" id="jl-ask-contrib-hint">' . esc_html__( 'The contributor will not see your question, your name or anything about you. Leave this unticked if your question is personal or about something else.', 'jlife-challenges' ) . '</p>';
+}
+
+/**
  * The question form.
  *
  * @param array  $view   Day view (any state; only an active one gives a day).
- * @param array  $values Typed values to keep: jl_question, jl_ref.
+ * @param array  $values Typed values to keep: jl_question, jl_ref, jl_contrib.
  * @param string $error  A refusal to show above the form.
+ * @param array  $offer  jlife_questions_contributor_offer(), or null: no choice is shown.
  * @return string Escaped HTML.
  */
-function jlife_questions_form_html( $view, $values = array(), $error = '' ) {
+function jlife_questions_form_html( $view, $values = array(), $error = '', $offer = null ) {
 	$day = jlife_questions_view_day( $view );
 	$ref = array_key_exists( 'jl_ref', $values ) ? (string) $values['jl_ref'] : jlife_questions_reference_for_view( $view );
 	return '<section class="jl-ask">'
@@ -90,6 +114,7 @@ function jlife_questions_form_html( $view, $values = array(), $error = '' ) {
 		. '<div class="jl-note"><p>' . esc_html__( 'What happens next?', 'jlife-challenges' ) . '</p>'
 		. '<p style="font-weight:400">' . esc_html__( 'Your question is visible to authorized pastors, not to your group or other participants. Pastors may choose questions for an optional Bible Q&A after Sunday worship and discuss them without saying who asked. Please do not expect an immediate or personal reply; not every question can be covered.', 'jlife-challenges' ) . '</p></div>'
 		. '<p class="jl-soap-def">' . esc_html__( 'This form is for Bible questions. It is not watched for urgent needs.', 'jlife-challenges' ) . '</p>'
+		. ( $offer ? jlife_questions_contributor_field_html( $offer, (array) $values ) : '' )
 		. '<button type="submit" class="jl-button jl-primary">' . esc_html__( 'Submit Question to Pastors', 'jlife-challenges' ) . '</button>'
 		. '</form></section>';
 }
@@ -109,7 +134,7 @@ function jlife_questions_receipt_html() {
  *
  * @param int   $user_id Asker.
  * @param array $view    Day view the form belongs to.
- * @param array $post    Posted fields: _jlife_ask, jl_question, jl_ref.
+ * @param array $post    Posted fields: _jlife_ask, jl_question, jl_ref and, when the box is ticked, jl_contrib and jl_contrib_*.
  * @return array { result: sent|bad_nonce|error, values: array, error: string }
  */
 function jlife_questions_process_request( $user_id, $view, $post ) {
@@ -118,6 +143,10 @@ function jlife_questions_process_request( $user_id, $view, $post ) {
 		'jl_question' => (string) ( $post['jl_question'] ?? '' ),
 		'jl_ref'      => (string) ( $post['jl_ref'] ?? '' ),
 	);
+	$choice = jlife_questions_contributor_choice( $post );
+	if ( $choice ) {
+		$values['jl_contrib'] = $choice; // The tick survives a refusal.
+	}
 	if ( ! wp_verify_nonce( (string) ( $post['_jlife_ask'] ?? '' ), 'jlife_ask_' . $day ) ) {
 		return array(
 			'result' => 'bad_nonce',
@@ -125,7 +154,7 @@ function jlife_questions_process_request( $user_id, $view, $post ) {
 			'error'  => __( 'Sorry, that did not go through. Please try again.', 'jlife-challenges' ),
 		);
 	}
-	$r = jlife_questions_submit( (int) $user_id, $day, $values['jl_ref'], $values['jl_question'] );
+	$r = jlife_questions_submit( (int) $user_id, $day, $values['jl_ref'], $values['jl_question'], $choice );
 	if ( is_wp_error( $r ) ) {
 		return array(
 			'result' => 'error',
@@ -173,10 +202,16 @@ function jlife_questions_screen_ask() {
 	$values = array();
 	if ( $posting ) {
 		// phpcs:disable WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- verified and cleaned in jlife_questions_process_request() and jlife_questions_submit().
+		$contrib = array();
+		foreach ( array( 'jl_contrib', 'jl_contrib_campaign', 'jl_contrib_post', 'jl_contrib_lang' ) as $key ) {
+			if ( isset( $_POST[ $key ] ) ) {
+				$contrib[ $key ] = wp_unslash( $_POST[ $key ] );
+			}
+		}
 		$done = jlife_questions_process_request(
 			$user_id,
 			$view,
-			array(
+			$contrib + array(
 				'_jlife_ask'  => isset( $_POST['_jlife_ask'] ) ? wp_unslash( $_POST['_jlife_ask'] ) : '',
 				'jl_question' => isset( $_POST['jl_question'] ) ? wp_unslash( $_POST['jl_question'] ) : '',
 				'jl_ref'      => isset( $_POST['jl_ref'] ) ? wp_unslash( $_POST['jl_ref'] ) : '',
@@ -190,5 +225,6 @@ function jlife_questions_screen_ask() {
 		$error  = $done['error'];
 		$values = $done['values'];
 	}
-	jlife_challenges_send_page( $title, jlife_questions_form_html( $view, $values, $error ), 'today' );
+	$offer = jlife_questions_contributor_offer( $user_id, jlife_questions_view_day( $view ) );
+	jlife_challenges_send_page( $title, jlife_questions_form_html( $view, $values, $error, $offer ), 'today' );
 }

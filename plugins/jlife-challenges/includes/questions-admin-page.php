@@ -6,7 +6,8 @@
  * - List: received, day / passage, truncated question, who asked, status; filter
  *   by status, day and text. Open one question for the full text, status, a
  *   private note and (archived only) permanent delete.
- * - What is recorded about each question's email notice (#460).
+ * - What is recorded about each question's email notice (#460) and, where the
+ *   asker ticked the box, the devotional contributor's (#462).
  * - Copy selected questions without names for the after-worship Q&A.
  * - The Pastor on Record (#459), required before readers can ask.
  * - The on/off switch for readers, default off.
@@ -47,7 +48,7 @@ function jlife_questions_admin_menu() {
  *
  * @param int   $actor Viewer.
  * @param array $args  status, day_key, s, q (a question to open).
- * @return array|WP_Error { enabled, pastor, rows, filters, detail, notices }
+ * @return array|WP_Error { enabled, pastor, rows, filters, detail, notices, contributor_notices }
  */
 function jlife_questions_admin_view( $actor, $args ) {
 	if ( ! jlife_questions_can_review( $actor ) ) {
@@ -65,13 +66,15 @@ function jlife_questions_admin_view( $actor, $args ) {
 		$detail = is_wp_error( $found ) ? null : $found;
 	}
 	$rows = $detail ? array() : jlife_questions_list( $actor, $filters );
+	$ids  = array_column( $detail ? array( $detail ) : $rows, 'id' );
 	return array(
-		'enabled' => jlife_questions_enabled(),
-		'pastor'  => jlife_questions_pastor(),
-		'rows'    => $rows,
-		'filters' => $filters,
-		'detail'  => $detail,
-		'notices' => jlife_questions_notices( $actor, array_column( $detail ? array( $detail ) : $rows, 'id' ) ),
+		'enabled'             => jlife_questions_enabled(),
+		'pastor'              => jlife_questions_pastor(),
+		'rows'                => $rows,
+		'filters'             => $filters,
+		'detail'              => $detail,
+		'notices'             => jlife_questions_notices( $actor, $ids ),
+		'contributor_notices' => jlife_questions_notices( $actor, $ids, 'question_contributor_notice' ),
 	);
 }
 
@@ -103,6 +106,21 @@ function jlife_questions_notice_sentence( $result ) {
 		'not_attempted' => __( 'No email notice was attempted. The question is safely queued; tell the pastor another way.', 'jlife-challenges' ),
 	);
 	return $sentences[ $result ] ?? __( 'No email notice is recorded for this question.', 'jlife-challenges' );
+}
+
+/**
+ * The devotional contributor's notice of one question, in a sentence (#462).
+ *
+ * @param string $result Recorded result.
+ * @return string
+ */
+function jlife_questions_contributor_notice_sentence( $result ) {
+	$sentences = array(
+		'accepted'      => __( 'The notice to the devotional\'s contributor was accepted for sending. This does not show that it was delivered or read.', 'jlife-challenges' ),
+		'not_accepted'  => __( 'The notice to the devotional\'s contributor was not accepted for sending. This does not affect the question.', 'jlife-challenges' ),
+		'not_attempted' => __( 'The asker chose to let the devotional\'s contributor know, but no notice to the contributor was attempted.', 'jlife-challenges' ),
+	);
+	return $sentences[ $result ] ?? '';
 }
 
 /**
@@ -171,7 +189,8 @@ function jlife_questions_admin_html( array $view ) {
 		. jlife_questions_admin_pastor( $view )
 		. jlife_questions_admin_switch( $view );
 	if ( ! empty( $view['detail'] ) ) {
-		return $html . jlife_questions_admin_detail( $view['detail'], (string) ( $view['notices'][ (int) $view['detail']['id'] ] ?? '' ) ) . '</div>';
+		$id = (int) $view['detail']['id'];
+		return $html . jlife_questions_admin_detail( $view['detail'], (string) ( $view['notices'][ $id ] ?? '' ), (string) ( $view['contributor_notices'][ $id ] ?? '' ) ) . '</div>';
 	}
 	return $html . jlife_questions_admin_list( $view ) . '</div>';
 }
@@ -273,7 +292,10 @@ function jlife_questions_admin_list( array $view ) {
 			. '<td><a href="' . esc_url( jlife_questions_admin_url( array( 'q' => (int) $row['id'] ) ) ) . '">' . esc_html( $short ) . '</a></td>'
 			. '<td>' . jlife_questions_admin_asker( $row ) . '</td>'
 			. '<td>' . esc_html( jlife_questions_status_label( (string) $row['status'] ) ) . '</td>'
-			. '<td>' . esc_html( jlife_questions_notice_label( (string) ( $view['notices'][ (int) $row['id'] ] ?? '' ) ) ) . '</td>'
+			. '<td>' . esc_html( jlife_questions_notice_label( (string) ( $view['notices'][ (int) $row['id'] ] ?? '' ) ) )
+			/* translators: %s: result of the notice to the devotional's contributor. */
+			. ( isset( $view['contributor_notices'][ (int) $row['id'] ] ) ? '<br>' . esc_html( sprintf( __( 'Contributor: %s', 'jlife-challenges' ), jlife_questions_notice_label( $view['contributor_notices'][ (int) $row['id'] ] ) ) ) : '' )
+			. '</td>'
 			. '</tr>';
 	}
 	$table = '<table class="widefat striped"><thead><tr><td class="check-column"></td><th>' . esc_html__( 'Received', 'jlife-challenges' ) . '</th><th>' . esc_html__( 'Day / passage', 'jlife-challenges' ) . '</th><th>' . esc_html__( 'Question', 'jlife-challenges' ) . '</th><th>' . esc_html__( 'Asked by', 'jlife-challenges' ) . '</th><th>' . esc_html__( 'Status', 'jlife-challenges' ) . '</th><th>' . esc_html__( 'Email notice', 'jlife-challenges' ) . '</th></tr></thead><tbody>' . $rows . '</tbody></table>';
@@ -292,9 +314,10 @@ function jlife_questions_admin_list( array $view ) {
  *
  * @param array  $row    Question row.
  * @param string $notice Recorded result of its email notice; '' when there is none.
+ * @param string $contributor Recorded result of the contributor's notice; '' when none was asked for.
  * @return string Escaped HTML.
  */
-function jlife_questions_admin_detail( array $row, $notice = '' ) {
+function jlife_questions_admin_detail( array $row, $notice = '', $contributor = '' ) {
 	$id   = (int) $row['id'];
 	$html = '<p><a href="' . esc_url( jlife_questions_admin_url() ) . '">&larr; ' . esc_html__( 'All questions', 'jlife-challenges' ) . '</a></p>'
 		. '<h2>' . esc_html__( 'Question', 'jlife-challenges' ) . '</h2>'
@@ -304,6 +327,7 @@ function jlife_questions_admin_detail( array $row, $notice = '' ) {
 		. '<tr><th scope="row">' . esc_html__( 'Day / passage', 'jlife-challenges' ) . '</th><td>' . esc_html( trim( $row['day_key'] . ' ' . $row['reference'] ) ) . '</td></tr>'
 		. '<tr><th scope="row">' . esc_html__( 'Status', 'jlife-challenges' ) . '</th><td>' . esc_html( jlife_questions_status_label( (string) $row['status'] ) ) . '</td></tr>'
 		. '<tr><th scope="row">' . esc_html__( 'Email notice', 'jlife-challenges' ) . '</th><td>' . esc_html( jlife_questions_notice_sentence( $notice ) ) . '</td></tr>'
+		. ( '' !== $contributor ? '<tr><th scope="row">' . esc_html__( 'Contributor notice', 'jlife-challenges' ) . '</th><td>' . esc_html( jlife_questions_contributor_notice_sentence( $contributor ) ) . '</td></tr>' : '' )
 		. '</tbody></table>'
 		. '<div class="card" style="max-width:48rem"><p style="white-space:pre-wrap">' . esc_html( (string) $row['body'] ) . '</p></div>';
 	if ( ! empty( $row['minor'] ) ) {

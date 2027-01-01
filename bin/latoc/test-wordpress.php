@@ -93,6 +93,21 @@ try {
 	$before = array( Latoc_Transport_Probe::$smtp_count, Latoc_Transport_Probe::$mail_count );
 	$assert( true === wp_mail( 'tester@example.test', $notice['subject'], $notice['body'] ) && array( Latoc_Transport_Probe::$smtp_count, Latoc_Transport_Probe::$mail_count ) === array( $before[0] + 1, $before[1] ), 'new-question notice to an allowed address goes over the validated SMTP route' );
 	$assert( false === wp_mail( 'unlisted@example.test', $notice['subject'], $notice['body'] ) && Latoc_Transport_Probe::$smtp_count === $before[0] + 1, 'new-question notice to an address not on the list is refused' );
+	// The notice to a devotional's confirmed contributor (#462): its words, under the same policy. The operator lists the address; nothing adds it.
+	if ( ! function_exists( 'jlife_questions_contributor_message' ) && is_file( $notice_dir . '/questions-contributor.php' ) ) {
+		require_once $notice_dir . '/questions-contributor.php';
+	}
+	$assert( function_exists( 'jlife_questions_contributor_message' ), 'the contributor notice is available to check' );
+	$contributor = jlife_questions_contributor_message( 'en', 'Made-up devotional title', home_url( '/reading/made-up/' ) );
+	$assert( false !== strpos( $contributor['body'], 'Made-up devotional title' ) && false === strpos( $contributor['body'], $question ), 'contributor notice names the devotional and holds no question' );
+	$send = static function ( $to, $headers = '' ) use ( $contributor ) { return wp_mail( $to, $contributor['subject'], $contributor['body'], $headers ); };
+	$write( array_merge( $policy, array( 'approved_recipients' => array( 'tester@example.test', 'contributor@example.test' ) ) ) );
+	$before = array( Latoc_Transport_Probe::$smtp_count, Latoc_Transport_Probe::$mail_count );
+	$assert( true === $send( 'contributor@example.test' ) && array( Latoc_Transport_Probe::$smtp_count, Latoc_Transport_Probe::$mail_count ) === array( $before[0] + 1, $before[1] ), 'contributor notice to a listed address goes over the validated SMTP route' );
+	$assert( false === $send( 'contributor@example.test', 'Cc: tester@example.test' ) && false === $send( 'contributor@example.test', 'Bcc: tester@example.test' ) && Latoc_Transport_Probe::$smtp_count === $before[0] + 1, 'a literal Cc or Bcc is still refused' );
+	$write( $policy );
+	$assert( false === $send( 'contributor@example.test' ) && Latoc_Transport_Probe::$smtp_count === $before[0] + 1, 'contributor notice to an address not on the list is refused' );
+	$assert( true === wp_mail( 'tester@example.test', $notice['subject'], $notice['body'] ) && Latoc_Transport_Probe::$smtp_count === $before[0] + 2, "the pastor's notice still goes when the contributor is not listed" );
 	$write( array( 'site_url' => untrailingslashit( home_url() ), 'mode' => 'capture' ) );
 	$capture_dir = JLIFE_INSTALL_STATE . '/mail';
 	$owned_dir   = ! is_dir( $capture_dir ) && mkdir( $capture_dir, 0700 );
@@ -103,6 +118,13 @@ try {
 	$line = json_decode( trim( (string) file_get_contents( $capture, false, null, $offset ) ), true );
 	$assert( array( 'pastor@example.test' ) === ( $line['to'] ?? null ) && $notice['subject'] === ( $line['subject'] ?? null ) && $notice['body'] === ( $line['message'] ?? null ) && false !== strpos( (string) ( $line['message'] ?? '' ), $question ), 'captured notice is exactly the built message, question included' );
 	$assert( false === wp_mail( 'pastor@example.org', $notice['subject'], $notice['body'] ), 'capture mode refuses the notice to a real domain' );
+	clearstatcache();
+	$offset = filesize( $capture );
+	$assert( true === $send( 'contributor@example.test' ), 'capture mode accepts the contributor notice to a .test address' );
+	clearstatcache();
+	$line = json_decode( trim( (string) file_get_contents( $capture, false, null, $offset ) ), true );
+	$assert( array( 'contributor@example.test' ) === ( $line['to'] ?? null ) && $contributor['subject'] === ( $line['subject'] ?? null ) && $contributor['body'] === ( $line['message'] ?? null ), 'captured contributor notice is exactly the built message, to the contributor only' );
+	$assert( false === $send( 'contributor@example.org' ) && false === $send( 'contributor@example.test', 'Bcc: tester@example.test' ), 'capture mode refuses a real domain and a literal Bcc' );
 	if ( $owned_dir ) { unlink( $capture ); rmdir( $capture_dir ); }
 } catch ( Throwable $error ) { $failure = $error->getMessage(); }
 finally {
