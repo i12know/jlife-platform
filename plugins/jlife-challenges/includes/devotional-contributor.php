@@ -12,7 +12,9 @@
  * { who, when, fingerprint } once an administrator has confirmed the address,
  * the contributor's consent and their eligibility. The fingerprint covers the
  * address and this site's address, so a changed address or a copied database is
- * unconfirmed. Neither key is registered for REST. Nothing here sends anything.
+ * unconfirmed. Neither key is registered for REST. Nothing here sends anything;
+ * the one use of a confirmed address is the optional notice of
+ * questions-contributor.php (#462).
  *
  * The audit log records who changed or confirmed it, never the address.
  *
@@ -381,9 +383,9 @@ function jlife_challenges_devotional_contributor_meta_box( $post ) {
 	} elseif ( '' !== $now['email'] ) {
 		echo '<p>' . esc_html__( 'Not confirmed.', 'jlife-challenges' ) . '</p>'
 			. '<p><label><input type="checkbox" name="jl_contributor_confirm" value="1"> '
-			. esc_html__( 'I confirm that this address is correct, that the contributor agreed to receive questions about this devotional, and that this ministry approves them for that.', 'jlife-challenges' ) . '</label></p>';
+			. esc_html__( 'I confirm that this address is correct, that the contributor agreed to receive a short notice when a question comes in about this devotional, and that this ministry approves them for that.', 'jlife-challenges' ) . '</label></p>';
 	}
-	echo '<p class="description">' . esc_html__( 'Nothing is sent to this address today. After saving a change, reload this page before changing or confirming it: to confirm, tick the box and save. Leave the address empty and save to remove it.', 'jlife-challenges' ) . '</p>';
+	echo '<p class="description">' . esc_html__( 'While Ask the Pastors is open, a confirmed contributor may be sent a short notice that a question came in about this devotional, never the question or who asked. After saving a change, reload this page before changing or confirming it: to confirm, tick the box and save. Leave the address empty and save to remove it.', 'jlife-challenges' ) . '</p>';
 }
 
 /**

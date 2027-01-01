@@ -23,6 +23,7 @@ require_once __DIR__ . '/includes/upgrade.php';
 require_once __DIR__ . '/includes/calendar.php';
 require_once __DIR__ . '/includes/audit.php';
 require_once __DIR__ . '/includes/questions.php';
+require_once __DIR__ . '/includes/questions-contributor.php';
 require_once __DIR__ . '/includes/gate.php';
 require_once __DIR__ . '/includes/roster-preferences.php';
 require_once __DIR__ . '/includes/groups.php';

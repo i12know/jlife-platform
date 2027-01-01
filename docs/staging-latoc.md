@@ -1039,7 +1039,7 @@ Three things are kept apart:
 - **Who is responsible for the content** is this site's current [Pastor on Record](portable-latoc-installer.md#pastor-on-record-459). The Devotionals screen, the preview and the edit box show the pastor's name and ministry. Nothing is stored per devotional, so it always shows the current record. It means responsibility, not that the pastor has read or approved a text. With no record, the screens say so and link to **J-Life → Bible Questions**, where it is set.
 - **A contributor** is optional.
 
-Nothing here changes what readers see, the post author, attribution or licensing, and **nothing is sent to anyone**.
+Nothing here changes the devotional, the post author, attribution or licensing. The one use of a confirmed address is the optional [contributor notice](#the-contributor-notice-462) for Ask the Pastors.
 
 **The field.** One line on its own, at the top of a Markdown file: before the `#` title, or directly after it and before any other text or heading.
 
@@ -1055,7 +1055,7 @@ The label's capitals do not matter. What Google Docs and Word write is accepted:
 
 Every line that starts with `Contributor-Email:` is removed from the devotional wherever it is, so that the address is not published. So are near spellings, such as `Contributor Email:`, `Contributor_Email:`, `Contributor E-mail:`, another kind of dash or a full-width colon; these are never saved, and the preview warns, so correct the spelling and preview again. If the label has no value and the next non-blank line is only an address, that line is removed too. It is saved only if the file has exactly one such line, at the top, with one valid address. Otherwise the preview warns (without repeating the value), the file still imports and any saved address stays. Keep the label and the address on one line: split lines are removed but not saved. A line with no colon, or worded some other way, is ordinary text and is published. A line typed in the block editor is not removed; use the edit box.
 
-**Where it is kept.** As private data of that one devotional (one day, one language) on this site: not in REST, public pages, email or the audit log. A database backup contains it. The preview shows it to the administrator, and keeps it with the converted text for up to one hour.
+**Where it is kept.** As private data of that one devotional (one day, one language) on this site: not in REST, public pages, the audit log or any message except as the recipient of its own notice. A database backup contains it. The preview shows it to the administrator, and keeps it with the converted text for up to one hour.
 
 **Uploading again:**
 
@@ -1070,7 +1070,11 @@ Every line that starts with `Contributor-Email:` is removed from the devotional 
 
 If only the address is new and the devotional text is unchanged, **Import** saves the address alone: no new revision, no change to the modified date or to Draft or Ready. A skipped file (edited in wp-admin without **Overwrite my edits**, in the Trash, or unreadable) changes nothing. For an edited devotional, use the edit box instead of overwriting it.
 
-**Confirming, changing, removing.** Open the devotional with **Edit**, box **Responsibility and contributor**. To change the address, type it and save. To change it again, or to confirm it, reload the page first. To confirm, tick the box and save: the tick says that the address is correct, the contributor agreed to receive questions about this devotional, and this ministry approves them for that. A new or changed address is always unconfirmed, and the same save cannot confirm it. A change, removal or tick made on a page that is out of date is not saved: the box says so when it is next loaded. To remove it, empty the field and save. The box shows who confirmed and when. A confirmation belongs to this address on this site: it does not carry to another installation or a changed site address. Nothing uses a confirmation today.
+**Confirming, changing, removing.** Open the devotional with **Edit**, box **Responsibility and contributor**. To change the address, type it and save. To change it again, or to confirm it, reload the page first. To confirm, tick the box and save: the tick says that the address is correct, the contributor agreed to receive a short notice when a question comes in about this devotional, and this ministry approves them for that. A new or changed address is always unconfirmed, and the same save cannot confirm it. A change, removal or tick made on a page that is out of date is not saved: the box says so when it is next loaded. To remove it, empty the field and save. The box shows who confirmed and when. A confirmation belongs to this address on this site: it does not carry to another installation or a changed site address. Only the contributor notice below uses a confirmation.
+
+#### The contributor notice (#462)
+
+Inactive until Ask the Pastors is open **and** a contributor is confirmed. Then an adult reader whose reading-language devotional for an opened day has a confirmed contributor sees one unticked box on the question screen. If they tick it, the contributor gets one email after the pastor's, with the site name, the devotional's title and reading page, and no question or asker details. Each day and language is separate. To stop it, remove the address (or turn Ask the Pastors off). On a portable install the address must also be allowed by the [mail policy](portable-latoc-installer.md#the-contributor-notice-462). See [§4k](challenges-engine-design.md#4k-ask-the-pastors-249).
 
 **Mark Ready.** With a Pastor on Record, the screen says that marking Ready confirms that the pastor responsible for the site's content has authorized it. The editor who presses the button makes that statement, and the audit log records who and when (no name or email of the pastor). Limits:
 

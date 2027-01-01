@@ -816,7 +816,7 @@ class Test_Devotional_Contributor extends Jlife_Challenges_TestCase {
 		$html = $this->box( $id );
 		$this->assertStringContainsString( 'name="jl_contributor_email_shown" value=""', $html );
 		$this->assertStringNotContainsString( 'name="jl_contributor_confirm"', $html, 'nothing to confirm yet' );
-		$this->assertStringContainsString( 'Nothing is sent to this address today.', $html );
+		$this->assertStringContainsString( 'a confirmed contributor may be sent a short notice that a question came in', $html );
 	}
 
 	/**

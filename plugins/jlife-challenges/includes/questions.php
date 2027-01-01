@@ -17,6 +17,9 @@
  *   link to the queue, for oversight and triage. Nothing else about the asker is
  *   added, and no other email holds any of it. The question is stored first, and
  *   no mail result changes what the participant sees. No retry, cron or queue.
+ * - A ticked choice on /ask/ may also send the day's confirmed contributor a
+ *   separate notice with nothing about the question or the asker (#462,
+ *   questions-contributor.php).
  * - No retention job. A question stays until an administrator deletes it (an
  *   archived one) or the account is deleted.
  * - Off by default: an administrator switches it on from the Bible Questions
@@ -24,7 +27,8 @@
  * - A Pastor on Record (#459) is required: intake is open only when the switch
  *   is on and this site has a complete record, jlife_questions_open(). The
  *   record is site-local, is read by the admin screen and the new-question
- *   notice (which sends to its address), and its values are never written to a
+ *   notice (which sends to its address) and the contributor check (which only
+ *   compares addresses), and its values are never written to a
  *   log, the audit log, an export, a mail subject or body, or a participant page.
  *
  * @package jlife-challenges
@@ -197,9 +201,10 @@ function jlife_questions_length( $text ) {
  * @param string $day_key   Reading day (d###), or '' for a question about no particular day (the /ask/ screen passes the day it was opened for, which defaults to today).
  * @param string $reference Scripture passage the asker typed or accepted.
  * @param string $body      The question.
+ * @param array  $contributor What the ticked contributor box showed (jlife_questions_contributor_choice()), or null: pastor only.
  * @return int|WP_Error New or existing question ID.
  */
-function jlife_questions_submit( $user_id, $day_key, $reference, $body ) {
+function jlife_questions_submit( $user_id, $day_key, $reference, $body, $contributor = null ) {
 	global $wpdb;
 	$user_id = (int) $user_id;
 	if ( ! jlife_questions_open() ) {
@@ -274,7 +279,10 @@ function jlife_questions_submit( $user_id, $day_key, $reference, $body ) {
 	}
 	$id = (int) $wpdb->insert_id;
 	jlife_challenges_audit( $user_id, 'question_submitted', 'question', $id, $campaign_id, array() ); // Ids only: never the text, the passage or the name.
-	jlife_questions_notify( $id, $campaign_id, $day_key, $reference, $body ); // Only here: a stored new row. A repeat or a refusal returned above.
+	$pastor_to = jlife_questions_notify( $id, $campaign_id, $day_key, $reference, $body ); // Only here: a stored new row. A repeat or a refusal returned above.
+	if ( is_array( $contributor ) ) {
+		jlife_questions_notify_contributor( $id, $user_id, $campaign_id, $day_key, $contributor, $pastor_to ); // After the pastor's notice is completely done (#462).
+	}
 	return $id;
 }
 
@@ -349,22 +357,16 @@ function jlife_questions_notice_context( $campaign_id, $day_key, $lang ) {
 }
 
 /**
- * The new-question notice, in the site's language: the question, its passage and
- * reading day, and a link to the queue. It takes nothing about the asker or the
- * pastor. Plain text; the question is as stored.
+ * Write a mail's words in a given language. The request may run in another, so
+ * the plugin's strings are reloaded for that one while the callback runs, and put
+ * back afterwards. Before WordPress 6.5 (no WP_Translation_Controller) they are
+ * left as loaded.
  *
- * The asker's request may run in their own language, so the plugin's strings are
- * reloaded for the site's while the mail is written, and put back afterwards.
- * Before WordPress 6.5 (no WP_Translation_Controller) they are left as loaded.
- *
- * @param string $question    The stored question.
- * @param string $reference   The stored passage, or ''.
- * @param int    $campaign_id Campaign ID, for the reading day.
- * @param string $day_key     Day key, or '' for a general question.
- * @return array{subject:string,body:string}
+ * @param string   $locale Locale of the mail.
+ * @param callable $write  Builds the mail.
+ * @return mixed What the callback returned.
  */
-function jlife_questions_notice_message( $question, $reference = '', $campaign_id = 0, $day_key = '' ) {
-	$locale     = jlife_questions_site_locale();
+function jlife_questions_in_locale( $locale, callable $write ) {
 	$force      = static fn() => $locale;
 	$controller = class_exists( 'WP_Translation_Controller' ) ? WP_Translation_Controller::get_instance() : null;
 	$previous   = null;
@@ -374,48 +376,7 @@ function jlife_questions_notice_message( $question, $reference = '', $campaign_i
 		unload_textdomain( 'jlife-challenges', true );
 	}
 	try {
-		// The same site name sign-in emails use, as one line of plain text.
-		$site      = jlife_questions_notice_line( (string) apply_filters( 'jlife_auth_email_site_name', get_bloginfo( 'name' ) ) );
-		$language  = 0 === strpos( $locale, 'vi' ) ? 'vi' : 'en';
-		$context   = jlife_questions_notice_context( (int) $campaign_id, (string) $day_key, $language );
-		$reference = trim( (string) preg_replace( '/[\r\n\t ]+/', ' ', (string) $reference ) );
-		$details   = array();
-		if ( $context['day'] ) {
-			/* translators: %d: day number. */
-			$details[] = sprintf( __( 'Reading day: Day %d', 'jlife-challenges' ), $context['day'] );
-		}
-		if ( '' !== $context['title'] ) {
-			/* translators: %s: devotional title. */
-			$details[] = sprintf( __( 'Devotional: %s', 'jlife-challenges' ), $context['title'] );
-		}
-		if ( '' !== $context['url'] ) {
-			/* translators: %s: address of the day's devotional page. */
-			$details[] = sprintf( __( 'Devotional page: %s', 'jlife-challenges' ), $context['url'] );
-		}
-		if ( '' !== $reference ) {
-			/* translators: %s: Scripture reference. */
-			$details[] = sprintf( __( 'Scripture: %s', 'jlife-challenges' ), $reference );
-		}
-		/* translators: %s: site name. */
-		$lines = array( sprintf( __( 'A new Bible question on %s.', 'jlife-challenges' ), $site ), '' );
-		if ( $details ) {
-			$lines = array_merge( $lines, $details, array( '' ) );
-		}
-		array_push(
-			$lines,
-			__( 'Question:', 'jlife-challenges' ),
-			(string) $question,
-			'',
-			__( 'Bible Questions queue (an administrator sign-in is needed):', 'jlife-challenges' ),
-			jlife_questions_admin_url( array( 'status' => 'new' ) ),
-			'',
-			__( 'For pastoral oversight and triage; no individual reply is required. This is an automatic notice.', 'jlife-challenges' )
-		);
-		return array(
-			/* translators: %s: site name. */
-			'subject' => sprintf( __( '%s: a new Bible question is waiting', 'jlife-challenges' ), $site ),
-			'body'    => implode( "\n", $lines ),
-		);
+		return $write();
 	} finally {
 		if ( $controller ) {
 			remove_filter( 'determine_locale', $force, PHP_INT_MAX );
@@ -423,6 +384,68 @@ function jlife_questions_notice_message( $question, $reference = '', $campaign_i
 			$controller->set_locale( $previous ); // Loading a catalog moved it; other plugins' strings stay in the request's language.
 		}
 	}
+}
+
+/**
+ * The new-question notice, in the site's language: the question, its passage and
+ * reading day, and a link to the queue. It takes nothing about the asker or the
+ * pastor. Plain text; the question is as stored.
+ *
+ * @param string $question    The stored question.
+ * @param string $reference   The stored passage, or ''.
+ * @param int    $campaign_id Campaign ID, for the reading day.
+ * @param string $day_key     Day key, or '' for a general question.
+ * @return array{subject:string,body:string}
+ */
+function jlife_questions_notice_message( $question, $reference = '', $campaign_id = 0, $day_key = '' ) {
+	$locale = jlife_questions_site_locale();
+	return jlife_questions_in_locale(
+		$locale,
+		static function () use ( $locale, $question, $reference, $campaign_id, $day_key ) {
+			// The same site name sign-in emails use, as one line of plain text.
+			$site      = jlife_questions_notice_line( (string) apply_filters( 'jlife_auth_email_site_name', get_bloginfo( 'name' ) ) );
+			$language  = 0 === strpos( $locale, 'vi' ) ? 'vi' : 'en';
+			$context   = jlife_questions_notice_context( (int) $campaign_id, (string) $day_key, $language );
+			$reference = trim( (string) preg_replace( '/[\r\n\t ]+/', ' ', (string) $reference ) );
+			$details   = array();
+			if ( $context['day'] ) {
+				/* translators: %d: day number. */
+				$details[] = sprintf( __( 'Reading day: Day %d', 'jlife-challenges' ), $context['day'] );
+			}
+			if ( '' !== $context['title'] ) {
+				/* translators: %s: devotional title. */
+				$details[] = sprintf( __( 'Devotional: %s', 'jlife-challenges' ), $context['title'] );
+			}
+			if ( '' !== $context['url'] ) {
+				/* translators: %s: address of the day's devotional page. */
+				$details[] = sprintf( __( 'Devotional page: %s', 'jlife-challenges' ), $context['url'] );
+			}
+			if ( '' !== $reference ) {
+				/* translators: %s: Scripture reference. */
+				$details[] = sprintf( __( 'Scripture: %s', 'jlife-challenges' ), $reference );
+			}
+			/* translators: %s: site name. */
+			$lines = array( sprintf( __( 'A new Bible question on %s.', 'jlife-challenges' ), $site ), '' );
+			if ( $details ) {
+				$lines = array_merge( $lines, $details, array( '' ) );
+			}
+			array_push(
+				$lines,
+				__( 'Question:', 'jlife-challenges' ),
+				(string) $question,
+				'',
+				__( 'Bible Questions queue (an administrator sign-in is needed):', 'jlife-challenges' ),
+				jlife_questions_admin_url( array( 'status' => 'new' ) ),
+				'',
+				__( 'For pastoral oversight and triage; no individual reply is required. This is an automatic notice.', 'jlife-challenges' )
+			);
+			return array(
+				/* translators: %s: site name. */
+				'subject' => sprintf( __( '%s: a new Bible question is waiting', 'jlife-challenges' ), $site ),
+				'body'    => implode( "\n", $lines ),
+			);
+		}
+	);
 }
 
 /**
@@ -440,15 +463,18 @@ function jlife_questions_notice_message( $question, $reference = '', $campaign_i
  * @param string $day_key     Stored day key, or ''.
  * @param string $reference   Stored passage, or ''.
  * @param string $body        Stored question.
+ * @return string The address given to wp_mail(), or ''; for the contributor step only, never to be stored or shown.
  */
 function jlife_questions_notify( $id, $campaign_id, $day_key, $reference, $body ) {
 	$result = 'not_attempted';
+	$to     = '';
 	try {
 		$pastor = jlife_questions_pastor(); // Read now: it may have changed since intake opened.
 		if ( $pastor ) {
 			$message = jlife_questions_notice_message( $body, $reference, (int) $campaign_id, $day_key );
 			$result  = 'not_accepted';
-			if ( true === wp_mail( $pastor['email'], $message['subject'], $message['body'] ) ) {
+			$to      = (string) $pastor['email'];
+			if ( true === wp_mail( $to, $message['subject'], $message['body'] ) ) {
 				$result = 'accepted';
 			}
 		}
@@ -458,16 +484,18 @@ function jlife_questions_notify( $id, $campaign_id, $day_key, $reference, $body 
 		jlife_challenges_audit( 0, 'question_notice', 'question', (int) $id, (int) $campaign_id, array( 'result' => $result ) ); // Actor 0: the system, not the asker.
 	} catch ( Throwable $e ) { // phpcs:ignore Generic.CodeAnalysis.EmptyStatement -- the screen then says that no notice is recorded.
 	}
+	return $to;
 }
 
 /**
  * What is recorded about the email notice of each listed question, for a reviewer.
  *
- * @param int   $actor Viewer.
- * @param int[] $ids   Question IDs.
+ * @param int    $actor  Viewer.
+ * @param int[]  $ids    Question IDs.
+ * @param string $action question_notice (the pastor's) or question_contributor_notice.
  * @return array<int,string>|WP_Error ID => accepted|not_accepted|not_attempted; a question without a record is absent. Denied unless the viewer is a reviewer.
  */
-function jlife_questions_notices( $actor, array $ids ) {
+function jlife_questions_notices( $actor, array $ids, $action = 'question_notice' ) {
 	if ( ! jlife_questions_can_review( $actor ) ) {
 		return jlife_challenges_denied();
 	}
@@ -477,7 +505,7 @@ function jlife_questions_notices( $actor, array $ids ) {
 	}
 	global $wpdb;
 	$marks = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
-	$rows  = (array) $wpdb->get_results( $wpdb->prepare( 'SELECT object_id, detail FROM ' . jlife_challenges_table( 'audit_log' ) . " WHERE object_type = 'question' AND object_id IN (" . $marks . ") AND action = 'question_notice' ORDER BY id", $ids ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare,WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- the placeholders are built from a count; table name from $wpdb->prefix.
+	$rows  = (array) $wpdb->get_results( $wpdb->prepare( 'SELECT object_id, detail FROM ' . jlife_challenges_table( 'audit_log' ) . " WHERE object_type = 'question' AND object_id IN (" . $marks . ') AND action = %s ORDER BY id', array_merge( $ids, array( (string) $action ) ) ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare,WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- the placeholders are built from a count; table name from $wpdb->prefix.
 	$out   = array();
 	foreach ( $rows as $row ) {
 		$detail                         = json_decode( (string) $row['detail'], true );

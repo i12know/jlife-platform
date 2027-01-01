@@ -393,9 +393,27 @@ Pastor on Record exists; once it does, the Devotionals screen names that pastor
 as responsible for content and **Mark Ready** records the editor's confirmation
 of pastoral authorization. An optional `Contributor-Email:` line in a devotional
 file is kept privately on this site only; its confirmation does not carry to
-another installation or site address, and nothing is sent to it. A database
-backup or copy contains the address. See the
+another installation or site address. A database backup or copy contains the
+address. See the
 [devotional guide](staging-latoc.md#6-content-responsibility-and-contributor-email-461).
+
+### The contributor notice (#462)
+
+When Ask the Pastors is open and an administrator has confirmed a devotional's
+contributor, an adult reader asking about that day may tick a box to let the
+contributor know that a question came in. The contributor gets one short email
+with the devotional's title and reading page, **never** the question or who
+asked. Unticked is the default; the pastor's email is the same either way. To
+stop it, remove the address, or turn Ask the Pastors off.
+
+- **Mail policy:** nothing is added automatically. With the default exact-address
+  roster, the operator adds the contributor's exact address to
+  `approved_recipients`, once they have agreed. Otherwise the notice is refused
+  and the Bible Questions screen shows "Contributor: Not accepted"; the pastor's
+  email still goes.
+- **Capture mode** accepts `.test` addresses only, delivers nothing and writes
+  whole messages to the local mail file: use made-up addresses and questions.
+- It counts against the same sending allowance as other mail.
 
 ## Open tester access on a hosted staging site
 
