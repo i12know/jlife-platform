@@ -941,7 +941,7 @@ return array(
 		'The contributor will not see your question, your name or anything about you. Leave this unticked if your question is personal or about something else.' => 'Người cộng tác sẽ không thấy câu hỏi, tên hay bất cứ thông tin nào về bạn. Nếu câu hỏi mang tính riêng tư hoặc về chuyện khác, xin đừng đánh dấu ô này.',
 		'%s: a reader asked about your devotional' => '%s: có người đọc hỏi về bài suy niệm của bạn',
 		'A reader has asked a Bible question about your devotional:' => 'Một người đọc đã gửi một câu hỏi Kinh Thánh về bài suy niệm của bạn:',
-		'This notice does not include the question or say who asked. The Pastor on Record has the question.' => 'Thông báo này không kèm câu hỏi và không cho biết ai đã hỏi. Mục sư phụ trách đang giữ câu hỏi.',
+		'This notice does not include the question or say who asked. The Pastor on Record is responsible for questions on this site.' => 'Thông báo này không kèm câu hỏi và không cho biết ai đã hỏi. Mục sư phụ trách chịu trách nhiệm về các câu hỏi trên trang này.',
 		'You are welcome to contact the Pastor on Record to coordinate.' => 'Bạn có thể liên hệ Mục sư phụ trách để cùng phối hợp.',
 		'If you do not want these notices, please tell the ministry.' => 'Nếu không muốn nhận các thông báo này, xin báo cho mục vụ.',
 		'This is an automatic notice.' => 'Đây là thông báo tự động.',

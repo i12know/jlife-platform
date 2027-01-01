@@ -496,7 +496,7 @@ class Test_Question_Contributor_Notice extends Jlife_Challenges_TestCase {
 		return wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES ) . "\n\n"
 			. "A reader has asked a Bible question about your devotional:\n$title\n"
 			. ( '' !== $url ? "Devotional page: $url\n" : '' ) . "\n"
-			. "This notice does not include the question or say who asked. The Pastor on Record has the question.\n"
+			. "This notice does not include the question or say who asked. The Pastor on Record is responsible for questions on this site.\n"
 			. "You are welcome to contact the Pastor on Record to coordinate.\n"
 			. "If you do not want these notices, please tell the ministry.\n\n"
 			. 'This is an automatic notice.';
@@ -943,7 +943,7 @@ class Test_Question_Contributor_Notice extends Jlife_Challenges_TestCase {
 				$this->assertSame( "$name: có người đọc hỏi về bài suy niệm của bạn", $this->mails[1]['subject'] );
 				$this->assertSame(
 					"$name\n\nMột người đọc đã gửi một câu hỏi Kinh Thánh về bài suy niệm của bạn:\nLời Đã Trở Nên Xác Thịt\nTrang bài suy niệm: $url\n\n"
-					. "Thông báo này không kèm câu hỏi và không cho biết ai đã hỏi. Mục sư phụ trách đang giữ câu hỏi.\n"
+					. "Thông báo này không kèm câu hỏi và không cho biết ai đã hỏi. Mục sư phụ trách chịu trách nhiệm về các câu hỏi trên trang này.\n"
 					. "Bạn có thể liên hệ Mục sư phụ trách để cùng phối hợp.\n"
 					. "Nếu không muốn nhận các thông báo này, xin báo cho mục vụ.\n\n"
 					. 'Đây là thông báo tự động.',
@@ -1010,7 +1010,7 @@ class Test_Question_Contributor_Notice extends Jlife_Challenges_TestCase {
 			'The contributor will not see your question, your name or anything about you. Leave this unticked if your question is personal or about something else.',
 			'%s: a reader asked about your devotional',
 			'A reader has asked a Bible question about your devotional:',
-			'This notice does not include the question or say who asked. The Pastor on Record has the question.',
+			'This notice does not include the question or say who asked. The Pastor on Record is responsible for questions on this site.',
 			'You are welcome to contact the Pastor on Record to coordinate.',
 			'If you do not want these notices, please tell the ministry.',
 			'This is an automatic notice.',

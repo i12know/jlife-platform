@@ -153,7 +153,7 @@ function jlife_questions_contributor_message( $lang, $title, $url = '' ) {
 			array_push(
 				$lines,
 				'',
-				__( 'This notice does not include the question or say who asked. The Pastor on Record has the question.', 'jlife-challenges' ),
+				__( 'This notice does not include the question or say who asked. The Pastor on Record is responsible for questions on this site.', 'jlife-challenges' ),
 				__( 'You are welcome to contact the Pastor on Record to coordinate.', 'jlife-challenges' ),
 				__( 'If you do not want these notices, please tell the ministry.', 'jlife-challenges' ),
 				'',
