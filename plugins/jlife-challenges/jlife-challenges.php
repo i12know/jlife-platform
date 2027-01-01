@@ -75,6 +75,7 @@ require_once __DIR__ . '/includes/bible-admin.php';
 require_once __DIR__ . '/includes/devotional.php';
 require_once __DIR__ . '/includes/devotional-import.php';
 require_once __DIR__ . '/includes/devotional-admin-page.php';
+require_once __DIR__ . '/includes/devotional-contributor.php';
 require_once __DIR__ . '/includes/devotional.php';
 require_once __DIR__ . '/includes/devotional-import.php';
 require_once __DIR__ . '/includes/devotional-admin-page.php';

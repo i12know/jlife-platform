@@ -32,7 +32,7 @@ Each content asset should record, in its front matter, its sidecar metadata or t
 
 ## Daily devotionals (exception)
 
-Daily devotionals for the Reading Days are **not** kept in this directory. The owner writes them in Word or Google Docs, which are the master copy, exports them to Markdown and uploads them in wp-admin (J-Life → Devotionals, #211). The database is a rendering of those files; a hand edit in Gutenberg is protected from re-import. This applies to devotionals only: lessons and the other sets above keep the repo-content rule. Basis: [#205 comment 7069225640](https://github.com/i12know/jlife-platform/issues/205#issuecomment-7069225640), 2026-11-21.
+Daily devotionals for the Reading Days are **not** kept in this directory. The owner writes them in Word or Google Docs, which are the master copy, exports them to Markdown and uploads them in wp-admin (J-Life → Devotionals, #211). The database is a rendering of those files; a hand edit in Gutenberg is protected from re-import. This applies to devotionals only: lessons and the other sets above keep the repo-content rule. A devotional file may carry an optional `Contributor-Email:` line, which is private site data (see the [devotional guide](../docs/staging-latoc.md#6-content-responsibility-and-contributor-email-461)); never put a real address in this repository. Basis: [#205 comment 7069225640](https://github.com/i12know/jlife-platform/issues/205#issuecomment-7069225640), 2026-11-21.
 
 ## Authoring & validation
 

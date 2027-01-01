@@ -1031,6 +1031,56 @@ The **Days** grid lists every day against English and Vietnamese with Draft / Re
 
 A hand edit is detected by comparing the post with what the last import left. If a corrected file is uploaded, a hand-edited post is **skipped** (listed as such) so nothing is erased. Tick **Overwrite my edits** on the Import form only when the file should replace the hand edits. An unedited post that is Ready stays Ready when the file changes.
 
+### 6. Content responsibility and contributor email (#461)
+
+Three things are kept apart:
+
+- **Who imported the file** is the post's WordPress author, as before.
+- **Who is responsible for the content** is this site's current [Pastor on Record](portable-latoc-installer.md#pastor-on-record-459). The Devotionals screen, the preview and the edit box show the pastor's name and ministry. Nothing is stored per devotional, so it always shows the current record. It means responsibility, not that the pastor has read or approved a text. With no record, the screens say so and link to **J-Life → Bible Questions**, where it is set.
+- **A contributor** is optional.
+
+Nothing here changes what readers see, the post author, attribution or licensing, and **nothing is sent to anyone**.
+
+**The field.** One line on its own, at the top of a Markdown file: before the `#` title, or directly after it and before any other text or heading.
+
+```
+# The devotional's title
+
+Contributor-Email: contributor@example.test
+
+## Luke 1:1-4
+```
+
+The label's capitals do not matter. What Google Docs and Word write is accepted: backslash escapes, `<address>`, a mailto link, or a bold label. A file without the line imports exactly as before.
+
+Every line that starts with `Contributor-Email:` is removed from the devotional wherever it is, so that the address is not published. So are near spellings, such as `Contributor Email:`, `Contributor_Email:`, `Contributor E-mail:`, another kind of dash or a full-width colon; these are never saved, and the preview warns, so correct the spelling and preview again. If the label has no value and the next non-blank line is only an address, that line is removed too. It is saved only if the file has exactly one such line, at the top, with one valid address. Otherwise the preview warns (without repeating the value), the file still imports and any saved address stays. Keep the label and the address on one line: split lines are removed but not saved. A line with no colon, or worded some other way, is ordinary text and is published. A line typed in the block editor is not removed; use the edit box.
+
+**Where it is kept.** As private data of that one devotional (one day, one language) on this site: not in REST, public pages, email or the audit log. A database backup contains it. The preview shows it to the administrator, and keeps it with the converted text for up to one hour.
+
+**Uploading again:**
+
+| The file has | What happens to the saved address |
+|---|---|
+| No line | Stays, with its confirmation |
+| The same address | Nothing changes |
+| A different address | Replaced, **not confirmed**; the preview says so first |
+| A line that cannot be used | Stays |
+
+**If someone else changes it in between.** Import writes an address only if the saved address and its confirmation are still what the preview showed. Otherwise it keeps them, imports the text as usual, and says so in the result: preview the file again. This also covers a devotional restored from the Trash after the preview. The check is made just before saving; it is not a lock.
+
+If only the address is new and the devotional text is unchanged, **Import** saves the address alone: no new revision, no change to the modified date or to Draft or Ready. A skipped file (edited in wp-admin without **Overwrite my edits**, in the Trash, or unreadable) changes nothing. For an edited devotional, use the edit box instead of overwriting it.
+
+**Confirming, changing, removing.** Open the devotional with **Edit**, box **Responsibility and contributor**. To change the address, type it and save. To change it again, or to confirm it, reload the page first. To confirm, tick the box and save: the tick says that the address is correct, the contributor agreed to receive questions about this devotional, and this ministry approves them for that. A new or changed address is always unconfirmed, and the same save cannot confirm it. A change, removal or tick made on a page that is out of date is not saved: the box says so when it is next loaded. To remove it, empty the field and save. The box shows who confirmed and when. A confirmation belongs to this address on this site: it does not carry to another installation or a changed site address. Nothing uses a confirmation today.
+
+**Mark Ready.** With a Pastor on Record, the screen says that marking Ready confirms that the pastor responsible for the site's content has authorized it. The editor who presses the button makes that statement, and the audit log records who and when (no name or email of the pastor). Limits:
+
+- It records something that happened. It is not an approval of the text as it is now, which may have changed since.
+- The block editor's **Publish** button records nothing.
+- With no Pastor on Record, Mark Ready works as before and nothing is recorded.
+- Devotionals that were already Ready stay Ready and show no recorded authorization. Nothing is migrated. To record it for one, use **Back to Draft** and then **Mark Ready** (readers do not see it while it is a Draft).
+
+**Rollback.** Older code ignores the saved data. It does not know the field, so it would **publish** a `Contributor-Email:` line or a near spelling of it: remove that line from any file before importing it on an older version.
+
 ### Divi
 
 The post type uses the standard editor only. The theme's page builder is switched off for it. **Verify on latoc after the first deploy:** open any devotional with Edit. It must open in the block editor with no "Use The Divi Builder" button. If Divi's builder appears, switch the devotional post type off in Divi → Theme Options → Builder → Post Type Integration, and tell us.

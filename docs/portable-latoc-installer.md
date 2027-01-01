@@ -386,6 +386,17 @@ removing `www`. A restore to the **same address** keeps the record and stays
 open. After any restore, check the Pastor on Record section, and turn the
 feature off if that ministry should not be taking questions.
 
+## Devotional responsibility and contributor email (#461)
+
+Nothing to install or migrate. Devotionals can be imported as Drafts before a
+Pastor on Record exists; once it does, the Devotionals screen names that pastor
+as responsible for content and **Mark Ready** records the editor's confirmation
+of pastoral authorization. An optional `Contributor-Email:` line in a devotional
+file is kept privately on this site only; its confirmation does not carry to
+another installation or site address, and nothing is sent to it. A database
+backup or copy contains the address. See the
+[devotional guide](staging-latoc.md#6-content-responsibility-and-contributor-email-461).
+
 ## Open tester access on a hosted staging site
 
 Since 2026-12-08 latoc-qa uses an OPEN/CLOSE file instead of the shared login:
