@@ -84,7 +84,7 @@ function jlife_questions_contributor_field_html( array $offer, array $values = a
 	/* translators: %s: devotional title. */
 	$label = sprintf( __( 'My question is about the devotional “%s”. Let its contributor know that a question came in.', 'jlife-challenges' ), $offer['title'] );
 	return $html
-		. '<label class="jl-share-opt"><input type="checkbox" name="jl_contrib" value="1" aria-describedby="jl-ask-contrib-hint"' . checked( ( $values['jl_contrib'] ?? null ) === $shown, true, false ) . '> <span>' . esc_html( $label ) . '</span></label>'
+		. '<label class="jl-share-opt"><input type="checkbox" name="jl_contrib" value="1" aria-describedby="jl-ask-contrib-hint"' . checked( jlife_questions_contributor_matches( $offer, $values['jl_contrib'] ?? null ), true, false ) . '> <span>' . esc_html( $label ) . '</span></label>'
 		. '<p class="jl-soap-def" id="jl-ask-contrib-hint">' . esc_html__( 'The contributor will not see your question, your name or anything about you. Leave this unticked if your question is personal or about something else.', 'jlife-challenges' ) . '</p>';
 }
 
@@ -203,7 +203,7 @@ function jlife_questions_screen_ask() {
 	if ( $posting ) {
 		// phpcs:disable WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- verified and cleaned in jlife_questions_process_request() and jlife_questions_submit().
 		$contrib = array();
-		foreach ( array( 'jl_contrib', 'jl_contrib_campaign', 'jl_contrib_post', 'jl_contrib_lang' ) as $key ) {
+		foreach ( array( 'jl_contrib', 'jl_contrib_campaign', 'jl_contrib_post', 'jl_contrib_lang', 'jl_contrib_offer' ) as $key ) {
 			if ( isset( $_POST[ $key ] ) ) {
 				$contrib[ $key ] = wp_unslash( $_POST[ $key ] );
 			}

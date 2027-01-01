@@ -8,6 +8,8 @@
  *   anything is sent, and it is asked again at send time. Any doubt means no.
  * - The asker's tick is the only start. The values posted with it are compared
  *   with what the resolver finds; they never choose a devotional or a recipient.
+ *   One of them, a keyed hash, binds the tick to the devotional's text and the
+ *   confirmed contributor as shown: any change since means no notice.
  * - One separate mail to the contributor only, after the pastor's notice is done,
  *   with no headers, under the site's own mail rules. No retry, cron or queue.
  * - The contributor's address is never shown, logged or put in the audit log.
@@ -25,11 +27,12 @@ defined( 'ABSPATH' ) || exit;
  * closed; the published devotional of that day in the asker's reading language
  * (no other language); a confirmed contributor, read from the database now, whose
  * address is not the Pastor on Record's; and an asker known to be an adult in
- * every enrollment.
+ * every enrollment. The devotional and the Pastor on Record are read from the
+ * database, not from what this request remembers.
  *
  * @param int    $user_id Asker.
  * @param string $day_key Reading day (d###); '' (a general question) is never offered.
- * @return array{campaign:array,post_id:int,lang:string,title:string,email:string}|null
+ * @return array{campaign:array,post_id:int,lang:string,title:string,email:string,token:string}|null
  */
 function jlife_questions_contributor_offer( $user_id, $day_key ) {
 	$user_id = (int) $user_id;
@@ -52,16 +55,40 @@ function jlife_questions_contributor_offer( $user_id, $day_key ) {
 		}
 		$lang = jlife_challenges_devotional_user_language( $user_id );
 		// Never read ahead: the day must have opened. No other language's devotional.
-		$post  = jlife_challenges_devotional_for_day( $pc['campaign'], $day_key, $lang );
+		$post = jlife_challenges_devotional_for_day( $pc['campaign'], $day_key, $lang );
+		if ( $post ) { // Read again: this request may remember the post from before an edit.
+			wp_cache_delete( (int) $post->ID, 'posts' );
+			wp_cache_delete( (int) $post->ID, 'post_meta' );
+			wp_cache_set( 'last_changed', microtime(), 'posts' ); // Query results too.
+			$post = jlife_challenges_devotional_for_day( $pc['campaign'], $day_key, $lang );
+		}
 		$title = $post ? jlife_questions_notice_line( $post->post_title ) : '';
 		if ( '' === $title ) {
 			return null;
 		}
-		wp_cache_delete( (int) $post->ID, 'post_meta' ); // As the database has it now.
 		$contributor = jlife_challenges_devotional_contributor( $post->ID );
-		$pastor      = jlife_questions_pastor();
+		jlife_questions_forget_option( JLIFE_QUESTIONS_PASTOR );
+		$pastor = jlife_questions_pastor();
 		if ( ! $contributor['confirmed'] || ! $pastor || ! jlife_challenges_devotional_is_address( $contributor['email'] )
-			|| strtolower( trim( $contributor['email'] ) ) === strtolower( trim( $pastor['email'] ) ) ) {
+			|| jlife_questions_contributor_same_address( $contributor['email'], $pastor['email'] ) ) {
+			return null;
+		}
+		// Everything the tick is about, keyed with this site's secret so that the form shows none of it.
+		$seen = wp_json_encode(
+			array(
+				jlife_questions_site_key(),
+				$user_id,
+				(int) $pc['campaign']['id'],
+				$day_key,
+				(int) $post->ID,
+				$lang,
+				$title,
+				hash( 'sha256', $post->post_title ),
+				hash( 'sha256', $post->post_content ),
+				jlife_challenges_devotional_contributor_state( $post->ID ),
+			)
+		);
+		if ( ! is_string( $seen ) ) {
 			return null;
 		}
 		return array(
@@ -70,6 +97,7 @@ function jlife_questions_contributor_offer( $user_id, $day_key ) {
 			'lang'     => $lang,
 			'title'    => $title,
 			'email'    => $contributor['email'],
+			'token'    => hash_hmac( 'sha256', $seen, wp_salt( 'nonce' ) ),
 		);
 	} catch ( Throwable $e ) { // The form and the question go on without the choice.
 		return null;
@@ -77,31 +105,57 @@ function jlife_questions_contributor_offer( $user_id, $day_key ) {
 }
 
 /**
- * What the form carries about an offer: plain values, no address.
+ * Are these one mailbox, ignoring case and surrounding space?
+ *
+ * @param string $one Address.
+ * @param string $two Address.
+ * @return bool
+ */
+function jlife_questions_contributor_same_address( $one, $two ) {
+	return strtolower( trim( (string) $one ) ) === strtolower( trim( (string) $two ) );
+}
+
+/**
+ * What the form carries about an offer: three plain values and the keyed hash, no address.
  *
  * @param array $offer jlife_questions_contributor_offer().
- * @return array{campaign:string,post:string,lang:string}
+ * @return array{campaign:string,post:string,lang:string,offer:string}
  */
 function jlife_questions_contributor_shown( array $offer ) {
 	return array(
 		'campaign' => (string) (int) $offer['campaign']['id'],
 		'post'     => (string) $offer['post_id'],
 		'lang'     => $offer['lang'],
+		'offer'    => $offer['token'],
 	);
+}
+
+/**
+ * Was the ticked box shown for exactly this offer?
+ *
+ * @param array $offer  jlife_questions_contributor_offer().
+ * @param mixed $choice jlife_questions_contributor_choice().
+ * @return bool
+ */
+function jlife_questions_contributor_matches( array $offer, $choice ) {
+	if ( ! is_array( $choice ) || ! is_string( $choice['offer'] ?? null ) || ! hash_equals( $offer['token'], $choice['offer'] ) ) {
+		return false;
+	}
+	return jlife_questions_contributor_shown( $offer ) === $choice;
 }
 
 /**
  * The choice in a posted form.
  *
- * @param array $post Posted fields: jl_contrib, jl_contrib_campaign, jl_contrib_post, jl_contrib_lang.
- * @return array{campaign:string,post:string,lang:string}|null Null unless the box is ticked.
+ * @param array $post Posted fields: jl_contrib, jl_contrib_campaign, jl_contrib_post, jl_contrib_lang, jl_contrib_offer.
+ * @return array{campaign:string,post:string,lang:string,offer:string}|null Null unless the box is ticked.
  */
 function jlife_questions_contributor_choice( array $post ) {
 	if ( '1' !== ( $post['jl_contrib'] ?? null ) ) {
 		return null;
 	}
 	$shown = array();
-	foreach ( array( 'campaign', 'post', 'lang' ) as $key ) {
+	foreach ( array( 'campaign', 'post', 'lang', 'offer' ) as $key ) {
 		$value         = $post[ 'jl_contrib_' . $key ] ?? '';
 		$shown[ $key ] = is_string( $value ) ? $value : '';
 	}
@@ -173,19 +227,24 @@ function jlife_questions_contributor_message( $lang, $title, $url = '' ) {
  * one wp_mail() call to that address only, with no headers. Records the result
  * only, as jlife_questions_notify() does for the pastor.
  *
+ * The offer is resolved again here, after the pastor's notice. A change between
+ * that and wp_mail() is not caught: there is no lock.
+ *
  * Never throws and never logs: an exception message can hold the address.
  *
  * @param int    $id          Question ID, newly stored.
  * @param int    $user_id     Asker.
  * @param int    $campaign_id Campaign the question was stored in.
  * @param string $day_key     Stored day key, or ''.
- * @param array  $shown       What the ticked form showed: campaign, post, lang.
+ * @param array  $shown       What the ticked form showed: campaign, post, lang, offer.
+ * @param string $pastor_to   Address this question's pastor notice was sent to, or ''. Held in memory only.
  */
-function jlife_questions_notify_contributor( $id, $user_id, $campaign_id, $day_key, array $shown ) {
+function jlife_questions_notify_contributor( $id, $user_id, $campaign_id, $day_key, array $shown, $pastor_to = '' ) {
 	$result = 'not_attempted';
 	try {
 		$offer = jlife_questions_contributor_offer( $user_id, $day_key );
-		if ( $offer && (int) $offer['campaign']['id'] === (int) $campaign_id && jlife_questions_contributor_shown( $offer ) === $shown ) {
+		if ( $offer && (int) $offer['campaign']['id'] === (int) $campaign_id && jlife_questions_contributor_matches( $offer, $shown )
+			&& ! jlife_questions_contributor_same_address( $offer['email'], $pastor_to ) ) {
 			$message = jlife_questions_contributor_message( $offer['lang'], $offer['title'], jlife_questions_contributor_url( $offer['campaign'], $day_key ) );
 			$result  = 'not_accepted';
 			if ( true === wp_mail( $offer['email'], $message['subject'], $message['body'] ) ) {

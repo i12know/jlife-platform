@@ -281,7 +281,7 @@ class Test_Question_Contributor_Notice extends Jlife_Challenges_TestCase {
 	// -- The offer -----------------------------------------------------------
 
 	/**
-	 * The box: unticked, names the devotional, carries only plain values.
+	 * The box: unticked, names the devotional, carries plain values and one keyed hash.
 	 */
 	public function test_the_offer_is_an_unticked_box_naming_the_devotional() {
 		$html = $this->form();
@@ -289,15 +289,29 @@ class Test_Question_Contributor_Notice extends Jlife_Challenges_TestCase {
 		$this->assertStringContainsString( esc_html( 'The contributor will not see your question, your name or anything about you. Leave this unticked if your question is personal or about something else.' ), $html );
 		$this->assertStringContainsString( 'type="checkbox" name="jl_contrib" value="1"', $html );
 		$this->assertDoesNotMatchRegularExpression( '/name="jl_contrib"[^>]*checked/', $html );
+		$fields = $this->tick( $html );
+		$this->assertMatchesRegularExpression( '/^[a-f0-9]{64}$/', $fields['jl_contrib_offer'] );
 		$this->assertSame(
 			array(
 				'jl_contrib'          => '1',
 				'jl_contrib_campaign' => (string) $this->campaign,
 				'jl_contrib_post'     => (string) $this->posts['d001 en'],
 				'jl_contrib_lang'     => 'en',
+				'jl_contrib_offer'    => $fields['jl_contrib_offer'],
 			),
-			$this->tick( $html )
+			$fields
 		);
+		// Neither the address nor an unkeyed hash of it or of the saved state.
+		$post = $this->posts['d001 en'];
+		foreach ( array(
+			self::AUTHOR,
+			hash( 'sha256', self::AUTHOR ),
+			md5( self::AUTHOR ),
+			jlife_challenges_devotional_contributor_fingerprint( self::AUTHOR ),
+			jlife_challenges_devotional_contributor_state( $post ),
+		) as $secret ) {
+			$this->assertStringNotContainsString( $secret, $html );
+		}
 		$this->assertStringNotContainsString( 'authormark', $html );
 		$this->assertStringNotContainsString( '@', $html );
 		$this->assertDoesNotMatchRegularExpression( '#jl_contrib_url|href="[^"]*jl_contrib#', $html );
@@ -570,7 +584,10 @@ class Test_Question_Contributor_Notice extends Jlife_Challenges_TestCase {
 	public function changes_after_the_offer() {
 		return array(
 			'confirmation dropped'      => array( 'dropped', '' ),
-			'replaced, new confirmed'   => array( 'replaced', self::OTHER ),
+			'replaced, new confirmed'   => array( 'replaced', '' ),
+			'same address reconfirmed'  => array( 'reconfirmed', '' ),
+			'title edited'              => array( 'title', '' ),
+			'content edited'            => array( 'content', '' ),
 			'replaced, not confirmed'   => array( 'unconfirmed', '' ),
 			'back to draft'             => array( 'draft', '' ),
 			'language changed'          => array( 'language', '' ),
@@ -588,8 +605,12 @@ class Test_Question_Contributor_Notice extends Jlife_Challenges_TestCase {
 	 */
 	public function test_a_change_after_the_offer( $change, $to ) {
 		global $wpdb;
+		$post = $this->posts['d001 en'];
+		if ( 'reconfirmed' === $change ) { // Confirmed some time before the reader opens the form.
+			$record = get_post_meta( $post, '_jlife_dev_contributor_confirmed', true );
+			update_post_meta( $post, '_jlife_dev_contributor_confirmed', array( 'when' => '2026-01-01 00:00:00' ) + $record );
+		}
 		$fields = $this->tick( $this->form() );
-		$post   = $this->posts['d001 en'];
 		switch ( $change ) {
 			case 'dropped':
 				delete_post_meta( $post, '_jlife_dev_contributor_confirmed' );
@@ -599,6 +620,16 @@ class Test_Question_Contributor_Notice extends Jlife_Challenges_TestCase {
 				break;
 			case 'unconfirmed':
 				$this->contributor( $post, self::OTHER, false );
+				break;
+			case 'reconfirmed':
+				delete_post_meta( $post, '_jlife_dev_contributor_confirmed' );
+				$this->assertTrue( jlife_challenges_devotional_confirm_contributor( $this->u['organizer'], $post ) );
+				break;
+			case 'title':
+				wp_update_post( array( 'ID' => $post, 'post_title' => 'Another title' ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+				break;
+			case 'content':
+				wp_update_post( array( 'ID' => $post, 'post_content' => '<p>Rewritten body</p>' ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
 				break;
 			case 'draft':
 				wp_update_post( array( 'ID' => $post, 'post_status' => 'draft' ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
@@ -626,6 +657,165 @@ class Test_Question_Contributor_Notice extends Jlife_Challenges_TestCase {
 		$this->assertSame( '{"result":"' . ( '' === $to ? 'not_attempted' : 'accepted' ) . '"}', $this->audits()[0]['detail'] );
 	}
 
+	// -- The exact offer -------------------------------------------------------
+
+	/**
+	 * Values that are not the keyed hash of this offer.
+	 *
+	 * @return array[]
+	 */
+	public function bad_offer_values() {
+		$names = array( 'missing', 'empty', 'array', 'number', 'tampered', 'another asker', 'another day' );
+		return array_combine( $names, array_map( static fn( $n ) => array( $n ), $names ) );
+	}
+
+	/**
+	 * With the plain values all correct, only the right keyed hash sends.
+	 *
+	 * @dataProvider bad_offer_values
+	 * @param string $which Case.
+	 */
+	public function test_only_the_value_of_this_offer_sends( $which ) {
+		$fields = $this->tick( $this->form() );
+		$good   = $fields['jl_contrib_offer'];
+		switch ( $which ) {
+			case 'missing':
+				unset( $fields['jl_contrib_offer'] );
+				break;
+			case 'empty':
+				$fields['jl_contrib_offer'] = '';
+				break;
+			case 'array':
+				$fields['jl_contrib_offer'] = array( $good );
+				break;
+			case 'number':
+				$fields['jl_contrib_offer'] = 1;
+				break;
+			case 'tampered':
+				$fields['jl_contrib_offer'] = substr( $good, 0, -1 ) . ( '0' === substr( $good, -1 ) ? '1' : '0' );
+				break;
+			case 'another asker':
+				$fields['jl_contrib_offer'] = $this->tick( $this->form( 'b' ) )['jl_contrib_offer'];
+				break;
+			case 'another day':
+				$this->contributor( $this->devotional( 'd002' ), self::AUTHOR );
+				$this->set_now( '2026-12-26 18:00:00' ); // Day 2 has opened.
+				$fields['jl_contrib_offer'] = $this->tick( $this->form( 'a', 'd002' ) )['jl_contrib_offer'];
+				break;
+		}
+		if ( isset( $fields['jl_contrib_offer'] ) ) {
+			$this->assertNotSame( $good, $fields['jl_contrib_offer'] );
+		}
+		$this->assertSame( 'sent', $this->post( $fields )['result'] );
+		$this->assert_pastor_only( $which );
+		$this->assertSame( '{"result":"not_attempted"}', $this->audits()[0]['detail'] );
+	}
+
+	/**
+	 * After a change, a form shown again is unticked, and a fresh tick sends.
+	 */
+	public function test_a_fresh_tick_after_a_change() {
+		$fields = $this->tick( $this->form() );
+		$post   = $this->posts['d001 en'];
+		$this->contributor( $post, self::OTHER );
+		$done = $this->post( $fields, 'a', 'd001', 'short' );
+		$this->assertSame( 'error', $done['result'] );
+		$again = $this->form( 'a', 'd001', $done['values'] );
+		$this->assertStringContainsString( 'name="jl_contrib"', $again );
+		$this->assertDoesNotMatchRegularExpression( '/name="jl_contrib" value="1"[^>]* checked/', $again, 'the reader opts in afresh' );
+
+		$this->post( $fields );
+		$this->assert_pastor_only( 'stale' );
+
+		$this->mails = array();
+		$fresh       = $this->tick( $again );
+		$this->assertNotSame( $fields['jl_contrib_offer'], $fresh['jl_contrib_offer'] );
+		$this->post( $fresh, 'a', 'd001', self::Q . ' again' );
+		$this->assertSame( array( self::PASTOR, self::OTHER ), $this->recipients() );
+	}
+
+	/**
+	 * Edits made elsewhere, which this request's cache does not know about.
+	 *
+	 * @return array[]
+	 */
+	public function edits_behind_the_cache() {
+		return array(
+			'content'        => array( 'content' ),
+			'back to draft'  => array( 'draft' ),
+			'pastor changed' => array( 'pastor' ),
+		);
+	}
+
+	/**
+	 * The check after the pastor's notice reads the database, not the cache.
+	 *
+	 * @dataProvider edits_behind_the_cache
+	 * @param string $which Case.
+	 */
+	public function test_the_send_check_reads_the_database( $which ) {
+		global $wpdb;
+		$fields = $this->tick( $this->form() );
+		$post   = $this->posts['d001 en'];
+		$edit   = function ( $pre ) use ( &$edit, $which, $post, $wpdb ) {
+			remove_filter( 'pre_wp_mail', $edit, 5 ); // During the pastor's notice only.
+			if ( 'content' === $which ) {
+				$wpdb->update( $wpdb->posts, array( 'post_content' => 'Edited elsewhere' ), array( 'ID' => $post ) );
+			} elseif ( 'draft' === $which ) {
+				$wpdb->update( $wpdb->posts, array( 'post_status' => 'draft' ), array( 'ID' => $post ) );
+			} else {
+				$record = array( 'email' => self::AUTHOR ) + get_option( JLIFE_QUESTIONS_PASTOR );
+				$wpdb->update( $wpdb->options, array( 'option_value' => maybe_serialize( $record ) ), array( 'option_name' => JLIFE_QUESTIONS_PASTOR ) );
+			}
+			return $pre;
+		};
+		add_filter( 'pre_wp_mail', $edit, 5 );
+		$this->post( $fields );
+		$this->assert_pastor_only( $which );
+		$this->assertSame( '{"result":"not_attempted"}', $this->audits()[0]['detail'] );
+	}
+
+	/**
+	 * The Pastor on Record changes while the first notice is being sent.
+	 *
+	 * @return array[]
+	 */
+	public function pastor_changes_during_the_first_notice() {
+		$out = array();
+		foreach ( array( 'old', 'new' ) as $which ) {
+			foreach ( array( 'accept', 'refuse', 'throw' ) as $how ) {
+				$out[ "contributor is the $which pastor, pastor mail $how" ] = array( $which, $how );
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * Neither the pastor just written to nor the new one gets a second notice.
+	 *
+	 * @dataProvider pastor_changes_during_the_first_notice
+	 * @param string $which Which pastor the contributor is.
+	 * @param string $how   Transport answer for the pastor's notice.
+	 */
+	public function test_no_second_notice_to_either_pastor( $which, $how ) {
+		$mixed = 'AuthorMark@Example.TEST';
+		$first = 'old' === $which ? $mixed : self::PASTOR;
+		$next  = 'old' === $which ? 'next@example.test' : $mixed;
+		update_option( JLIFE_QUESTIONS_PASTOR, array( 'email' => 'someone@example.test' ) + get_option( JLIFE_QUESTIONS_PASTOR ), false );
+		$fields = $this->tick( $this->form() ); // Offered: the contributor is then nobody's pastor.
+		update_option( JLIFE_QUESTIONS_PASTOR, array( 'email' => $first ) + get_option( JLIFE_QUESTIONS_PASTOR ), false );
+		$this->transport = array( $first => $how );
+		$change          = function ( $pre ) use ( &$change, $next ) {
+			remove_filter( 'pre_wp_mail', $change, 5 );
+			update_option( JLIFE_QUESTIONS_PASTOR, array( 'email' => $next ) + get_option( JLIFE_QUESTIONS_PASTOR ), false );
+			return $pre;
+		};
+		add_filter( 'pre_wp_mail', $change, 5 );
+		$this->assertSame( 'sent', $this->post( $fields )['result'] );
+		$this->assertSame( array( $first ), $this->recipients() );
+		$this->assertSame( '{"result":"not_attempted"}', $this->audits()[0]['detail'] );
+	}
+
 	/**
 	 * Crafted posts. None chooses a recipient.
 	 */
@@ -650,7 +840,10 @@ class Test_Question_Contributor_Notice extends Jlife_Challenges_TestCase {
 		foreach ( $bad as $name => $fields ) {
 			$this->mails = array();
 			$who         = array( 'a', 'b', 'c' )[ $n % 3 ];
-			$done        = $this->post( $fields, $who, 'd001', self::Q . ' ' . ( ++$n ) );
+			if ( isset( $fields['jl_contrib_offer'] ) ) { // The asker's own, so that only the crafted part is wrong.
+				$fields['jl_contrib_offer'] = $this->tick( $this->form( $who ) )['jl_contrib_offer'];
+			}
+			$done = $this->post( $fields, $who, 'd001', self::Q . ' ' . ( ++$n ) );
 			$this->assertSame( 'sent', $done['result'], $name );
 			$this->assert_pastor_only( $name );
 		}
@@ -662,7 +855,7 @@ class Test_Question_Contributor_Notice extends Jlife_Challenges_TestCase {
 		$this->assertIsInt( jlife_challenges_enroll_solo( $user, $this->campaign, 'adult' ) );
 		$this->u['d'] = $user;
 		$this->post(
-			$good + array(
+			$this->tick( $this->form( 'd' ) ) + array(
 				'jl_contrib_email' => 'intruder@example.test',
 				'jl_contrib_to'    => 'intruder@example.test',
 				'jl_contrib_url'   => 'https://intruder.example.test/',

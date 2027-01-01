@@ -279,9 +279,9 @@ function jlife_questions_submit( $user_id, $day_key, $reference, $body, $contrib
 	}
 	$id = (int) $wpdb->insert_id;
 	jlife_challenges_audit( $user_id, 'question_submitted', 'question', $id, $campaign_id, array() ); // Ids only: never the text, the passage or the name.
-	jlife_questions_notify( $id, $campaign_id, $day_key, $reference, $body ); // Only here: a stored new row. A repeat or a refusal returned above.
+	$pastor_to = jlife_questions_notify( $id, $campaign_id, $day_key, $reference, $body ); // Only here: a stored new row. A repeat or a refusal returned above.
 	if ( is_array( $contributor ) ) {
-		jlife_questions_notify_contributor( $id, $user_id, $campaign_id, $day_key, $contributor ); // After the pastor's notice is completely done (#462).
+		jlife_questions_notify_contributor( $id, $user_id, $campaign_id, $day_key, $contributor, $pastor_to ); // After the pastor's notice is completely done (#462).
 	}
 	return $id;
 }
@@ -463,15 +463,18 @@ function jlife_questions_notice_message( $question, $reference = '', $campaign_i
  * @param string $day_key     Stored day key, or ''.
  * @param string $reference   Stored passage, or ''.
  * @param string $body        Stored question.
+ * @return string The address given to wp_mail(), or ''; for the contributor step only, never to be stored or shown.
  */
 function jlife_questions_notify( $id, $campaign_id, $day_key, $reference, $body ) {
 	$result = 'not_attempted';
+	$to     = '';
 	try {
 		$pastor = jlife_questions_pastor(); // Read now: it may have changed since intake opened.
 		if ( $pastor ) {
 			$message = jlife_questions_notice_message( $body, $reference, (int) $campaign_id, $day_key );
 			$result  = 'not_accepted';
-			if ( true === wp_mail( $pastor['email'], $message['subject'], $message['body'] ) ) {
+			$to      = (string) $pastor['email'];
+			if ( true === wp_mail( $to, $message['subject'], $message['body'] ) ) {
 				$result = 'accepted';
 			}
 		}
@@ -481,6 +484,7 @@ function jlife_questions_notify( $id, $campaign_id, $day_key, $reference, $body 
 		jlife_challenges_audit( 0, 'question_notice', 'question', (int) $id, (int) $campaign_id, array( 'result' => $result ) ); // Actor 0: the system, not the asker.
 	} catch ( Throwable $e ) { // phpcs:ignore Generic.CodeAnalysis.EmptyStatement -- the screen then says that no notice is recorded.
 	}
+	return $to;
 }
 
 /**
